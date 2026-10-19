@@ -15,6 +15,10 @@
 //! So a stuck load is one of: a node present with `isLoaded` false and no command pending, a
 //! command the manager never runs, or a resource read that never finishes. This says which.
 //!
+//! IT SAID, ON ITS FIRST HUNG LOAD (2026-10-19): `master: rc=1 NOT-LOADED unload-pending`, queue
+//! empty, unchanged until the reboot -- a held module whose load the manager dropped because of a
+//! flag byte smashline never initialises. Fixed in ../moduleflag.rs; this stays as the witness.
+//!
 //! LOG-ONLY. It never writes the manager, takes its lock with `TryLockMutex` so it can never block
 //! the game, and reports "busy" when the lock is held -- which, if it never clears, is itself the
 //! answer. Lines only when the state changes, plus a heartbeat every five seconds while any donor

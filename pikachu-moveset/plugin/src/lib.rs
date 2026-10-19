@@ -14,6 +14,8 @@
 // module shadows `macros` with this, so a verbatim-copied script can call all of them.
 /// Rat of Doom's own character-select slot: CSK's API when CSK is loaded, else charaslot/native.rs.
 mod charaslot;
+/// Clears smashline's uninitialised module flag, which made a second fight load hang forever.
+mod moduleflag;
 mod acmd_ext;
 mod normals;
 mod smashes;
@@ -75,6 +77,10 @@ pub fn main() {
         specials::install();
         specials_acmd::install();
     }
+    // BEFORE ANY CLONE, AND OUTSIDE THE BISECT GROUPS: it is a fix to the game and smashline, not a
+    // feature. Every smashline weapon clone -- ours or another mod's -- loads its donor's module
+    // through the path whose dropped load hung the second fight load. See moduleflag.rs.
+    moduleflag::install();
     if WEAPONS {
         sword::install();
         articles::install();
