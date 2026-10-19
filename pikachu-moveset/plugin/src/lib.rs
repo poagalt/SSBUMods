@@ -33,6 +33,8 @@ mod articles;
 mod victim;
 // Answers the engine when it asks our Pikachu for one of Incineroar's params -- see params/mod.rs.
 mod params;
+/// `phx::Vector3f` out-parameters, at the game's 16 bytes rather than skyline_smash's 12.
+mod phxvec;
 
 #[skyline::main(name = "rat_of_doom")]
 pub fn main() {

@@ -862,7 +862,7 @@ unsafe fn drive(boma: *mut BattleObjectModuleAccessor, id: i32, w: &Weapon) {
     // row that uses this, the parachute, the right orientation is simply his facing: its canopy
     // is authored upright in his frame, which is how G&W's sits over G&W.
     let mut p = Vector3f { x: 0.0, y: 0.0, z: 0.0 };
-    ModelModule::joint_global_position(boma, Hash40::new(w.socket), &mut p, true);
+    crate::phxvec::joint_global_position(boma, Hash40::new(w.socket), &mut p, true);
     PostureModule::set_pos(abm, &p);
     PostureModule::set_lr(abm, PostureModule::lr(boma));
     PostureModule::update_rot_y_lr(abm);
@@ -955,9 +955,9 @@ unsafe fn probe(
     let mut sock = Vector3f { x: 0.0, y: 0.0, z: 0.0 };
     // `top` is the model's implicit root, not a skeleton bone; `trans` sits at the same point.
     let sock_bone = if w.socket == "top" { "trans" } else { w.socket };
-    ModelModule::joint_global_position(boma, Hash40::new(sock_bone), &mut sock, true);
+    crate::phxvec::joint_global_position(boma, Hash40::new(sock_bone), &mut sock, true);
     let mut hd = Vector3f { x: 0.0, y: 0.0, z: 0.0 };
-    ModelModule::joint_global_position(boma, Hash40::new("head"), &mut hd, true);
+    crate::phxvec::joint_global_position(boma, Hash40::new("head"), &mut hd, true);
 
     let where_ = if !exist || w.probe_bone.is_empty() {
         "-".to_string()
@@ -989,14 +989,14 @@ unsafe fn probe(
             // drifts as he moves. The parachute's root is `Have`; the swords' is `HaveR`.
             let root = if w.article == "parachute" { "have" } else { "haver" };
             let mut ar = Vector3f { x: 0.0, y: 0.0, z: 0.0 };
-            ModelModule::joint_global_position(abm, Hash40::new(root), &mut ar, true);
+            crate::phxvec::joint_global_position(abm, Hash40::new(root), &mut ar, true);
             // PROBE BONE vs HEAD is the question the playtest asks -- "above Pikachu" -- with the
             // lateral axis times `lr`, so a correctly-following bone reads the same both ways.
             let mut ap = Vector3f { x: 0.0, y: 0.0, z: 0.0 };
-            ModelModule::joint_global_position(abm, Hash40::new(w.probe_bone), &mut ap, true);
+            crate::phxvec::joint_global_position(abm, Hash40::new(w.probe_bone), &mut ap, true);
             let pos = *PostureModule::pos(abm);
             let mut tr = Vector3f { x: 0.0, y: 0.0, z: 0.0 };
-            ModelModule::joint_global_position(boma, Hash40::new("trans"), &mut tr, true);
+            crate::phxvec::joint_global_position(boma, Hash40::new("trans"), &mut tr, true);
             format!(
                 "root-sock=({:.2},{:.2},{:.2}) root-trans=({:.2},{:.2},{:.2}) {}-head=({:.2},{:.2},{:.2}) \
                  apos-head=({:.2},{:.2},{:.2}) vis={} head=({:.1},{:.1}) gjp=({:.2},{:.2},{:.2})",

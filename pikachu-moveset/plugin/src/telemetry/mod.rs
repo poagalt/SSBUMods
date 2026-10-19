@@ -616,7 +616,7 @@ unsafe fn mirror_probe(boma: *mut smash::app::BattleObjectModuleAccessor, entry:
     };
     // `haver` is the reference for the grafts, so it is read first and once.
     let mut hv = Vector3f { x: -9999.0, y: -9999.0, z: 0.0 };
-    ModelModule::joint_global_position(boma, Hash40::new("haver"), &mut hv, true);
+    crate::phxvec::joint_global_position(boma, Hash40::new("haver"), &mut hv, true);
     if hv.x < -9000.0 {
         return;
     }
@@ -624,7 +624,7 @@ unsafe fn mirror_probe(boma: *mut smash::app::BattleObjectModuleAccessor, entry:
     // left-right axis by `lr` makes a bone that follows him read the same both ways round.
     let rel = |bone: &str| -> String {
         let mut p = Vector3f { x: -9999.0, y: -9999.0, z: 0.0 };
-        ModelModule::joint_global_position(boma, Hash40::new(bone), &mut p, true);
+        crate::phxvec::joint_global_position(boma, Hash40::new(bone), &mut p, true);
         if p.x < -9000.0 {
             return format!("{bone}=absent");
         }
@@ -650,7 +650,7 @@ unsafe fn mirror_probe(boma: *mut smash::app::BattleObjectModuleAccessor, entry:
     // a mirror does not decompose that cleanly at all.
     let rot = |bone: &str| -> String {
         let mut r = Vector3f { x: -9999.0, y: -9999.0, z: 0.0 };
-        ModelModule::joint_global_rotation(boma, Hash40::new(bone), &mut r, true);
+        crate::phxvec::joint_global_rotation(boma, Hash40::new(bone), &mut r, true);
         if r.x < -9000.0 {
             return format!("{bone}=absent");
         }

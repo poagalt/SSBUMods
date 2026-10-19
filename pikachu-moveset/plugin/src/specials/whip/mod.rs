@@ -1090,7 +1090,7 @@ unsafe fn rope_joint(boma: *mut BattleObjectModuleAccessor) -> Option<Vector3f> 
     }
     let abm = crate::articles::accessor(boma, id)?;
     let mut p = Vector3f { x: 0.0, y: 0.0, z: 0.0 };
-    ModelModule::joint_global_position(abm, Hash40::new("throw_tr"), &mut p, true);
+    crate::phxvec::joint_global_position(abm, Hash40::new("throw_tr"), &mut p, true);
     Some(p)
 }
 
@@ -1980,7 +1980,7 @@ unsafe fn lariat_frame(boma: *mut BattleObjectModuleAccessor, entry: usize) {
     let d_arml = match v {
         Some((id, _, _, _)) => crate::victim::boma(id).map(|vb| {
             let mut a = Vector3f { x: -9999.0, y: -9999.0, z: 0.0 };
-            ModelModule::joint_global_position(boma, Hash40::new("arml"), &mut a, true);
+            crate::phxvec::joint_global_position(boma, Hash40::new("arml"), &mut a, true);
             if a.x < -9000.0 {
                 return -1.0;
             }

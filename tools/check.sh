@@ -927,6 +927,26 @@ bash "$ROOT/tools/check-slot.sh" || rc=1
 return $rc
 }
 
+# THE GAME'S phx::Vector3f IS 16 BYTES AND skyline_smash's IS 12. A native that fills one writes the
+# fourth lane past a Rust local, and on 2026-10-19 that lane zeroed the low half of a saved return
+# address and crashed the game mid-whip. src/phxvec.rs hands the native a 16-byte buffer; this keeps
+# the raw call from coming back anywhere else.
+gate_def gate_4q "4q. no Vector3f out-parameter bypasses the 16-byte wrapper"
+gate_4q() {
+local rc=0
+local raw
+raw=$(grep -rnE 'ModelModule::joint_global_(position|rotation)\(' "$ROOT/pikachu-moveset/plugin/src" --include=*.rs | grep -v '/phxvec.rs:' || true)
+if [ -n "$raw" ]; then
+    echo "  FAIL raw joint_global_position/rotation call(s) with a 12-byte Vector3f -- use crate::phxvec:"
+    printf '%s\n' "$raw" | sed "s|^$ROOT/||" | sed 's/^/         /'
+    rc=1
+else
+    n=$(grep -rcE 'crate::phxvec::joint_global_(position|rotation)\(' "$ROOT/pikachu-moveset/plugin/src" --include=*.rs | awk -F: '{s+=$2} END{print s+0}')
+    echo "  ok  all $n joint_global_position/rotation call(s) go through src/phxvec.rs"
+fi
+return $rc
+}
+
 gate_def gate_4c "4c. hand-written code uses no other fighter's constants"
 gate_4c() {
 local rc=0
