@@ -288,6 +288,7 @@ fn append_clone(root: &mut ParamStruct, key: u64, from: u64, to: u64, edits: &[(
 /// nothing else.
 unsafe fn patch_database(hash: u64, data: *mut u8, length: usize, out_size: &mut usize, name: &str,
                          edit: fn(&mut ParamStruct) -> Result<(), String>) -> bool {
+    crate::telemetry::sink::diag(format!("[rat] CHARASLOT {name}: callback in, {length:#x}-byte buffer"));
     let mut loaded = 0usize;
     if !arcrop_load_file(hash, data, length, &mut loaded) || loaded == 0 || loaded > length {
         crate::telemetry::sink::diag(format!("[rat] CHARASLOT {name}: could not load the base file into {length:#x} bytes; row NOT added"));
@@ -339,12 +340,51 @@ fn edit_layout_db(root: &mut ParamStruct) -> Result<(), String> {
     ])
 }
 
+/// THE WORK RUNS ON ITS OWN THREAD, AND THE FIRST BUILD CRASHED THE GAME AT BOOT FOR NOT DOING SO.
+/// ARCropolis calls a file callback on the game's file-loading thread, whose whole stack is 64 KiB
+/// and already deep in ARCropolis's own load by the time it gets here. Doing the nested load (which
+/// runs ARCropolis's prcxml patch inside it) and the prc rewrite on top of that overflowed it:
+/// crash report 01792398052, a data abort with SP 0x2980 bytes below the bottom of a 0x10000-byte
+/// stack, inside the game's `free`, called from ARCropolis, and no "row added" line in the log.
+///
+/// So the callback only hands off and waits. The loader thread is blocked on `join` for the whole
+/// of the work, so nothing else runs a load meanwhile, and `arcrop_load_file` takes no lock (it
+/// reaches the filesystem through `RwLock::get_mut` on a `static mut`), so the wait cannot
+/// deadlock against it. A worker that fails to start or returns false costs the row only:
+/// ARCropolis then serves the next entry, which is exactly the load without this callback.
+const WORKER_STACK: usize = 0x10_0000;
+
+fn on_worker(hash: u64, data: *mut u8, length: usize, out_size: &mut usize, name: &'static str,
+             edit: fn(&mut ParamStruct) -> Result<(), String>) -> bool {
+    let buffer = data as usize;
+    let worker = std::thread::Builder::new().stack_size(WORKER_STACK).spawn(move || {
+        let mut size = 0usize;
+        let ok = unsafe { patch_database(hash, buffer as *mut u8, length, &mut size, name, edit) };
+        (ok, size)
+    });
+    match worker.map(|handle| handle.join()) {
+        Ok(Ok((true, size))) => {
+            *out_size = size;
+            true
+        },
+        Ok(Ok((false, _))) => false,
+        Ok(Err(_)) => {
+            crate::telemetry::sink::diag(format!("[rat] CHARASLOT {name}: worker thread panicked; row NOT added"));
+            false
+        },
+        Err(e) => {
+            crate::telemetry::sink::diag(format!("[rat] CHARASLOT {name}: could not start a worker thread ({e}); row NOT added"));
+            false
+        },
+    }
+}
+
 extern "C" fn chara_db_callback(hash: u64, data: *mut u8, length: usize, out_size: &mut usize) -> bool {
-    unsafe { patch_database(hash, data, length, out_size, "ui_chara_db", edit_chara_db) }
+    on_worker(hash, data, length, out_size, "ui_chara_db", edit_chara_db)
 }
 
 extern "C" fn layout_db_callback(hash: u64, data: *mut u8, length: usize, out_size: &mut usize) -> bool {
-    unsafe { patch_database(hash, data, length, out_size, "ui_layout_db", edit_layout_db) }
+    on_worker(hash, data, length, out_size, "ui_layout_db", edit_layout_db)
 }
 
 unsafe fn symbol_present(name: &str) -> bool {
