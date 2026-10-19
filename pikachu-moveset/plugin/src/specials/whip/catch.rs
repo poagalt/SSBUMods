@@ -71,9 +71,9 @@ const CATCH_TOP_Y: f32 = 8.333334 + 4.166667;
 /// before grabbing them, while native incineroar grabs them immediately." `find_victim_in_range`
 /// is why: it takes the victim's ORIGIN inside the capsules' end points, [0, 10.94] forward. The
 /// CATCH boxes on frame 18 test the victim's HURTBOX against capsules of radius 4.17 and 1.56, so a
-/// body whose origin is past 11 is still caught on frame 18 natively. That session's log has five
-/// of twelve whips refused on frame 18 at fwd 11.04 to 11.32 and caught a few frames later -- the
-/// frames in which Pikachu's lunge shoved them.
+/// body whose origin is past 11 is still caught on frame 18 natively. That session's log (10-19,
+/// 21:52) has three grounded whips refused on frame 18 at fwd 11.04 to 11.32 and caught on a later
+/// frame -- the frames in which Pikachu's lunge shoved them.
 ///
 /// THE ENGINE DOES DETECT IT. When a CATCH box connects, `CaptureModule::capture` on the victim
 /// (main 0x3ede00) builds a link event, hash40("capture") = 0x78bfea6e5, message 10, and sends it
