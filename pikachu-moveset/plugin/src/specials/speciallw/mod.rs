@@ -468,6 +468,14 @@ unsafe fn set_revenge_muls(
 pub unsafe fn absorb_armed(entry: usize) -> bool {
     entry < 8 && ABSORB_ARMED[entry]
 }
+
+/// Is a Revenge boost stored? Incineroar's own code asks the same question of his instance flag
+/// 0x200000E8 (raised by his counter callback, lowered when the boost is spent or lost); this port
+/// keeps the boost in TIMER instead. `whip::hit` asks, for the critical-hit zoom a boosted lariat
+/// or smash attack gets.
+pub unsafe fn boost_active(entry: usize) -> bool {
+    entry < 8 && TIMER[entry] > 0
+}
 /// Last frame's `AttackModule::is_attack_occur`, so the consumption can be charged on the rising
 /// edge. The flag is sticky for the whole move, which is why reading it directly spent a boost on
 /// the counter's own fire -- see the consumption test.

@@ -35,10 +35,17 @@
 //! frame that his slot runs. Everything after the events is the VICTIM's native code; nothing here
 //! moves or launches anybody.
 //!
-//! NOT PORTED HERE: slot 36's Revenge branch (main 0x696720, the critical-hit zoom with
-//! `param_special_s`'s critical_* params). It reads those params through the fighter's own param
-//! table, not `get_param`, and Pikachu's own `param_special_s` has none of them, so it needs the
-//! keys in his vl.prc first. That is its own build.
+//! AND SLOT 36'S REVENGE BRANCH, the critical-hit zoom. Last thing in 0xab9970: with Revenge's
+//! boost stored (his instance flag 0x200000E8), a hit from a smash attack (ATTACK_S4, _LW4, _HI4)
+//! or the lariat calls main 0x696720(boma, record, FIGHTER_KIND_GAOGAEN, param object, 1, 0, 0, 0,
+//! 0), with `param_special_lw` for the smashes and `param_special_s` for the lariat (and
+//! `param_special_hi` for Cross Chop's bound, which Rat of Doom does not have). That helper decides
+//! from the record whether the hit earns the zoom (0x695f20) and reads critical_frame and the other
+//! six out of FighterParamAccessor2's table FOR THE KIND IT IS GIVEN -- a direct table read, which
+//! src/params cannot answer, and Incineroar's table is not even loaded in a match he is not in. So
+//! the call here passes PIKACHU's kind, and tools/gen-vlprc.sh adds Incineroar's seven keys to
+//! Pikachu's own two objects. The boost test is the port's (`speciallw::boost_active`), since the
+//! port keeps the boost in its own state rather than on his instance flag.
 use smash::app::{lua_bind::*, *};
 use smash::lib::lua_const::*;
 use smash::phx::Hash40;
@@ -52,6 +59,10 @@ const HIT_EVENT: usize = 0x627e10;
 const HIT_EVENT_HEAD: [u32; 6] = [0x529ee008, 0xaa0103e2, 0xaa0003e1, 0xf8686800, 0xb4000080, 0xf9400008];
 const FRAME: usize = 0x61a0a0;
 const FRAME_HEAD: [u32; 6] = [0xd10143ff, 0xf9000bf7, 0xa90257f6, 0xa9034ff4, 0xa9047bfd, 0x910103fd];
+/// The critical-hit helper slot 36 calls, and its first six words.
+const CRITICAL: usize = 0x696720;
+const CRITICAL_HEAD: [u32; 6] = [0xd101c3ff, 0xa9016ffc, 0xa90267fa, 0xa9035ff8, 0xa90457f6, 0xa9054ff4];
+static mut CRITICAL_OK: bool = false;
 
 /// The release event slot 19 sends, main 0xab90a0.
 const RELEASE_EVENT: u64 = 0x18_483a_0624;
@@ -64,8 +75,8 @@ unsafe fn entry_of(boma: *mut BattleObjectModuleAccessor) -> usize {
     WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_ENTRY_ID) as usize
 }
 
-/// A Rat of Doom in one of the three follow-ups, and that follow-up's hit event.
-unsafe fn followup(fighter: *mut u8) -> Option<(*mut BattleObjectModuleAccessor, i32, u64)> {
+/// A Rat of Doom's accessor.
+unsafe fn rat(fighter: *mut u8) -> Option<*mut BattleObjectModuleAccessor> {
     if fighter.is_null() {
         return None;
     }
@@ -76,6 +87,12 @@ unsafe fn followup(fighter: *mut u8) -> Option<(*mut BattleObjectModuleAccessor,
     {
         return None;
     }
+    Some(boma)
+}
+
+/// A Rat of Doom in one of the three follow-ups, and that follow-up's hit event.
+unsafe fn followup(fighter: *mut u8) -> Option<(*mut BattleObjectModuleAccessor, i32, u64)> {
+    let boma = rat(fighter)?;
     let status = StatusModule::status_kind(boma);
     let event = if status == RAT_STATUS_KIND_SPECIAL_S_SHOULDER {
         0x1d_7c6a_7139
@@ -106,24 +123,32 @@ unsafe fn victim_off(boma: *mut BattleObjectModuleAccessor, vb: *mut BattleObjec
     (PostureModule::pos_x(vb) - PostureModule::pos_x(boma)) * PostureModule::lr(boma)
 }
 
-/// Slot 36's follow-up branch.
+/// Slot 36: the follow-up branch, then the Revenge branch, in his order.
 #[skyline::hook(offset = ATTACK_HIT)]
 unsafe fn fighter_attack_hit(fighter: *mut u8, msg: *mut u8, a2: u64, a3: u64) -> u64 {
     let ret = call_original!(fighter, msg, a2, a3);
     if msg.is_null() {
         return ret;
     }
-    let Some((boma, status, _)) = followup(fighter) else {
-        return ret;
-    };
     let rec = *(msg.add(0x10) as *const *const u8);
     if rec.is_null() {
         return ret;
     }
+    followup_hit(fighter, rec);
+    if let Some(boma) = rat(fighter) {
+        revenge_critical(boma, rec);
+    }
+    ret
+}
+
+unsafe fn followup_hit(fighter: *mut u8, rec: *const u8) {
+    let Some((boma, status, _)) = followup(fighter) else {
+        return;
+    };
     let target = *(rec.add(0x24) as *const u32);
     let held = state::swing_thrown_fighter(entry_of(boma));
     if held == *BATTLE_OBJECT_ID_INVALID as u32 || held != target {
-        return ret;
+        return;
     }
     WorkModule::on_flag(boma, *FIGHTER_GAOGAEN_STATUS_SPECIAL_S_FLAG_HIT);
     if status == RAT_STATUS_KIND_SPECIAL_S_LARIAT {
@@ -135,7 +160,35 @@ unsafe fn fighter_attack_hit(fighter: *mut u8, msg: *mut u8, a2: u64, a3: u64) -
         MotionModule::frame(boma),
         if status == RAT_STATUS_KIND_SPECIAL_S_LARIAT { ", quake L" } else { "" }
     ));
-    ret
+}
+
+/// Slot 36's tail: a Revenge-boosted smash attack or lariat asks for the critical-hit zoom.
+unsafe fn revenge_critical(boma: *mut BattleObjectModuleAccessor, rec: *const u8) {
+    if !CRITICAL_OK || !crate::specials::speciallw::boost_active(entry_of(boma)) {
+        return;
+    }
+    let status = StatusModule::status_kind(boma);
+    let object = if status == *FIGHTER_STATUS_KIND_ATTACK_S4
+        || status == *FIGHTER_STATUS_KIND_ATTACK_LW4
+        || status == *FIGHTER_STATUS_KIND_ATTACK_HI4
+    {
+        smash::hash40("param_special_lw")
+    } else if status == RAT_STATUS_KIND_SPECIAL_S_LARIAT {
+        smash::hash40("param_special_s")
+    } else {
+        return;
+    };
+    let text = skyline::hooks::getRegionAddress(skyline::hooks::Region::Text) as usize;
+    let critical: extern "C" fn(*mut BattleObjectModuleAccessor, *const u8, i32, u64, u64, i64, u64, u64, u8) -> u32 =
+        std::mem::transmute(text + CRITICAL);
+    let zoomed = critical(boma, rec, *FIGHTER_KIND_PIKACHU, object, 1, 0, 0, 0, 0) & 1 != 0;
+    crate::telemetry::sink::diag(format!(
+        "[rat] REVENGE-CRITICAL p{} boosted hit on {:#x} from {status:#x} ({}) -- {}",
+        entry_of(boma),
+        *(rec.add(0x24) as *const u32),
+        if object == smash::hash40("param_special_s") { "param_special_s" } else { "param_special_lw" },
+        if zoomed { "critical zoom" } else { "no zoom (the helper's own test said no)" }
+    ));
 }
 
 /// Slot 41's body, after the base it calls first.
@@ -233,6 +286,7 @@ pub(super) fn install() {
             return;
         }
         skyline::install_hooks!(fighter_attack_hit, fighter_hit_event, fighter_frame);
+        CRITICAL_OK = verified(CRITICAL, &CRITICAL_HEAD);
         crate::telemetry::sink::diag(
             "[rat] WHIP-HIT armed: the follow-ups' hit, hit event and DAMAGE_CUT release are Incineroar's".into(),
         );
