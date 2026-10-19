@@ -60,6 +60,14 @@
 //! model on the character select screen". Sans ships the same eight files under its own name.
 //! `tools/arc-pull/paths-ui.txt` pulls Pikachu's c00 set to copy from, and the pull needs the game
 //! running.
+//!
+//! TWO ROUTES TO THE SAME ROW SINCE 2026-10-19. The game updated to 13.0.5 and CSK 5.0.6, a 13.0.4
+//! build with fixed addresses, crashes it on boot. `install` uses CSK's API when CSK is loaded --
+//! which keeps this working unchanged the day a 13.0.5 CSK ships -- and otherwise `native.rs`,
+//! which does the five things CSK did for this row itself. Never both: each would add 120 to the
+//! colour.
+mod native;
+
 use std::collections::HashMap;
 
 use smashline::Agent;
@@ -104,6 +112,11 @@ pub const RAT_COSTUMES: &[usize] = &[RAT_COSTUME];
 /// Set false to leave the roster untouched without unpicking the module.
 pub const ENABLED: bool = true;
 
+/// The row's `name_id`. The CSS text labels in `mod/ui/message/msg_name.xmsbt` are keyed by it
+/// (`nam_chr1_00_ratofdoom` ...), and `tools/check-name.sh` reads it from this line, so the two
+/// cannot drift.
+pub const NAME_ID: &str = "ratofdoom";
+
 
 /// A Pikachu `Agent` already gated to Rat of Doom's costume.
 ///
@@ -139,6 +152,21 @@ pub fn install() {
     if !ENABLED {
         return;
     }
+    if csk_loaded() {
+        install_csk();
+    } else {
+        native::install();
+    }
+}
+
+/// Is The CSK Collection loaded? Asked by symbol, because calling its API without it crashes.
+fn csk_loaded() -> bool {
+    let mut out: usize = 0;
+    let name = "csk_collection_version\0";
+    unsafe { skyline::nn::ro::LookupSymbol(&mut out as *mut usize, name.as_ptr()) == 0 && out != 0 }
+}
+
+fn install_csk() {
     // NO VERSION CHECK, AND THE WIKI IS WRONG THAT ONE IS AVAILABLE. Its first example calls
     // `csk_collection_version()`, but at rev e144a25 that name exists only inside the crate's
     // `extern "C"` block -- there is no safe wrapper, so the call does not compile. The API's
@@ -153,7 +181,7 @@ pub fn install() {
         ui_chara_id: UI_CHARA_RATOFDOOM,
         clone_from_ui_chara_id: Some(UI_CHARA_PIKACHU),
         // `StringType` wraps `CStrCSK`, not `String` -- the wiki example does not compile here.
-        name_id: csk::StringType::Overwrite(csk::CStrCSK::new("ratofdoom")),
+        name_id: csk::StringType::Overwrite(csk::CStrCSK::new(NAME_ID)),
         color_num: csk::UnsignedByteType::Overwrite(RAT_COSTUMES.len() as u8),
         extra_index_maps: csk::UnsignedByteMap::Overwrite(HashMap::from([(
             COLOR_START_INDEX,

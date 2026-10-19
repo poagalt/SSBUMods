@@ -28,6 +28,11 @@ smash_singletons = { git = "https://github.com/WuBoytH/smash_singletons.git" }
 # PINNED BY REV for the same reason smashline is: an unpinned git dependency silently takes
 # master, and this one reaches into the game's UI databases. e144a25 is 2026-04-27.
 the_csk_collection_api = { git = "https://github.com/Coolsonickirby/the_csk_collection_api", rev = "e144a25f97c247c058b8cd8641df0435b0ffe361" }
+# Reads and writes ui_chara_db / ui_layout_db for the roster row when CSK is not loaded
+# (src/charaslot/native.rs). The same param library ARCropolis patches those files with.
+# `indexmap-std` because indexmap 1.x detects std with a build probe that fails on the Switch
+# target, and without std its IndexSet has no default hasher and no `new`.
+prc-rs = { version = "1.6.1", features = ["indexmap-std"] }
 
 [profile.dev]
 panic = "abort"

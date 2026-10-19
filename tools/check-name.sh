@@ -47,7 +47,7 @@ txt=$(perl -0777 -ne 's/\x00//g; print' "$F")
 # of the fighter called `pikachu`, so the mod's name went over VANILLA Pikachu on the character
 # select screen while its own row had no name text at all. Reported from hardware in exactly those
 # words. Read from the plugin's registration so the two cannot drift.
-NAMEID=$(grep 'CStrCSK::new(' "$ROOT/pikachu-moveset/plugin/src/charaslot/mod.rs" | head -1 | awk -F'"' '{print $2}')
+NAMEID=$(grep 'pub const NAME_ID: &str = "' "$ROOT/pikachu-moveset/plugin/src/charaslot/mod.rs" | head -1 | awk -F'"' '{print $2}')
 if [ -z "${NAMEID:-}" ]; then
     echo "  FAIL cannot read the row's name_id out of plugin/src/charaslot/mod.rs"; exit 1
 fi

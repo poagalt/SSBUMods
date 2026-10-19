@@ -32,7 +32,7 @@ OUT="$ROOT/pikachu-moveset/mod/ui/message/msg_name.xmsbt"
 # `nam_*_00_sans`, against a `Name ID: sans` in its README, and it renames nothing of Palutena's.
 #
 # Parsed from the Rust rather than restated, for the same reason the slot number is.
-SLOTNAME=$(grep 'CStrCSK::new(' "$ROOT/pikachu-moveset/plugin/src/charaslot/mod.rs" | head -1 | awk -F'"' '{print $2}')
+SLOTNAME=$(grep 'pub const NAME_ID: &str = "' "$ROOT/pikachu-moveset/plugin/src/charaslot/mod.rs" | head -1 | awk -F'"' '{print $2}')
 if [ -z "${SLOTNAME:-}" ]; then
     echo "  REFUSING: cannot read the row's name_id out of plugin/src/charaslot/mod.rs" >&2
     exit 1

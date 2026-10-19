@@ -127,7 +127,7 @@ fi
 # find. `Documents/switch/Sans Moveset` labels every one of its entries `nam_*_00_sans` against a
 # `Name ID: sans`, and renames nothing of Palutena's.
 XMSBT="$MOD/ui/message/msg_name.xmsbt"
-NAMEID=$(grep 'CStrCSK::new(' "$CHARASLOT" | head -1 | awk -F'"' '{print $2}')
+NAMEID=$(grep 'pub const NAME_ID: &str = "' "$CHARASLOT" | head -1 | awk -F'"' '{print $2}')
 if [ -z "${NAMEID:-}" ]; then
     echo "  FAIL cannot read the row's name_id out of plugin/src/charaslot/mod.rs"
     rc=1
