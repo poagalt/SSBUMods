@@ -343,10 +343,27 @@ pub fn installed() -> impl Iterator<Item = (usize, &'static Candidate)> {
 /// `smashline_clone_weapon` returns the index within the fighter's NEW_ARTICLES list, and the real
 /// article id is the fighter's own article count plus that index -- so this is derivable from the
 /// table and needs no runtime state, which is what makes it safe to call from a per-frame hook.
+/// (smashline #87 returns the generate id itself; `install` checks the two agree.)
 pub fn article_id(host_name: &str) -> Option<i32> {
     installed()
         .find(|(_, c)| c.host_name == host_name)
         .map(|(i, _)| PIKACHU_VANILLA_ARTICLES + i as i32)
+}
+
+/// THE WEAPON KIND EACH INSTALLED CLONE RUNS AS, by its position in `installed()`. Filled by
+/// `install`; -1 until then.
+///
+/// Under smashline 1.6.x a clone keeps its donor's kind, so this is just `weapon_kind`. Under
+/// smashline #87 ("Cloning experiments") every clone gets a kind of its own, returned by
+/// `clone_weapon` -- and anything that recognises our weapons by the DONOR's kind (the param
+/// provider's spikeball and rope, the neutralize hook) would silently stop recognising them. So
+/// they all ask here.
+static mut CLONE_KINDS: [i32; 16] = [-1; 16];
+
+pub fn clone_kind(host_name: &str) -> Option<i32> {
+    let (i, _) = installed().find(|(_, c)| c.host_name == host_name)?;
+    let k = unsafe { *CLONE_KINDS.get(i)? };
+    if k >= 0 { Some(k) } else { None }
 }
 
 /// The weapon kind for a row, resolved through the crate's `lua_const` table rather than written
@@ -423,8 +440,14 @@ pub fn install() {
             continue;
         };
         let idx = smashline::clone_weapon(c.donor, kind, "pikachu", c.host_name, true);
+        // smashline 1.6.x: the clone runs as its donor's kind.
+        unsafe {
+            if let Some(slot) = CLONE_KINDS.get_mut(i) {
+                *slot = kind;
+            }
+        }
         crate::telemetry::sink::diag(format!(
-            "[rat] articles: cloned {} -> clone_weapon returned {idx}, expected article id {:#x}",
+            "[rat] articles: cloned {} -> clone_weapon returned {idx}, expected article id {:#x}, runs as kind {kind:#x}",
             c.host_name,
             PIKACHU_VANILLA_ARTICLES + i as i32
         ));

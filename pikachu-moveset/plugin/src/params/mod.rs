@@ -121,7 +121,8 @@ unsafe fn is_pikachu(boma: *mut BattleObjectModuleAccessor) -> bool {
 /// matched `param_spikeball`, so the owner lookup never runs for any other read in the game -- a
 /// vanilla Piranha Plant's ball pays it and falls through.
 unsafe fn is_rat_spikeball(boma: *mut BattleObjectModuleAccessor) -> bool {
-    is_rat_weapon(boma, *WEAPON_KIND_PACKUN_SPIKEBALL)
+    // The kind OUR clone runs as, which is Piranha Plant's under smashline 1.6.x and its own under #87.
+    crate::articles::clone_kind("spikeball").map_or(false, |k| is_rat_weapon(boma, k))
 }
 
 /// Is this accessor a weapon of `kind` that a RAT OF DOOM owns? The same test for every cloned
@@ -202,7 +203,7 @@ unsafe fn get_param_int_hook(
             return value as i32;
         }
     }
-    if object == PARAM_ROPE && is_rat_weapon(boma, *WEAPON_KIND_GAOGAEN_ROPE) {
+    if object == PARAM_ROPE && crate::articles::clone_kind("rope").map_or(false, |k| is_rat_weapon(boma, k)) {
         if let Some(value) = rope(key) {
             return value as i32;
         }
@@ -249,7 +250,7 @@ unsafe fn get_param_float_hook(
             return value;
         }
     }
-    if object == PARAM_ROPE && is_rat_weapon(boma, *WEAPON_KIND_GAOGAEN_ROPE) {
+    if object == PARAM_ROPE && crate::articles::clone_kind("rope").map_or(false, |k| is_rat_weapon(boma, k)) {
         if let Some(value) = rope(key) {
             return value;
         }

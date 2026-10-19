@@ -384,7 +384,10 @@ static mut SEEN: [u32; 2] = [0; 2];
 
 unsafe fn neutralise(object: *mut u8, kind: u32, entry: u32) {
     for (row, row_kind, slots, host) in live_rows() {
-        if kind as i32 != row_kind {
+        // The kind the clone RUNS as (super::clone_kind), not the donor's `row_kind`: under
+        // smashline #87 they differ, and a weapon initialised with its own kind would never match.
+        // `live_rows` keeps the donor's, because install() reads it before anything is cloned.
+        if kind as i32 != super::clone_kind(host).unwrap_or(row_kind) {
             continue;
         }
         let absent = donor_kind(host).map_or(true, |k| donor_absent(k));
