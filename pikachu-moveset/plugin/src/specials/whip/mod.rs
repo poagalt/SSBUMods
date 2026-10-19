@@ -32,6 +32,8 @@
 pub mod state;
 // The catch, which is the one thing Incineroar's own code does not do. See catch.rs.
 mod catch;
+// The lariat window, on Incineroar's own search shapes. See areas.rs.
+mod areas;
 
 // ==== WHAT OF `gaogaen/param_special_s` THIS MODULE DOES NOT USE, AND WHY ====
 //
@@ -78,19 +80,10 @@ mod catch;
 //                                    `whip::state::LARIAT_AREA_HIT_POS_X` instead. The behaviour
 //                                    is present; the call cannot be.
 //
-// THE CAPSULE DIMENSIONS BEYOND x1. `whip_update_areas` reduces each area to the 1-D interval its
-// x offsets describe, because the victim is carried at our own height for the whole run, so the
-// y span and the radius cannot change the answer. `node` names the bone the capsule hangs off --
-// `top` for all three, which is the corroboration that the offsets are CAPTOR-RELATIVE and is
-// why that function anchors them where it does.
-//   NOT MODELLED: special_s_lariat_node special_s_lariat_size
-//   NOT MODELLED: special_s_lariat_offset_y1 special_s_lariat_offset_x2 special_s_lariat_offset_y2
-//   NOT MODELLED: special_s_lariat_end_node special_s_lariat_end_size
-//   NOT MODELLED: special_s_lariat_end_offset_y1 special_s_lariat_end_offset_x2
-//   NOT MODELLED: special_s_lariat_end_offset_y2
-//   NOT MODELLED: special_s_failure_node special_s_failure_size
-//   NOT MODELLED: special_s_failure_offset_y1 special_s_failure_offset_x2
-//   NOT MODELLED: special_s_failure_offset_y2
+// THE CAPSULE DIMENSIONS BEYOND x1 ARE READ NOW, in areas.rs, which opens the three areas as the
+// SearchModule shapes they are. This block used to decline them on the grounds that the y span
+// and the radius "cannot change the answer"; the native recording says they change it by six
+// units (see areas.rs), and that was the lariat whiff.
 //
 // THE ROPE FLIGHT, AND THIS GROUP IS A LEAD RATHER THAN A DEAD END. These govern how the victim
 // travels to the ropes and back, and the names are worth reading closely:
@@ -699,6 +692,8 @@ unsafe extern "C" fn special_s_pre(fighter: &mut L2CFighterCommon) -> L2CValue {
 /// per-fighter constant, so it is not called: Pikachu keeps whatever ledge data his own status
 /// left, and the observable is how the whip behaves at a ledge.
 unsafe extern "C" fn special_s_main(fighter: &mut L2CFighterCommon) -> L2CValue {
+    // A catch the engine detected for a whip that ended before collecting it is not this one's.
+    catch::clear_pending(fighter.module_accessor);
     let boma = fighter.module_accessor;
     let entry = entry_of(boma);
 
@@ -1282,105 +1277,32 @@ unsafe fn whip_update_areas(fighter: &mut L2CFighterCommon) {
     // happens at negative values.
     let off = (vx - PostureModule::pos_x(boma)) * PostureModule::lr(boma);
 
-    let lariat_x = WorkModule::get_param_float(boma, hash40("param_special_s"), hash40("special_s_lariat_offset_x1"));
-    let lariat_end_x = WorkModule::get_param_float(boma, hash40("param_special_s"), hash40("special_s_lariat_end_offset_x1"));
-    let failure_x = WorkModule::get_param_float(boma, hash40("param_special_s"), hash40("special_s_failure_offset_x1"));
-
-    state::set_lariat_area_length(entry, (lariat_x - lariat_end_x).abs());
-
     update_rope_x(fighter);
 
-    // MEASURED, BECAUSE THE REBOUND TRIGGER NEVER FIRED AND THERE ARE FOUR REASONS IT MIGHT NOT.
+    // THE THREE AREA FLAGS ARE NOT RAISED HERE ANY MORE. They were, from `off` crossing -24, -10 and
+    // -6, and that point test was six units late against the native shapes (areas.rs), which is the
+    // lariat whiff. Incineroar's own search shapes raise them now, from the hook in areas.rs, and the
+    // THROW loop reads them exactly as before.
     //
-    // `rope rebound` appeared zero times in the log, so `lariat_been_out` never went true, so the
-    // victim was never sampled inside [-24, -10]. That is either: they do not travel at all (the
-    // STOP energy from `..._THROWN_SPEED_X` is not moving them), they travel too little (brake and
-    // limit eat the 1.6), they travel the WRONG WAY (an `lr` sign flip would make `off` positive,
-    // and `whip_release`'s FAILURE path does call `reverse_lr`), or this function is not running
-    // during the flight at all. One line every ten frames separates all four, and the victim's own
-    // status frame is in it so the 30-frame `MOVE_CANCEL_FRAME` window is visible too.
-    // THE ROPE IS AT THE FAR EDGE (-24), NOT AT THE NEAR ONE, and conflating the two slung the
-    // victim back the instant he passed behind Pikachu.
-    //
-    // The playtest with the thresholds finally non-zero: "alolan whip now immediately slings mario
-    // the opposite direction of the throw against the ropes". The flight in the log is
-    // +16 -> -10.29 (f40) -> -18.29 (f50) -> -26.29 (f60) -> -42 (f70), so the window [-24, -10]
-    // is first touched at its NEAR edge, -10, while he is still travelling OUT. The rebound fired
-    // there, `SwingGaogaenReturn` reversed his facing, and he was thrown back before he had gone
-    // anywhere.
-    //
-    // `special_s_lariat_offset_x1` = -24 is where the ropes are; -10 is
-    // `special_s_lariat_end_offset_x1`, the line past which the window CLOSES on the way home.
-    //
-    // -24 IS NOT THE ROPE. That reading drove the rebound off this line for four rounds, and the
-    // native measurement says the rope catches the victim at -41.55 -- seventeen units further --
-    // while -24 is simply the first of three tripwires they cross going out and again coming back.
-    // The rebound is now timed, not placed: see `whip_flight`. All this line does is latch "they
-    // have been out past the lariat line at least once", which is what makes the interval
-    // meaningful on the return trip and nothing else.
-    if off <= lariat_x {
-        state::set_lariat_been_out(entry, true);
-    }
-    let in_lariat = state::lariat_been_out(entry) && off >= lariat_x && off <= lariat_end_x;
-    let f = MotionModule::frame(boma) as i32;
-    // EVERY FRAME WHILE THEY ARE IN THE AIR, ten-frame samples otherwise.
-    //
-    // The last open question about the whip is the one the playtest describes as "the frame where
-    // lariat lands mario is mostly behind pikachu already, barely at the edge of the hitbox", and
-    // it cannot be answered at ten-frame resolution: the native return leg is NINE frames long. A
-    // per-frame `off` during THROWN/ATTACH_ROPE/RETURN is directly comparable to the native
-    // recording, which has
-    //
-    //     f36 THROWN off=-7.09   f44 ATTACH_ROPE off=-41.55   f64 RETURN off=-46.59   f73 off=+3.09
-    //
-    // i.e. roughly 5.5 units a frame coming home. `special_s_through_target_return_speed` is 2.8,
-    // so either the captor closes the other half himself during the lariat or the port is reading
-    // the return wrong -- and those two look identical at this resolution and nothing alike at
-    // one frame.
+    // EVERY FRAME WHILE THE VICTIM IS IN FLIGHT, ten-frame samples otherwise, in the columns of the
+    // native recording (`work/pt18.log`: `area L=1 Lend=0 F=0`) so the two logs line up by eye.
     let vst = crate::victim::boma(state::swing_thrown_fighter(entry))
         .map(|v| StatusModule::status_kind(v))
         .unwrap_or(-1);
     let in_flight = vst == *FIGHTER_STATUS_KIND_SWING_GAOGAEN_THROWN
         || vst == *FIGHTER_STATUS_KIND_SWING_GAOGAEN_ATTACH_ROPE
         || vst == *FIGHTER_STATUS_KIND_SWING_GAOGAEN_RETURN;
+    let f = MotionModule::frame(boma) as i32;
     if in_flight || f % 10 == 0 {
+        let flag = |id: i32| WorkModule::is_flag(boma, id) as i32;
         crate::telemetry::sink::diag(format!(
-            "[rat] WHIP p{entry} f{f} area: off={off:.2} in={in_lariat} out={} \
-             lariat={lariat_x:.0} end={lariat_end_x:.0} fail={failure_x:.0} vst={vst:#x} lr={:.0}",
-            state::lariat_been_out(entry),
+            "[rat] WHIP p{entry} f{f} area: off={off:.2} L={} Lend={} F={} sh={} vst={vst:#x} lr={:.0}",
+            flag(*FIGHTER_GAOGAEN_STATUS_SPECIAL_S_FLAG_LARIAT_AREA),
+            flag(*FIGHTER_GAOGAEN_STATUS_SPECIAL_S_FLAG_LARIAT_END_AREA),
+            flag(*FIGHTER_GAOGAEN_STATUS_SPECIAL_S_FLAG_FAILURE_AREA),
+            flag(*FIGHTER_GAOGAEN_STATUS_SPECIAL_S_FLAG_SHOULDER),
             PostureModule::lr(boma)
         ));
-    }
-    let was_in = WorkModule::is_flag(boma, *FIGHTER_GAOGAEN_STATUS_SPECIAL_S_FLAG_LARIAT_AREA);
-    if in_lariat {
-        if !was_in {
-            // Entering: raise FIRST so the loop records where the victim was. The loop clears it.
-            WorkModule::on_flag(boma, *FIGHTER_GAOGAEN_STATUS_SPECIAL_S_FLAG_LARIAT_AREA);
-            WorkModule::on_flag(
-                boma,
-                *FIGHTER_GAOGAEN_STATUS_SPECIAL_S_FLAG_LARIAT_AREA_FIRST,
-            );
-        }
-    } else if was_in {
-        WorkModule::off_flag(boma, *FIGHTER_GAOGAEN_STATUS_SPECIAL_S_FLAG_LARIAT_AREA);
-    }
-
-    // BOTH OF THESE ARE GATED ON HAVING BEEN OUT THERE FIRST, and writing them ungated was a bug
-    // I introduced and caught by re-reading my own code rather than by testing it.
-    //
-    // The areas sit at captor-relative x of -24, -10 and -6, and the victim STARTS the throw right
-    // next to the captor at off ~ 0. So `off > failure_x` (-6) is true on the very first frame,
-    // and ungated it would raise FLAG_FAILURE_AREA immediately -- the THROW loop checks that
-    // before anything else and changes status to SPECIAL_S_END, so the whole throw would have
-    // ended on frame one. `off > lariat_end_x` (-10) is true on frame one for the same reason,
-    // which would close the lariat window before it ever opened and make the lariat unreachable.
-    //
-    // The interval only means anything on the way BACK. `been_out` records that the victim has
-    // reached the lariat area at least once; until then neither line can fire. That matches the
-    // shape of the move -- thrown out to the ropes, then the window is open on the return trip,
-    // then past -10 it closes and past -6 it is a whiff.
-    if in_lariat {
-        state::set_lariat_been_out(entry, true);
     }
 
     // THE ROPE'S ONE REMAINING JOB, SUPPLIED BY THE PORT: turning the victim around.
@@ -1429,14 +1351,6 @@ unsafe fn whip_update_areas(fighter: &mut L2CFighterCommon) {
     // event is what ends it, and in the recording the victim's 0x178 and 0x179 entry traces are
     // adjacent lines. Holding them there for a duration would mean inventing one.
     whip_flight(fighter, entry, off);
-    if state::lariat_been_out(entry) && !in_lariat {
-        if off > lariat_end_x {
-            WorkModule::on_flag(boma, *FIGHTER_GAOGAEN_STATUS_SPECIAL_S_FLAG_LARIAT_END_AREA);
-        }
-        if off > failure_x {
-            WorkModule::on_flag(boma, *FIGHTER_GAOGAEN_STATUS_SPECIAL_S_FLAG_FAILURE_AREA);
-        }
-    }
 }
 
 unsafe extern "C" fn special_s_throw_main_loop(fighter: &mut L2CFighterCommon) -> L2CValue {
@@ -1645,6 +1559,7 @@ unsafe fn special_s_throw_end_body(fighter: &mut L2CFighterCommon, line: &str) -
         return false.into();
     }
     whip_release(fighter);
+    areas::close(fighter.module_accessor);
     false.into()
 }
 
@@ -2614,6 +2529,8 @@ pub fn install() {
         .status(End, RAT_STATUS_KIND_SPECIAL_S_END, end_end)
         .on_line(Main, rope_watch)
         .install();
+    areas::install();
+    catch::install();
 }
 
 /// WHERE THE ROPES ARE, in the captor's facing frame at the moment of the throw.
@@ -2884,5 +2801,8 @@ unsafe fn whip_flight(fighter: &mut L2CFighterCommon, entry: usize, off: f32) {
             *FIGHTER_STATUS_KIND_SWING_GAOGAEN_RETURN,
             "whip rope rebound",
         );
+        // The same frame the rope's bend sends its owner 0x25c84e475a, which is what opens the
+        // lariat areas natively (areas.rs).
+        areas::place(boma);
     }
 }

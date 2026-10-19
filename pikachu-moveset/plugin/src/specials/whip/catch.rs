@@ -40,13 +40,14 @@ use {
 ///
 /// `vendor/SSBU-Dumped-Scripts/.../SpecialSStart.txt`:
 ///
-///     frame 15  ATTACK id 0  (5.0 damage, angle 350)     -- a plain hitbox, not a grab
-///     frame 16  ATTACK id 1
+///     frame 15  ATTACK id 0  (0 damage, size 5, angle 350, flinchless, no hitlag)
+///     frame 16  ATTACK id 1  -- not a grab, and with no reaction it does not push either
 ///     frame 17  GrabModule::set_rebound(true)
 ///     frame 18  AttackModule::clear_all(); CATCH id 0; CATCH id 1
 ///     frame 35  grab!(GRAB_CLEAR_ALL); set_rebound(false)
 ///
-/// So the grab is live for frames 18 to 35 and the two frames before it are an ordinary 5% hit.
+/// So the grab is live for frames 18 to 35. (This used to call frames 15-16 "an ordinary 5% hit";
+/// 5.0 is the SIZE, the damage is 0 and the box is flinchless.)
 /// Looking for a victim outside that span would let the port grab where Incineroar merely hits.
 const CATCH_FIRST_FRAME: f32 = 18.0;
 const CATCH_LAST_FRAME: f32 = 35.0;
@@ -63,6 +64,116 @@ const CATCH_LAST_FRAME: f32 = 35.0;
 /// wide box covering 8.33 +/- 4.17 vertically.
 const CATCH_REACH_Z: f32 = 10.937501;
 const CATCH_TOP_Y: f32 = 8.333334 + 4.166667;
+
+/// THE ENGINE'S OWN GRAB DETECTION, which this file did not use until 2026-10-19.
+///
+/// "Point-blank, rat of doom doesn't immediately grab the opponent and pushes them back some
+/// before grabbing them, while native incineroar grabs them immediately." `find_victim_in_range`
+/// is why: it takes the victim's ORIGIN inside the capsules' end points, [0, 10.94] forward. The
+/// CATCH boxes on frame 18 test the victim's HURTBOX against capsules of radius 4.17 and 1.56, so a
+/// body whose origin is past 11 is still caught on frame 18 natively. That session's log has five
+/// of twelve whips refused on frame 18 at fwd 11.04 to 11.32 and caught a few frames later -- the
+/// frames in which Pikachu's lunge shoved them.
+///
+/// THE ENGINE DOES DETECT IT. When a CATCH box connects, `CaptureModule::capture` on the victim
+/// (main 0x3ede00) builds a link event, hash40("capture") = 0x78bfea6e5, message 10, and sends it
+/// to the captor; it completes the capture only if the captor's handler sets the record's byte
+/// +0x28. Incineroar's handler (main 0xaba3e0, his specializer slot 46, reached through the
+/// fighter's message-10 handler at main 0x635390) does, in SPECIAL_S: +0x30 = hash40("throw"),
+/// +0x28 = 1, change_status_request(SPECIAL_S_THROW), SWING_THROWN_FIGHTER = the sender at +0x20,
+/// link(0, sender). A Pikachu's handler does not, which is why the log has never once said ENGINE
+/// caught.
+///
+/// SO THIS WATCHES FOR THAT EVENT and catches exactly the fighter the engine's collision found, on
+/// the frame after it found them. The capture itself is still made by hand (`take_captive`),
+/// because `whip_release_teardown` and `victim::drop_capture` are built around a hand-made
+/// capture, and an engine-made one wants a different release (handbook/grabs-and-victims.md:
+/// "Capture surgery is correct for a hand-made capture and wrong for an engine-made one").
+/// Accepting it natively is the next step once that release is ported; this round changes WHEN and
+/// WHOM, not how.
+const LINK_EVENT: usize = 0x635390;
+const LINK_EVENT_HEAD: [u32; 6] = [0xfc180fec, 0x6d00abeb, 0xf90017fc, 0x6d01a3e9, 0xa90367fa, 0xa9045ff8];
+/// hash40("capture").
+const CAPTURE_EVENT: u64 = 0x7_8bfe_a6e5;
+static mut NATIVE_DETECTION: bool = false;
+static mut PENDING: [u32; 8] = [0; 8];
+const NOBODY: u32 = 0;
+
+#[skyline::hook(offset = LINK_EVENT)]
+unsafe fn fighter_link_event(fighter: *mut u8, event: *mut u8) -> u64 {
+    let ret = call_original!(fighter, event);
+    if !fighter.is_null() && !event.is_null() {
+        note_capture(fighter, event);
+    }
+    ret
+}
+
+/// Incineroar's acceptance test, as an observation: the same gates, recorded instead of acted on.
+unsafe fn note_capture(fighter: *mut u8, event: *mut u8) {
+    if *(event.add(0x10) as *const u64) & 0xff_ffff_ffff != CAPTURE_EVENT {
+        return;
+    }
+    let boma = *(fighter.add(0x20) as *const *mut BattleObjectModuleAccessor);
+    if boma.is_null()
+        || utility::get_kind(&mut *boma) != *FIGHTER_KIND_PIKACHU
+        || StatusModule::status_kind(boma) != *FIGHTER_STATUS_KIND_SPECIAL_S
+        || !crate::charaslot::is_rat_costume(boma)
+    {
+        return;
+    }
+    // Somebody already accepted it, so the engine has made the capture and `find_caught_victim`
+    // adopts it as before.
+    if *event.add(0x28) != 0 {
+        return;
+    }
+    let entry = super::entry_of(boma);
+    let them = *(event.add(0x20) as *const u32);
+    // His two refusals: we are already holding someone, or they are already holding someone.
+    let refused = match crate::victim::boma(them) {
+        Some(vb) => LinkModule::is_linked(vb, *LINK_NO_CAPTURE),
+        None => true,
+    } || LinkModule::is_link(boma, *LINK_NO_CAPTURE);
+    crate::telemetry::sink::diag(format!(
+        "[rat] WHIP p{entry} engine CATCH box connected with {them:#x} on motion frame {:.0} at fwd={} -- {}",
+        MotionModule::frame(boma),
+        crate::victim::boma(them).map_or("-".to_string(), |vb| format!(
+            "{:.2}",
+            (PostureModule::pos_x(vb) - PostureModule::pos_x(boma)) * PostureModule::lr(boma)
+        )),
+        if refused { "refused, as his handler would" } else { "catching them next frame" }
+    ));
+    if !refused && entry < 8 && PENDING[entry] == NOBODY {
+        PENDING[entry] = them;
+    }
+}
+
+/// Forget a detection that was never used, as SPECIAL_S starts and ends.
+pub unsafe fn clear_pending(boma: *mut BattleObjectModuleAccessor) {
+    let entry = super::entry_of(boma);
+    if entry < 8 {
+        PENDING[entry] = NOBODY;
+    }
+}
+
+pub fn install() {
+    unsafe {
+        let text = skyline::hooks::getRegionAddress(skyline::hooks::Region::Text) as usize;
+        let code = (text + LINK_EVENT) as *const u32;
+        let got: Vec<u32> = (0..LINK_EVENT_HEAD.len()).map(|i| *code.add(i)).collect();
+        if got.as_slice() != LINK_EVENT_HEAD {
+            crate::telemetry::sink::diag(format!(
+                "[rat] WHIP catch detection not installed: main+{LINK_EVENT:#x} is {got:08x?}, 13.0.5 has \
+                 {LINK_EVENT_HEAD:08x?} -- the whip falls back to its point test"
+            ));
+            return;
+        }
+        skyline::install_hook!(fighter_link_event);
+        NATIVE_DETECTION = true;
+        crate::telemetry::sink::diag(format!(
+            "[rat] WHIP catch detection armed at main+{LINK_EVENT:#x}: the whip catches whom the CATCH boxes touch"
+        ));
+    }
+}
 
 /// The fighter the engine put in our grab, and how we know.
 ///
@@ -251,6 +362,17 @@ pub unsafe fn try_catch(fighter: &mut L2CFighterCommon) -> bool {
         return false;
     }
 
+    // WHOM THE ENGINE'S CATCH BOX TOUCHED, last frame. Ahead of the window test: a box that
+    // connected on frame 35 is collected on frame 36.
+    if entry < 8 && PENDING[entry] != NOBODY {
+        let them = PENDING[entry];
+        PENDING[entry] = NOBODY;
+        if let Some(vboma) = crate::victim::boma(them) {
+            take_captive(fighter, them, vboma);
+            return true;
+        }
+    }
+
     let frame = MotionModule::frame(boma);
     if frame < CATCH_FIRST_FRAME || frame > CATCH_LAST_FRAME {
         return false;
@@ -280,6 +402,12 @@ pub unsafe fn try_catch(fighter: &mut L2CFighterCommon) -> bool {
         return true;
     }
 
+    // THE POINT TEST IS ONLY THE FALLBACK NOW, for a game where the detection hook did not verify.
+    // Running it beside the engine's detection would grab by origin again on the frames before the
+    // collision pass, which is the behaviour being removed.
+    if NATIVE_DETECTION {
+        return false;
+    }
     let Some((them, vboma)) = find_victim_in_range(boma) else {
         // INSTRUMENTED, BECAUSE THE FIRST PLAYTEST OF THE REWRITE PRODUCED NO WHIP LINES AT ALL.
         // "Doesn't grab even at point blank" and "no log line" have several possible causes and
