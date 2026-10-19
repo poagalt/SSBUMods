@@ -85,7 +85,20 @@ unsafe fn snapshot() -> String {
         return "manager busy (lock held)".to_string();
     }
     let queued = *(manager.add(0xa8) as *const usize);
-    let mut parts = vec![format!("queued={queued}")];
+    // THE QUEUE'S SHAPE, for the 10-19 free-path abort. The command deque is libc++'s: +0x80 the
+    // map's allocation (`__first_`), +0x88 its live start (`__begin_`), +0xa0 the start index. The
+    // game pushes and pops from +0x88 (main 0x22b6ff4, 0x22b6694); smashline <= 1.6.8's
+    // `load_fighter_module` indexes from +0x80. They agree until the worker has popped 0x200
+    // commands, frees the front block and moves +0x88 on (main 0x22b66b8): from then on `skew` is
+    // non-zero and every load smashline queues lands in freed memory. This is the witness.
+    let first = *(manager.add(0x80) as *const usize);
+    let begin = *(manager.add(0x88) as *const usize);
+    let start = *(manager.add(0xa0) as *const usize);
+    let skew = begin.wrapping_sub(first) / 8;
+    let mut parts = vec![format!(
+        "queued={queued} start={start:#x} skew={skew}{}",
+        if skew != 0 { " SKEWED" } else { "" }
+    )];
     for name in DONORS {
         parts.push(match module_state(manager, name) {
             Some((rc, loaded, unloading)) => format!(
@@ -98,6 +111,26 @@ unsafe fn snapshot() -> String {
     }
     skyline::nn::os::UnlockMutex(mutex);
     parts.join(" | ")
+}
+
+/// One module's (refcount, isLoaded) for another probe to log next to its own line, read under the
+/// same `TryLockMutex`. None when there is no manager, the lock is held, or the tree has no node.
+pub(crate) fn module_now(name: &str) -> Option<(i32, bool)> {
+    unsafe {
+        let text = skyline::hooks::getRegionAddress(skyline::hooks::Region::Text) as *const u8;
+        let holder = *(text.add(MANAGER_AT) as *const *const *const u8);
+        if holder.is_null() || (*holder).is_null() {
+            return None;
+        }
+        let manager = *holder;
+        let mutex = manager.add(0x60) as *mut skyline::nn::os::MutexType;
+        if !skyline::nn::os::TryLockMutex(mutex) {
+            return None;
+        }
+        let state = module_state(manager, name).map(|(rc, loaded, _)| (rc, loaded));
+        skyline::nn::os::UnlockMutex(mutex);
+        state
+    }
 }
 
 pub fn install() {

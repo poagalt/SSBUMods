@@ -44,6 +44,8 @@ pub mod damageprobe;
 pub mod jabprobe;
 /// Where a hung fight load is waiting: the game's module manager, read once a second.
 pub mod loadwatch;
+/// Where smashline's donor-module references are taken and given back.
+pub mod leakwatch;
 
 pub const ENABLED: bool = true;
 
@@ -390,6 +392,7 @@ const SOURCE_AGENTS: &[&str] = &["gaogaen", "donkey", "gamewatch", "packun"];
 pub fn install_selective(frame: bool, memserve_on: bool) {
     sink::diag(format!("[rat] telemetry installed; plugin BUILD {}", buildstamp::BUILD));
     loadwatch::install();
+    leakwatch::install();
     if memserve_on {
         memserve::install();
     }
@@ -405,6 +408,7 @@ pub fn install() {
     // file means the sink itself failed rather than the plugin not loading.
     sink::diag(format!("[rat] telemetry installed; plugin BUILD {}", buildstamp::BUILD));
     loadwatch::install();
+    leakwatch::install();
     // Armed before any agent, because the calls worth recording happen inside the engine and not
     // inside a status script this plugin owns.
     enginetrace::install();
