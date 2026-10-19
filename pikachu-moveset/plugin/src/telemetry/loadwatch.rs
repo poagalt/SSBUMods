@@ -24,7 +24,7 @@
 //! answer. Lines only when the state changes, plus a heartbeat every five seconds while any donor
 //! module is present but not loaded.
 //!
-//! LAYOUT, READ FROM THE GAME AND FROM SMASHLINE v1.6.7 (its src/utils.rs drives the same object):
+//! LAYOUT, READ FROM THE GAME AND FROM SMASHLINE v1.6.7/1.6.8 (its src/utils.rs, identical in both, drives the same object):
 //!   manager       `**(main + 0x5327cd0)` (13.0.5)
 //!   +0x38/+0x40   std::map<Hash40, nn::ro::Module*>: begin node, root (the end node's left)
 //!   +0x60         its mutex (main 0x22b6f70: `add x19, x0, #0x60` then lock)
