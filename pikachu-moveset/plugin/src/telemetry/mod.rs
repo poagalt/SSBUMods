@@ -401,6 +401,25 @@ pub fn install_selective(frame: bool, memserve_on: bool) {
             .on_line(Main, pikachu_telemetry)
             .install();
     }
+    // THE LIVE INSTALLER HAD NO TRACING BLOCK. Only `install()` below did, and lib.rs has called
+    // this one since the 10-17 bisect, so SOURCE_TRACING had been a dead switch since then.
+    if frame && SOURCE_TRACING {
+        install_source_tracing();
+    }
+}
+
+fn install_source_tracing() {
+    for name in SOURCE_AGENTS {
+        Agent::new(*name)
+            .on_line(Main, pikachu_telemetry)
+            .install();
+    }
+    sink::diag(format!(
+        "[rat] source tracing armed on {} -- play one of them and the log records what the \
+         REAL move does, frame by frame, to diff against ours. It registers a foreign agent at \
+         fight load; see the note on SOURCE_TRACING",
+        SOURCE_AGENTS.join(", ")
+    ));
 }
 
 pub fn install() {
@@ -419,17 +438,7 @@ pub fn install() {
         .install();
 
     if SOURCE_TRACING {
-        for name in SOURCE_AGENTS {
-            Agent::new(*name)
-                .on_line(Main, pikachu_telemetry)
-                .install();
-        }
-        sink::diag(format!(
-            "[rat] source tracing armed on {} -- play one of them and the log records what the \
-             REAL move does, frame by frame, to diff against ours. THIS HANGS THE FIGHT LOAD; see \
-             the note on SOURCE_TRACING and expect to throw the session away",
-            SOURCE_AGENTS.join(", ")
-        ));
+        install_source_tracing();
     }
 }
 
