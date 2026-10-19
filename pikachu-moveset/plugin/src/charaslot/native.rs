@@ -280,9 +280,11 @@ fn append_clone(root: &mut ParamStruct, key: u64, from: u64, to: u64, edits: &[(
 
 /// Loads `hash` through the rest of ARCropolis's chain into `data`, edits it, and writes it back.
 ///
-/// THE NESTED LOAD IS WHAT KEEPS EVERY OTHER MOD'S EDITS. ARCropolis 4.0.10 (the card's build)
-/// runs a file's virtual entries newest-first, registers prcxml patches before API callbacks, and
-/// serves `arcrop_load_file` from inside a callback out of the NEXT entry. So this receives the
+/// THE NESTED LOAD IS WHAT KEEPS EVERY OTHER MOD'S EDITS. ARCropolis runs a file's virtual entries
+/// newest-first and serves `arcrop_load_file` from inside a callback out of the NEXT entry: 4.0.10
+/// registers prcxml patches before API callbacks, and 4.1.x serves the prcxml-patched file once the
+/// callback chain is exhausted. Read from both sources, and confirmed on 4.1.1, which the card's
+/// ARCropolis auto-updated itself to on 2026-10-19: both rows were added and the CSS showed them. So this receives the
 /// database with every prcxml on the card already applied, and the row is appended on top.
 /// Returning false hands the load to that next entry, so any failure here costs the row and
 /// nothing else.
