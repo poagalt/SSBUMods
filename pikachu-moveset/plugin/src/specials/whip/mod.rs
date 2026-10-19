@@ -34,6 +34,8 @@ pub mod state;
 mod catch;
 // The lariat window, on Incineroar's own search shapes. See areas.rs.
 mod areas;
+// What a connecting follow-up does to the victim: Incineroar's hit, hit event and release. See hit.rs.
+mod hit;
 
 // ==== WHAT OF `gaogaen/param_special_s` THIS MODULE DOES NOT USE, AND WHY ====
 //
@@ -2531,6 +2533,7 @@ pub fn install() {
         .install();
     areas::install();
     catch::install();
+    hit::install();
 }
 
 /// WHERE THE ROPES ARE, in the captor's facing frame at the moment of the throw.
