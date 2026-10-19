@@ -42,6 +42,8 @@ pub mod moves;
 /// Which line callback is in flight when the air-damage status faults. See the module doc.
 pub mod damageprobe;
 pub mod jabprobe;
+/// Where a hung fight load is waiting: the game's module manager, read once a second.
+pub mod loadwatch;
 
 pub const ENABLED: bool = true;
 
@@ -387,6 +389,7 @@ const SOURCE_AGENTS: &[&str] = &["gaogaen", "donkey", "gamewatch", "packun"];
 /// its own `ENABLED` is false and its installer early-returns.
 pub fn install_selective(frame: bool, memserve_on: bool) {
     sink::diag(format!("[rat] telemetry installed; plugin BUILD {}", buildstamp::BUILD));
+    loadwatch::install();
     if memserve_on {
         memserve::install();
     }
@@ -401,6 +404,7 @@ pub fn install() {
     // First thing written each boot, so the log always starts with a known marker and a missing
     // file means the sink itself failed rather than the plugin not loading.
     sink::diag(format!("[rat] telemetry installed; plugin BUILD {}", buildstamp::BUILD));
+    loadwatch::install();
     // Armed before any agent, because the calls worth recording happen inside the engine and not
     // inside a status script this plugin owns.
     enginetrace::install();
