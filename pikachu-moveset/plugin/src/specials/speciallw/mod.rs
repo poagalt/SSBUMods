@@ -1097,6 +1097,15 @@ unsafe extern "C" fn pikachu_speciallw_main_loop(fighter: &mut L2CFighterCommon)
         MotionModule::change_motion_inherit_frame(
             boma, Hash40::new(motion), -1.0, 1.0, 0.0, false, false,
         );
+        // AND THEN THE KINETICS, WHICH IS WHY LANDING MID-REVENGE SLID.
+        //
+        // All three of his loops (SpecialLw, SpecialLwHit and SpecialLwTurn main_loop.c) follow
+        // the motion swap with `FUN_7100013e50(this, false)`. This loop did the swap and stopped,
+        // so a Revenge started in the air kept its air setup after touching down: kinetic type
+        // FALL and a STOP energy reset as ENERGY_STOP_RESET_TYPE_AIR, braking on air friction
+        // while standing on the ground. `false` is the situation-change path: GROUND_STOP, the
+        // STOP energy reset as GROUND with the speed carried in, and no start_x_mul.
+        revenge_kinetics(fighter, false);
     }
 
     if MotionModule::is_end(boma) {
