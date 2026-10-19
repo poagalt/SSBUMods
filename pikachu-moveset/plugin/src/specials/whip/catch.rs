@@ -33,7 +33,6 @@ use {
         lua2cpp::*,
     },
     super::state,
-    super::super::status::RAT_STATUS_KIND_SPECIAL_S_THROW,
 };
 
 /// THE CATCH WINDOW, STRAIGHT OUT OF THE ACMD, so the port cannot catch at a time Incineroar
@@ -90,6 +89,16 @@ const CATCH_TOP_Y: f32 = 8.333334 + 4.166667;
 /// skips `victim::drop_capture` for it -- handbook/grabs-and-victims.md: "Capture surgery is
 /// correct for a hand-made capture and wrong for an engine-made one").
 ///
+/// ONE STEP IS NOT HIS, AND THE FIRST PLAYTEST SAYS WHY (10-19). Making his
+/// `change_status_request(SPECIAL_S_THROW)` here switched Pikachu's status AT ONCE, inside this
+/// event: THROW's main, its first loop frame and its exit all ran before this function returned.
+/// THROW's first act is his watchdog (`whip_victim_held`), and at that moment the victim was not yet
+/// in SWING_GAOGAEN_CATCHED -- `CaptureModule::capture` sets their status after this handler
+/// returns -- so THROW went straight to SPECIAL_S_END (Pikachu's shrug), and END's release keeps the
+/// link by design, leaving the victim captured at our feet. So the transition is made from
+/// `try_catch` instead, on the SPECIAL_S frame the victim is first seen in CATCHED, which is the
+/// point the hand-made path always switched at. Everything else here is his.
+///
 /// The hand-made path (`take_captive`, `find_victim_in_range`) stays only for a game where this hook
 /// does not verify.
 const LINK_EVENT: usize = 0x635390;
@@ -138,7 +147,7 @@ unsafe fn accept_capture(fighter: *mut u8, event: *mut u8) -> bool {
     } else {
         *(event.add(0x30) as *mut u64) = smash::hash40("throw");
         *event.add(0x28) = 1;
-        StatusModule::change_status_request(boma, RAT_STATUS_KIND_SPECIAL_S_THROW, false);
+        // NOT his change_status_request(SPECIAL_S_THROW) here -- see above; `try_catch` makes it.
         state::set_swing_thrown_fighter(entry, them);
         LinkModule::link(boma, link, them);
         state::set_capture_by_engine(entry, true);
@@ -146,7 +155,7 @@ unsafe fn accept_capture(fighter: *mut u8, event: *mut u8) -> bool {
     crate::telemetry::sink::diag(format!(
         "[rat] WHIP p{entry} CATCH box connected with {them:#x} on motion frame {:.0} at fwd={fwd} -- {}",
         MotionModule::frame(boma),
-        if refused { "refused, as his handler refuses" } else { "accepted, as his handler accepts: engine capture on throw" }
+        if refused { "refused, as his handler refuses" } else { "accepted, as his handler accepts: engine capture on throw; THROW once they are CATCHED" }
     ));
     true
 }
@@ -353,16 +362,35 @@ pub unsafe fn try_catch(fighter: &mut L2CFighterCommon) -> bool {
     let boma = fighter.module_accessor;
     let entry = super::entry_of(boma);
 
+    // THE ENGINE CATCHES NOW (`accept_capture` took its capture). Go to THROW on the first frame the
+    // victim is in SWING_GAOGAEN_CATCHED, which the engine sets after the event; until then, wait.
+    // Nothing below runs: the hand-made path is only for a game where that hook did not verify.
+    if NATIVE_CATCH {
+        if !state::capture_by_engine(entry) {
+            return false;
+        }
+        let them = state::swing_thrown_fighter(entry);
+        let st = crate::victim::boma(them).map(|vb| StatusModule::status_kind(vb));
+        if st == Some(*FIGHTER_STATUS_KIND_SWING_GAOGAEN_CATCHED) {
+            crate::telemetry::sink::diag(format!(
+                "[rat] WHIP p{entry} {them:#x} is CATCHED by the engine's capture on motion frame {:.0} -> THROW",
+                MotionModule::frame(boma)
+            ));
+            return true;
+        }
+        crate::telemetry::sink::diag(format!(
+            "[rat] WHIP p{entry} engine capture of {them:#x} accepted, victim still in {} on motion frame {:.0} -- waiting",
+            st.map_or("(gone)".to_string(), |s| format!("{s:#x}")),
+            MotionModule::frame(boma)
+        ));
+        return false;
+    }
+
     // Already holding someone: the throw is running and this must not fire twice.
     if state::swing_thrown_fighter(entry) != *BATTLE_OBJECT_ID_INVALID as u32 {
         return false;
     }
 
-    // THE ENGINE CATCHES NOW (`accept_capture`): it sets SWING_THROWN_FIGHTER and requests THROW
-    // itself, so a catch it made is already "holding someone" above, and nothing below runs.
-    if NATIVE_CATCH {
-        return false;
-    }
 
     let frame = MotionModule::frame(boma);
     if frame < CATCH_FIRST_FRAME || frame > CATCH_LAST_FRAME {
