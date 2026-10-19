@@ -142,6 +142,55 @@ unsafe fn ball_life_check(boma: *mut BattleObjectModuleAccessor) {
     ));
 }
 
+/// THE BALL'S FIRST TWELVE FRAMES, AS ITS OWN NATIVE CODE SEES THEM. Playtest 2026-10-19: the ball
+/// rose and fell at once, and the log had it in FALL (0x5) on SPECIAL_N's first pass. Its lua leaves
+/// START for FALL on exactly one test -- `GroundModule::is_touch(GROUND_TOUCH_FLAG_UP)`, a ceiling
+/// (spikeball/status/Start/main_loop.c) -- and its native class reads `param_spikeball` through
+/// WorkModule's own virtual (`vtable + 0x270`, read off main 0x3477d28), which src/params' lua_bind
+/// hook never sees. So this logs the ceiling test's inputs and the native reads, not our answers.
+static mut BALL_AGE: [i32; 8] = [-1; 8];
+
+/// `WorkModule::get_param_float` through the module's vtable, the way the ball's native class reads
+/// it, so the answer is the param data's and not src/params'.
+unsafe fn native_param_float(b: *mut BattleObjectModuleAccessor, table: u64, key: u64) -> f32 {
+    let work = *((b as *const u8).add(0x50) as *const *const usize);
+    let vtable = *(work as *const *const usize);
+    let f: extern "C" fn(*const usize, u64, u64) -> f32 = std::mem::transmute(*vtable.add(0x270 / 8));
+    f(work, table, key)
+}
+
+unsafe fn ball_probe(fighter: &mut L2CFighterCommon, from: &str) {
+    let boma = fighter.module_accessor;
+    let e = entry_of(boma);
+    if BALL_AGE[e] < 0 || BALL_AGE[e] >= 12 {
+        return;
+    }
+    let Some(b) = ball_boma(boma) else {
+        crate::telemetry::sink::diag(format!("[rat] PTOOIE p{e} ball f{} ({from}): no ball", BALL_AGE[e]));
+        BALL_AGE[e] = -1;
+        return;
+    };
+    let mut trans = smash::phx::Vector3f { x: -9999.0, y: -9999.0, z: 0.0 };
+    crate::phxvec::joint_global_position(b, Hash40::new("trans"), &mut trans, true);
+    let table = smash::hash40("param_spikeball");
+    crate::telemetry::sink::diag(format!(
+        "[rat] PTOOIE p{e} ball f{} ({from}): st={:#x} mf={:.1} pos=({:.2},{:.2}) trans=({:.2},{:.2}) scale={:.3} touch up={} down={} sit={} | native life={} lower_offset_y={} wait_gravity_near={}",
+        BALL_AGE[e],
+        StatusModule::status_kind(b),
+        MotionModule::frame(b),
+        PostureModule::pos_x(b), PostureModule::pos_y(b),
+        trans.x, trans.y,
+        PostureModule::scale(b),
+        GroundModule::is_touch(b, *GROUND_TOUCH_FLAG_UP as u32),
+        GroundModule::is_touch(b, *GROUND_TOUCH_FLAG_DOWN as u32),
+        StatusModule::situation_kind(b),
+        native_param_float(b, table, smash::hash40("life")),
+        native_param_float(b, table, smash::hash40("lower_offset_y")),
+        native_param_float(b, table, smash::hash40("wait_gravity_near")),
+    ));
+    BALL_AGE[e] += 1;
+}
+
 // ---- the reproduced native helpers ------------------------------------------------------------
 
 /// `FighterSpecializer_Packun::is_special_n_spikeball_changed_status`, with OUR status numbers.
@@ -511,9 +560,11 @@ unsafe extern "C" fn special_n_main_loop(fighter: &mut L2CFighterCommon) -> L2CV
                 "[rat] PTOOIE p{} ball generated: exist={}", entry_of(boma), ArticleModule::is_exist(boma, id)
             ));
             ball_life_check(boma);
+            BALL_AGE[entry_of(boma)] = 0;
         }
         WorkModule::off_flag(boma, *FIGHTER_PACKUN_STATUS_SPECIAL_N_FLAG_GENERATE_ARTICLE_SPIKEBALL);
     }
+    ball_probe(fighter, "SPECIAL_N");
     if ball_boma(boma).is_some() && !ball_in_step(fighter) {
         to_hit_end(fighter, "special_n_main_loop");
         return 0.into();
@@ -588,6 +639,7 @@ unsafe extern "C" fn loop_main(fighter: &mut L2CFighterCommon) -> L2CValue {
 
 unsafe extern "C" fn loop_main_loop(fighter: &mut L2CFighterCommon) -> L2CValue {
     let boma = fighter.module_accessor;
+    ball_probe(fighter, "LOOP");
     if StopModule::is_stop(boma) || !ball_in_step(fighter) {
         to_hit_end(fighter, "loop_main_loop");
         return 0.into();
@@ -631,6 +683,7 @@ unsafe extern "C" fn wait_main(fighter: &mut L2CFighterCommon) -> L2CValue {
 }
 
 unsafe extern "C" fn wait_main_loop(fighter: &mut L2CFighterCommon) -> L2CValue {
+    ball_probe(fighter, "WAIT");
     if mouth_caught_ball(fighter) {
         fighter.change_status(RAT_STATUS_KIND_SPECIAL_N_END.into(), false.into());
         return 0.into();

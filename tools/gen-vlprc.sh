@@ -103,9 +103,18 @@ grep -q '^pub const WHIP_CLIFF_HANGDATA: bool = true;' "$WHIP_SRC" && SHIP_WHIP_
 # article param, which Training Modpack's save state walks. The ball's life is covered instead by
 # src/specials/ptooie's `ball_life_check`, which gives it Piranha Plant's own 120 when the native
 # read comes back empty. Re-arm only as its own watched boot.
+#
+# RE-ARMED 2026-10-19, ON 13.0.5, BECAUSE THE BALL CANNOT BE NATIVE WITHOUT IT. With it off, the ball
+# rose and fell at once: its START lua left for FALL on its one ceiling test, and its native class
+# reads at least a dozen param_spikeball keys -- life, lower_offset_y, wait_gravity_near,
+# pocket_offset_x, out_range_x, to_hop_attack_power, shoot_speed_max_near_range ... (main
+# 0x347711c..0x3479fbc) -- through WorkModule's own virtual, which src/params never sees, so every
+# one read 0. The stall it was blamed for left no crash report and was blamed by elimination on
+# 13.0.4; this boot is the watched one. If the training load stalls again, that is the answer, and
+# ptooie's ball probe logs the native reads either way.
 ART_SRC="$ROOT/pikachu-moveset/plugin/src/articles/mod.rs"
 SHIP_SPIKEBALL=0
-SHIP_SPIKEBALL_ARMED=0
+SHIP_SPIKEBALL_ARMED=1
 if [ "$SHIP_SPIKEBALL_ARMED" = "1" ]; then
     grep -q 'host_name: "spikeball".*enabled: true' "$ART_SRC" && SHIP_SPIKEBALL=1
 fi
