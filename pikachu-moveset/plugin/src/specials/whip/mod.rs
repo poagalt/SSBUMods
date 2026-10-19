@@ -118,8 +118,10 @@ mod hit;
 // already owns the port's version of this rule.
 //   NOT MODELLED: special_s_invalid_capture_frame
 //
-// FINAL SMASH CAMERA. Present in every `param_special_*` object in the game and nothing to do with
-// this move.
+// REVENGE'S CRITICAL-HIT ZOOM, not the Final Smash camera as this line used to say. A Revenge-boosted
+// lariat asks main 0x696720 for the zoom (Incineroar's slot 36, ported in hit.rs), and that helper
+// reads these seven straight out of the fighter's param TABLE, never through get_param -- so this
+// module does not read them; tools/gen-vlprc.sh adds Incineroar's values to Pikachu's own vl.prc.
 //   NOT MODELLED: critical_frame critical_slow_rate critical_zoom_rate critical_zoom_in_frame
 //   NOT MODELLED: critical_camera_offset_x critical_camera_offset_y critical_1_on_1
 
@@ -583,6 +585,10 @@ unsafe fn whip_release_teardown(fighter: &mut L2CFighterCommon) {
         }
     }
 
+    // AN ENGINE-MADE CAPTURE GETS NO SURGERY. `catch::accept_capture` accepts the CATCH box's
+    // capture as Incineroar does, and his release is the link teardown above and the victim's own
+    // statuses -- nothing of `drop_capture`'s. Only the hand-made fallback capture is ours to undo.
+    //
     // AND THE CAPTURE THIS MODULE MADE BY HAND IS DROPPED BY HAND, on every exit.
     //
     // `whip::catch::take_captive` calls `CaptureModule::capture` and links BOTH ends, and this
@@ -593,7 +599,20 @@ unsafe fn whip_release_teardown(fighter: &mut L2CFighterCommon) {
     // so his teardown is the engine's. Ours is not.
     // `true`: `whip::catch::take_captive` calls `CaptureModule::capture` by hand, so this port
     // owns the record and has to undo it.
-    crate::victim::drop_capture(entry, "whip over");
+    if state::capture_by_engine(entry) {
+        // What is left on OUR side, since nothing here touches it: a leaked catch or
+        // ignore_catching would show up as the next grab failing, and this line names it first.
+        crate::telemetry::sink::diag(format!(
+            "[rat] WHIP p{entry} released an engine-made capture: link teardown only, as Incineroar's              (ours: is_catch={} ignore_catching={} is_link={} is_linked={})",
+            CatchModule::is_catch(boma),
+            CaptureModule::is_ignore_catching(boma),
+            LinkModule::is_link(boma, *LINK_NO_CAPTURE),
+            LinkModule::is_linked(boma, *LINK_NO_CAPTURE)
+        ));
+    } else {
+        crate::victim::drop_capture(entry, "whip over");
+    }
+    state::set_capture_by_engine(entry, false);
     // Stop tracing and forget the victim, so a stale id cannot make the next whip's
     // `whip_victim_held` watchdog answer about the previous one's victim.
     crate::victim::untrace(entry);
@@ -694,8 +713,6 @@ unsafe extern "C" fn special_s_pre(fighter: &mut L2CFighterCommon) -> L2CValue {
 /// per-fighter constant, so it is not called: Pikachu keeps whatever ledge data his own status
 /// left, and the observable is how the whip behaves at a ledge.
 unsafe extern "C" fn special_s_main(fighter: &mut L2CFighterCommon) -> L2CValue {
-    // A catch the engine detected for a whip that ended before collecting it is not this one's.
-    catch::clear_pending(fighter.module_accessor);
     let boma = fighter.module_accessor;
     let entry = entry_of(boma);
 
