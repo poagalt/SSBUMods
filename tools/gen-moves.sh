@@ -302,6 +302,12 @@ DODGES="
 air dodge (Fox)|fox|EscapeAir|escapeair
 air dodge directional (Fox)|fox|EscapeAirSlide|escapeairslide
 forward roll (Fox)|fox|EscapeF|escapef
+# THE SPOT DODGE AND BACK ROLL ARE WHOLLY FOX'S since 2026-10-20 (the user's call on the deep
+# defensive audit's finding that they ran Fox's timing on Pikachu's animation and effects). Fox has
+# no game script for either, so effect, sound and expression only; the animations are dropped in
+# by tools/anim-dropin.sh. The spot dodge's scripts are *_escapen -- the motion is named escape.
+spot dodge (Fox)|fxsnd:fox|EscapeN|escapen
+back roll (Fox)|fxsnd:fox|EscapeB|escapeb
 "
 
 # THE FOURTH SCRIPT A MOTION NAMES. Until 2026-10-20 no expression_ script was ported, so every

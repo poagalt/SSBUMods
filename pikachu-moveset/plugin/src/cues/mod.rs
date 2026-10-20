@@ -91,15 +91,17 @@ pub unsafe fn on_status_change(boma: *mut BattleObjectModuleAccessor) {
 /// Slot 36's smash-attack branch. `damage` is the message's own (+0xc); his slot is handed it after
 /// the attacker's and victim's multipliers (0x406e20), which changes its size, not its sign, unless
 /// a multiplier is 0.
-pub unsafe fn armored_smash_hit(boma: *mut BattleObjectModuleAccessor, msg: *const u8, rec: *const u8) {
+/// True when it asked for the zoom, so the caller can let it take precedence.
+pub unsafe fn armored_smash_hit(boma: *mut BattleObjectModuleAccessor, msg: *const u8, rec: *const u8) -> bool {
     let entry = entry_of(boma);
     let status = StatusModule::status_kind(boma);
     if !is_smash_attack(status) || NO_REACTION_HIT[entry] != status {
-        return;
+        return false;
     }
     let damage = *(msg.add(0xc) as *const f32);
     if !(damage > 0.0) || *rec.add(0x2f) != 1 {
-        return;
+        return false;
     }
     crate::critical::request(boma, rec, &crate::critical::LITTLEMAC_ATTACK4, "armored smash attack");
+    true
 }

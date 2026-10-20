@@ -121,8 +121,8 @@ unsafe fn victim_off(boma: *mut BattleObjectModuleAccessor, vb: *mut BattleObjec
     (PostureModule::pos_x(vb) - PostureModule::pos_x(boma)) * PostureModule::lr(boma)
 }
 
-/// Slot 36: the follow-up branch, then the Revenge branch (the hit flag, then the zoom), in his
-/// order; then Little Mac's.
+/// Slot 36: the follow-up branch, then the Revenge branch's hit flag, in his order; then the zoom,
+/// Little Mac's armored-smash one ahead of Revenge's.
 #[skyline::hook(offset = ATTACK_HIT)]
 unsafe fn fighter_attack_hit(fighter: *mut u8, msg: *mut u8, a2: u64, a3: u64) -> u64 {
     let ret = call_original!(fighter, msg, a2, a3);
@@ -136,8 +136,12 @@ unsafe fn fighter_attack_hit(fighter: *mut u8, msg: *mut u8, a2: u64, a3: u64) -
     followup_hit(fighter, rec);
     if let Some(boma) = rat(fighter) {
         crate::specials::speciallw::on_attack_hit(boma, rec);
-        revenge_critical(boma, rec);
-        crate::cues::armored_smash_hit(boma, msg, rec);
+        // THE ARMORED SMASH'S ZOOM WINS (user's call, 2026-10-20). A Revenge-boosted f-smash that
+        // lands through its super armor qualifies for both, which neither donor can do natively;
+        // Little Mac's is asked for first and Revenge's only when his was not.
+        if !crate::cues::armored_smash_hit(boma, msg, rec) {
+            revenge_critical(boma, rec);
+        }
     }
     ret
 }

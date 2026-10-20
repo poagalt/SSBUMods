@@ -35,6 +35,7 @@ mod cues;
 mod critical;
 /// The donors' specializer slots that need a hook at their call site: damage (68), status change (43).
 mod specializer;
+mod holdscale;
 mod articles;
 mod victim;
 // Answers the engine when it asks our Pikachu for one of Incineroar's params -- see params/mod.rs.
@@ -93,6 +94,9 @@ pub fn main() {
     // Also no bisect group: its two hooks run both Revenge's (SPECIALS) and the armor cue's (CUES)
     // native slot code.
     specializer::install();
+    // The smash-charge scale from the smashes' donors (one inline hook on the fighter-setup read;
+    // see holdscale.rs). Outside the bisect groups like the two above: a value, not a feature.
+    holdscale::install();
     if WEAPONS {
         sword::install();
         articles::install();

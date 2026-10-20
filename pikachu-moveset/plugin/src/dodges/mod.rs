@@ -134,6 +134,72 @@ unsafe extern "C" fn pikachu_expression_escapef(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- spot dodge (Fox) : effect_escapen and sound_escapen only (no game script) ----
+unsafe extern "C" fn pikachu_effect_escapen(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        macros::FOOT_EFFECT(agent, Hash40::new("sys_down_smoke"), Hash40::new("top"), 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, false);
+    }
+}
+unsafe extern "C" fn pikachu_sound_escapen(agent: &mut L2CAgentBase) {
+    frame(agent.lua_state_agent, 2.0);
+    if macros::is_excute(agent) {
+        macros::PLAY_SE(agent, Hash40::new("se_pikachu_escape"));
+    }
+    frame(agent.lua_state_agent, 31.0);
+    if macros::is_excute(agent) {
+        macros::PLAY_SE(agent, Hash40::new("se_pikachu_landing01"));
+    }
+}
+
+// ---- spot dodge (Fox) : expression_escapen, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_escapen(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+}
+
+// ---- back roll (Fox) : effect_escapeb and sound_escapeb only (no game script) ----
+unsafe extern "C" fn pikachu_effect_escapeb(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        macros::EFFECT(agent, Hash40::new("sys_smash_flash"), Hash40::new("top"), 0, 3, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, true);
+    }
+    frame(agent.lua_state_agent, 4.0);
+    if macros::is_excute(agent) {
+        macros::FOOT_EFFECT(agent, Hash40::new("sys_dash_smoke"), Hash40::new("top"), 0, 0, 0, 0, 180, 0, 1, 0, 0, 0, 0, 0, 0, false);
+    }
+}
+unsafe extern "C" fn pikachu_sound_escapeb(agent: &mut L2CAgentBase) {
+    frame(agent.lua_state_agent, 5.0);
+    if macros::is_excute(agent) {
+        macros::PLAY_SE(agent, Hash40::new("se_pikachu_escape"));
+    }
+    frame(agent.lua_state_agent, 21.0);
+    if macros::is_excute(agent) {
+        macros::PLAY_SE(agent, Hash40::new("se_pikachu_step_left_m"));
+    }
+    frame(agent.lua_state_agent, 27.0);
+    if macros::is_excute(agent) {
+        macros::PLAY_SE(agent, Hash40::new("se_pikachu_step_right_m"));
+    }
+    frame(agent.lua_state_agent, 31.0);
+    if macros::is_excute(agent) {
+        macros::PLAY_SE(agent, Hash40::new("se_pikachu_landing01"));
+    }
+}
+
+// ---- back roll (Fox) : expression_escapeb, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_escapeb(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE_INTP, *SLOPE_STATUS_TOP, 6);
+    }
+    frame(agent.lua_state_agent, 20.0);
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE_INTP, *SLOPE_STATUS_LR, 3);
+    }
+}
+
 pub fn install() {
     crate::charaslot::agent("pikachu")
         .game_acmd("game_escapeair", pikachu_game_escapeair, Default)
@@ -148,5 +214,11 @@ pub fn install() {
         .effect_acmd("effect_escapef", pikachu_effect_escapef, Default)
         .sound_acmd("sound_escapef", pikachu_sound_escapef, Default)
         .expression_acmd("expression_escapef", pikachu_expression_escapef, Default)
+        .effect_acmd("effect_escapen", pikachu_effect_escapen, Default)
+        .sound_acmd("sound_escapen", pikachu_sound_escapen, Default)
+        .expression_acmd("expression_escapen", pikachu_expression_escapen, Default)
+        .effect_acmd("effect_escapeb", pikachu_effect_escapeb, Default)
+        .sound_acmd("sound_escapeb", pikachu_sound_escapeb, Default)
+        .expression_acmd("expression_escapeb", pikachu_expression_escapeb, Default)
         .install();
 }

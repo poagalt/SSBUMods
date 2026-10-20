@@ -19,3 +19,16 @@ across their moveset do not.
   excluded, pending confirmation.
 - Move-specific intangibility windows (Terry's f-tilt leg intangibility, Fox's u-smash) still
   port — these are per-move script data across the whole cast, not passives.
+
+## Decisions recorded 2026-10-20 (the deep per-move audit's questions, answered by the user)
+
+- **Bowser's Tough Guy** (his slot 7's no-reaction mode at reaction 19.0) is left out of the
+  get-up and trip attacks. It is the K. Rool case: a passive of the fighter, not of the moves.
+- **Fox's spot dodge and back roll** port whole -- animation, effects, sounds and expression with
+  the timing they already had -- rather than Fox's timing on Pikachu's animation.
+- **The smash-charge scale** (`attack_4_hold_scale`, Pikachu 0.8) is taken from the smashes'
+  donors (all 1.0), so it is treated as a property of the moves. The game applies one value per
+  fighter at match setup; `plugin/src/holdscale.rs` answers that read with the donors' value and
+  refuses to install if the donors ever disagree.
+- **A Revenge-boosted f-smash that lands through Little Mac's super armor** takes Little Mac's
+  zoom, not Revenge's -- a combination neither donor can produce natively.
