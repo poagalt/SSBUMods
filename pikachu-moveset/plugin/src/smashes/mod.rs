@@ -70,7 +70,7 @@ unsafe extern "C" fn pikachu_sound_attacks4(agent: &mut L2CAgentBase) {
     if macros::is_excute(agent) {
         macros::STOP_SE(agent, Hash40::new("se_common_smash_start"));
         macros::PLAY_SE(agent, Hash40::new("vc_pikachu_attack06"));
-        macros::PLAY_SE(agent, Hash40::new("se_pikachu_attackhard_l01"));
+        macros::PLAY_SE(agent, Hash40::new("se_littlemac_smash_s02"));
     }
 }
 
@@ -154,7 +154,7 @@ unsafe extern "C" fn pikachu_sound_attacks4hi(agent: &mut L2CAgentBase) {
     if macros::is_excute(agent) {
         macros::STOP_SE(agent, Hash40::new("se_common_smash_start"));
         macros::PLAY_SE(agent, Hash40::new("vc_pikachu_attack06"));
-        macros::PLAY_SE(agent, Hash40::new("se_pikachu_attackhard_l01"));
+        macros::PLAY_SE(agent, Hash40::new("se_littlemac_smash_s03"));
     }
 }
 
@@ -251,7 +251,7 @@ unsafe extern "C" fn pikachu_sound_attacks4lw(agent: &mut L2CAgentBase) {
     if macros::is_excute(agent) {
         macros::STOP_SE(agent, Hash40::new("se_common_smash_start"));
         macros::PLAY_SE(agent, Hash40::new("vc_pikachu_attack06"));
-        macros::PLAY_SE(agent, Hash40::new("se_pikachu_attackhard_l01"));
+        macros::PLAY_SE(agent, Hash40::new("se_littlemac_smash_s04"));
     }
 }
 
@@ -342,7 +342,7 @@ unsafe extern "C" fn pikachu_sound_attackhi4(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 8.0);
     if macros::is_excute(agent) {
         macros::PLAY_SE(agent, Hash40::new("vc_pikachu_attack06"));
-        macros::PLAY_SE(agent, Hash40::new("se_pikachu_smash_l01"));
+        macros::PLAY_SE(agent, Hash40::new("se_fox_smash_h01"));
     }
     frame(agent.lua_state_agent, 27.0);
     if macros::is_excute(agent) {
@@ -425,17 +425,17 @@ unsafe extern "C" fn pikachu_effect_attacklw4(agent: &mut L2CAgentBase) {
 unsafe extern "C" fn pikachu_sound_attacklw4(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 4.0);
     if macros::is_excute(agent) {
-        macros::PLAY_SE(agent, Hash40::new("se_common_smash_start"));
+        macros::PLAY_SE(agent, Hash40::new("se_gamewatch_smash_start"));
     }
     frame(agent.lua_state_agent, 9.0);
     if macros::is_excute(agent) {
-        macros::STOP_SE(agent, Hash40::new("se_common_smash_start"));
+        macros::STOP_SE(agent, Hash40::new("se_gamewatch_smash_start"));
     }
     frame(agent.lua_state_agent, 14.0);
     if macros::is_excute(agent) {
-        macros::PLAY_SE(agent, Hash40::new("se_pikachu_smash_s01"));
-        macros::PLAY_SE(agent, Hash40::new("se_pikachu_smash_s01"));
-        macros::PLAY_SE(agent, Hash40::new("se_pikachu_smash_s01"));
+        macros::PLAY_SE(agent, Hash40::new("se_gamewatch_wave05_mi"));
+        macros::PLAY_SE(agent, Hash40::new("se_gamewatch_wave06_mi"));
+        macros::PLAY_SE(agent, Hash40::new("se_gamewatch_wave01_hi"));
     }
 }
 

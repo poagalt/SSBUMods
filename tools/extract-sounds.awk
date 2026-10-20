@@ -62,6 +62,7 @@ BEGIN {
     } else if (label in MAP) {
         out = MAP[label]
         if (out == "-") { dropped++; next }
+        if (out == "=") { out = label }
     } else {
         print "UNMAPPED " label > "/dev/stderr"
         next

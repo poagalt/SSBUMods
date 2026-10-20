@@ -7,6 +7,11 @@
 # generator lists it, so a gap is visible rather than silent; `se_common_*`, `se_pikachu_*`,
 # `vc_pikachu_*` and `seq_pikachu_*` pass through untouched.
 #
+# THE `=` TARGET (2026-10-20): "keep the donor's own label". Since option B the label is carried
+# in Rat of Doom's grown bank under its own name (tools/build-sound-bank.py appends every `=` row),
+# so a donor sound plays as the donor plays it -- its own audio, its own tone, unshared. Every row
+# that used to point a donor sound at a swapped Pikachu entry, or drop it, is `=` now.
+#
 # Three kinds of row:
 #   * a donor sound whose audio now sits in one of Pikachu's entries (tools/sound-slots.tsv) --
 #     the label is rewritten to that entry's;
@@ -16,87 +21,87 @@
 #     voice everywhere. Random voice sequences become his `seq_pikachu_rnd_attack`.
 
 # ---- jab, rapid jab (Little Mac) ----
-se_littlemac_swing_s	se_pikachu_swing_s
-se_littlemac_swing_m	se_pikachu_swing_s
-se_littlemac_swing_l	se_pikachu_swing_s
-se_littlemac_attack100	se_pikachu_tailswing
+se_littlemac_swing_s	=
+se_littlemac_swing_m	=
+se_littlemac_swing_l	=
+se_littlemac_attack100	=
 # ---- f-smash, three angles (Little Mac) ----
-se_littlemac_smash_s02	se_pikachu_attackhard_l01
-se_littlemac_smash_s03	se_pikachu_attackhard_l01
-se_littlemac_smash_s04	se_pikachu_attackhard_l01
+se_littlemac_smash_s02	=
+se_littlemac_smash_s03	=
+se_littlemac_smash_s04	=
 vc_littlemac_attack05	vc_pikachu_attack06
 # ---- dash attack (Mythra) ----
-se_elight_attackdash01	se_pikachu_attackhard_s01
+se_elight_attackdash01	=
 # ---- tilts ----
-se_sheik_swing_m	se_pikachu_swing_s
-se_falco_attackhard_h01	se_pikachu_special_s02_s
-se_falco_attackhard_h02	se_pikachu_special_s02_s
-se_gaogaen_attackhard_l01	se_pikachu_swing_s
+se_sheik_swing_m	=
+se_falco_attackhard_h01	=
+se_falco_attackhard_h02	=
+se_gaogaen_attackhard_l01	=
 # ---- u-smash (Fox) ----
-se_fox_smash_h01	se_pikachu_smash_l01
+se_fox_smash_h01	=
 vc_fox_attack06	vc_pikachu_attack06
 se_fox_landing01	se_pikachu_landing01
 # ---- d-smash (Game & Watch) ----
-se_gamewatch_smash_start	se_common_smash_start
-se_gamewatch_wave05_mi	se_pikachu_smash_s01
-se_gamewatch_wave06_mi	se_pikachu_smash_s01
-se_gamewatch_wave01_hi	se_pikachu_smash_s01
+se_gamewatch_smash_start	=
+se_gamewatch_wave05_mi	=
+se_gamewatch_wave06_mi	=
+se_gamewatch_wave01_hi	=
 # ---- aerials ----
 # Byleth's n-air plays FIVE DIFFERENT sounds at frames 7/13/18/23/29, and n01 is the long one --
 # 0.75 s, the whole spin (n02-n05 are 0.22-0.55 s layers on top). Pointing all five at n01's entry
 # restarted that 0.75 s sound every five frames, which is the stutter the 2026-10-18 playtest
 # heard ("sounds bad"). So n01 plays once and runs out, and the four layers are dropped until
 # option B gives them entries of their own.
-se_master_attackair_n01	se_pikachu_attackair_n01
-se_master_attackair_n02	-
-se_master_attackair_n03	-
-se_master_attackair_n04	-
-se_master_attackair_n05	-
+se_master_attackair_n01	=
+se_master_attackair_n02	=
+se_master_attackair_n03	=
+se_master_attackair_n04	=
+se_master_attackair_n05	=
 se_master_landing02	se_pikachu_landing02
 se_wolf_landing02	se_pikachu_landing02
 se_cloud_landing02	se_pikachu_landing02
 se_kamui_landing02	se_pikachu_landing02
 se_eflame_landing02	se_pikachu_landing02
-se_wolf_attackair_f01	se_pikachu_attackair_f01
-se_cloud_attackair_b01	se_pikachu_attackair_l01
-se_kamui_attackair_h01	se_pikachu_attackair_l02
-se_eflame_attackair_l01	se_pikachu_smash_h01
+se_wolf_attackair_f01	=
+se_cloud_attackair_b01	=
+se_kamui_attackair_h01	=
+se_eflame_attackair_l01	=
 # ---- grab, pummel, throws ----
-se_plizardon_tailswing	se_pikachu_swing_s
+se_plizardon_tailswing	=
 se_plizardon_landing01	se_pikachu_landing01
-se_demon_throw_catch_swing	se_pikachu_swing_s
-se_ness_throw_pk01	se_pikachu_special_s02_m
-se_ness_throw_pk02	se_pikachu_special_s02_m
-se_ness_pk_s	se_pikachu_special_s02_m
-se_mewtwo_throw_h	se_pikachu_special_s02_l
-se_mewtwo_throw_h02	se_pikachu_special_s02_l
+se_demon_throw_catch_swing	=
+se_ness_throw_pk01	=
+se_ness_throw_pk02	=
+se_ness_pk_s	=
+se_mewtwo_throw_h	=
+se_mewtwo_throw_h02	=
 # ---- get-up, trip, ledge attacks ----
 se_koopa_rise	se_pikachu_rise
-se_koopa_nailswing01	se_pikachu_swing_s
-se_koopa_nailswing02	se_pikachu_swing_s
+se_koopa_nailswing01	=
+se_koopa_nailswing02	=
 se_koopa_step_left_m	se_pikachu_step_left_m
 se_ganon_dash_start	se_pikachu_dash_start
 se_ganon_step_right_m	se_pikachu_step_right_m
-se_ganon_swing_l	se_pikachu_swing_s
+se_ganon_swing_l	=
 # ---- up-B (Game & Watch) ----
-se_gamewatch_wave10_mi	se_pikachu_special_h01
-se_gamewatch_wave10_hi	se_pikachu_special_h01
+se_gamewatch_wave10_mi	=
+se_gamewatch_wave10_hi	=
 # ---- down-B, Revenge (Incineroar) ----
 # special_l01 is the counter stance, started by HIS status code; the script only STOPs it, and
 # nothing on Rat of Doom starts it, so the stop is dropped.
-se_gaogaen_special_l01	-
-se_gaogaen_special_l02	se_pikachu_special_l01
-se_gaogaen_special_l03	se_pikachu_special_l03
+se_gaogaen_special_l01	=
+se_gaogaen_special_l02	=
+se_gaogaen_special_l03	=
 # ---- side-B, Alolan Whip (Incineroar) ----
-se_gaogaen_special_s01	se_pikachu_special_s01
-se_gaogaen_special_s02	se_pikachu_special_s01
-se_gaogaen_special_s03	se_pikachu_special_s01
-se_gaogaen_special_s04	se_pikachu_special_s01
-se_gaogaen_special_s05	se_pikachu_special_s01
-se_gaogaen_special_s06	se_pikachu_special_s01
-se_gaogaen_special_s07	se_pikachu_special_s01_charge
-se_gaogaen_special_s08	se_pikachu_special_s01_charge
-se_gaogaen_react_success	se_pikachu_special_s01_charge
+se_gaogaen_special_s01	=
+se_gaogaen_special_s02	=
+se_gaogaen_special_s03	=
+se_gaogaen_special_s04	=
+se_gaogaen_special_s05	=
+se_gaogaen_special_s06	=
+se_gaogaen_special_s07	=
+se_gaogaen_special_s08	=
+se_gaogaen_react_success	=
 vc_gaogaen_special_s01	-
 vc_gaogaen_special_s02	vc_pikachu_attack07
 vc_gaogaen_special_s02_02	-
@@ -127,11 +132,11 @@ seq_gaogaen_rnd_attackappeal01	seq_pikachu_rnd_attack
 # Ptooie (2026-10-18). Five sounds and Pikachu's two neutral-B entries: the spit and the shot take
 # them; the blow (n02), the end (n05) and the failure fizzle (n06) are dropped rather than played
 # as the wrong sound, until option B grows the bank.
-se_packun_special_n01	se_pikachu_special_n01
-se_packun_special_n03	se_pikachu_special_n02
-se_packun_special_n02	-
-se_packun_special_n05	-
-se_packun_special_n06	-
+se_packun_special_n01	=
+se_packun_special_n03	=
+se_packun_special_n02	=
+se_packun_special_n05	=
+se_packun_special_n06	=
 # ---- the cargo carry (Donkey Kong), 2026-10-20 ----
 # All movement: his feet, his squat and rise, his jump and landing. Pikachu's own jump plays no
 # voice line (lua2cpp_pikachu JumpFront/JumpBack), so DK's carry-jump grunt has nothing to become.
@@ -144,3 +149,20 @@ se_donkey_step_right_m	se_pikachu_step_right_m
 se_donkey_jump01	se_pikachu_jump01
 se_donkey_landing02	se_pikachu_landing02
 vc_donkey_jump01	-
+# ---- 2026-10-20: the deep specials audit's sounds ----
+# Revenge's stance voice (sound_speciallwstart frame 8) is Pikachu's own down-B voice.
+vc_gaogaen_special_l01	vc_pikachu_001
+# NOT IN ANY SCRIPT: Revenge's boost sound, played by src/specials/speciallw (BOOST_SE) as his
+# counter, slot 13 and revenge_off do. Listed so the bank carries it.
+se_gaogaen_special_l04	=
+# The parachute's open and close tones, beside wave10_hi (already kept).
+se_gamewatch_wave03_mi	=
+se_gamewatch_wave10_lo	=
+# NOT IN ANY SCRIPT: hit sounds the ENGINE plays for a fighter-specific collision sound attribute.
+# COLLISION_SOUND_ATTR_DEMON_CATCHATTACK (0x81) on the pummel, and COLLISION_SOUND_ATTR_CLOUD_HIT
+# (0x41) on the b-air, which picks s/m/l by the hit's sound level. Without them in the bank the
+# hit was silent (deep throw audit).
+se_demon_hit_catchattack	=
+se_cloud_hit_s	=
+se_cloud_hit_m	=
+se_cloud_hit_l	=

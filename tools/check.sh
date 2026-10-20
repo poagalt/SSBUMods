@@ -947,6 +947,21 @@ fi
 return $rc
 }
 
+gate_def gate_4r "4r. every sound label the plugin plays resolves in a bank Rat of Doom loads"
+gate_4r() {
+local rc=0
+# A label in no loaded bank is a silent call that nothing else here can hear; four moves were
+# silent this way until 2026-10-20. Reads the shipped grown bank, so it needs a build first.
+PY_BIN=""
+for c in py python3 python; do command -v "$c" >/dev/null 2>&1 && { PY_BIN="$c"; break; }; done
+if [ -n "$PY_BIN" ]; then
+    "$PY_BIN" "$ROOT/tools/check-sound-labels.py" || rc=1
+else
+    echo "  !! no python on PATH -- sound labels are unchecked"; rc=1
+fi
+return $rc
+}
+
 gate_def gate_4c "4c. hand-written code uses no other fighter's constants"
 gate_4c() {
 local rc=0

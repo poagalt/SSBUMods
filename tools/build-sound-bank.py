@@ -3,31 +3,39 @@
 
     python tools/build-sound-bank.py
 
-Reads tools/sound-slots.tsv, takes Pikachu's c00 bank and the donor banks out of work/sound/arc
-(pulled from the console with `bash tools/arc-fetch.sh tools/arc-pull/paths-sound.txt
-work/sound/arc`), swaps each listed entry's audio for the donor's, and writes
+THE BANK IS GROWN, NOT SWAPPED (option B, 2026-10-20). Pikachu's c00 bank is the base, all 61 of
+his entries his own and untouched, and every donor label the ported scripts play -- each
+tools/sound-map.tsv row whose target is `=` -- is APPENDED under its own name: its audio from the
+donor's .nus3audio, its TONE record from the donor's .nus3bank (the game's own volume, length and
+mixer groups for exactly that audio), and, when the tone is a container, every tone it plays,
+re-indexed. The .tonelabel is rebuilt to match, so a donor's own `PLAY_SE(se_<donor>_..)` resolves
+in this bank exactly as it does in the donor's.
 
-    ship/sound/bank/fighter/se_pikachu_<slot>.nus3audio    the swapped audio
-    ship/sound/bank/fighter/se_pikachu_<slot>.nus3bank     c00's bank, each swapped entry's
-                                                            TONE settings taken from the donor
+WHAT IT REPLACES. Option A (2026-10-18) swapped donor audio into the 21 of Pikachu's entries that
+only replaced scripts play, so 59 donor sounds shared 21 slots: Little Mac's three jab swings were
+one sound, Byleth's five n-air layers one (four dropped outright to stop a stutter), Incineroar's
+eight side-B sounds two, G&W's rising beep one pitch, Revenge's stance and boost sounds absent.
+"make a build testing having proper sound effects/noises for every move (expanding pikachu's
+banks)" -- this is that build. tools/sound-slots.tsv is retired with it.
 
-THE TONE GOES WITH THE AUDIO. Every bank entry has a TONE record beside its audio, and the record
-carries that sound's own volume (dB) and its SAMPLE COUNT. Swapping only the audio left Pikachu's
-records in place, so a donor sound longer than the one it replaced was cut off at Pikachu's length
--- Corrin's u-air (30,449 samples) under a tone that stops at 18,240 was the "sounds bad" the
-2026-10-18 playtest heard, and seven of the nineteen swaps were longer than their slot. So each
-swapped record's settings are copied from the DONOR's own record, which is the game's value for
-exactly that audio. Where the donor's bank was not pulled, only the sample rate and count are set,
-from the audio's own IDSP header.
+WHAT STAYS PIKACHU'S, by decision and through tools/sound-map.tsv rather than here: his voice
+(every vc_/seq_ row), and his movement -- steps, landings, squat and rise, dash, dodges -- because
+those are his feet.
+
+THE TONE GOES WITH THE AUDIO, which is why the record is copied rather than Pikachu's reused: a
+record carries its sound's own sample count, and a donor sound under a shorter record is cut off
+(Corrin's u-air under an 18,240-sample record was the "sounds bad" of 2026-10-18). Every appended
+record is checked to name its own audio's rate and length before anything is written.
 
 THE BANK IS SHIPPED, NOT SHARED, AND THAT IS DELIBERATE. ARCropolis gives a file a mod ADDS a
 fresh bank ID (`src/replacement/addition.rs`: `add_file` sets `unshared_nus3bank`, and
 `threads.rs` patches the ID at load), while a `share-to-added` file keeps c00's. A c120 bank with
-c00's ID beside vanilla Pikachu's in one match is two banks claiming one ID. Gogeta ships its slot
-bank the same way. The `.tonelabel` stays shared from c00, because every label is unchanged.
+c00's ID beside vanilla Pikachu's in one match is two banks claiming one ID. The .tonelabel is now
+shipped too: the labels are no longer c00's.
 
-Writes nothing into the repo: ship/ is generated on every build and gitignored, and the donor
-audio is Nintendo's, so it is reproduced from the console pull rather than committed.
+Reads Pikachu's c00 bank and the donor banks out of work/sound/arc (pulled from the console with
+`bash tools/arc-fetch.sh tools/arc-pull/paths-sound.txt work/sound/arc`). Writes nothing into the
+repo: ship/ is generated on every build and gitignored, and the donor audio is Nintendo's.
 """
 import importlib.util
 import os
@@ -38,11 +46,18 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ARC = os.path.join(ROOT, "work", "sound", "arc", "sound", "bank", "fighter")
 SHIP = os.path.join(ROOT, "pikachu-moveset", "ship")
-SLOTS = os.path.join(ROOT, "tools", "sound-slots.tsv")
+MAP = os.path.join(ROOT, "tools", "sound-map.tsv")
 
-spec = importlib.util.spec_from_file_location("nus3audio", os.path.join(ROOT, "tools", "nus3audio.py"))
-nus3 = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(nus3)
+
+def load(name):
+    spec = importlib.util.spec_from_file_location(name, os.path.join(ROOT, "tools", name + ".py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    return m
+
+
+nus3 = load("nus3audio")
+blib = load("nus3bank")
 
 
 def die(msg):
@@ -50,60 +65,15 @@ def die(msg):
     sys.exit(1)
 
 
-def bank_path(fighter, ext):
-    """The c00 bank if the fighter has per-slot banks, else the base one."""
-    for name in ("se_%s_c00.%s" % (fighter, ext), "se_%s.%s" % (fighter, ext)):
-        p = os.path.join(ARC, name)
-        if os.path.isfile(p):
-            return p
-    return None
-
-
-# ---- nus3bank TONE records ----------------------------------------------------------------------
-# Layout read off se_pikachu_c00.nus3bank (13.0.4): BANKTOC lists the sections; TONE is a u32 count,
-# then (offset, size) per record relative to the TONE body, and each record is 12 bytes, a
-# length-prefixed NUL-terminated name, padding to 4, then a run of u32 words. The run is NOT a fixed
-# layout -- se_pikachu_final02 keeps its rate two words later than the attacks do -- so the sample
-# rate and count are FOUND per record: the one place the words read `rate, <channels>, count` for
-# that entry's own audio. Every one of Pikachu's records is checked to have exactly one such place
-# before anything is written, so a record this does not understand stops the build.
-
-
-VOLUME = 4
-
-
-def find_rc(d, w, end, rate, count):
-    n = (end - w) // 4
-    words = struct.unpack_from("<%dI" % n, d, w)
-    hits = [i for i in range(n - 2) if words[i] == rate and words[i + 2] == count]
-    return hits[0] if len(hits) == 1 else None
-
-
-def tone_records(d):
-    n = struct.unpack_from("<I", d, 20)[0]
-    off = 24 + 8 * n
-    secs = {}
-    for i in range(n):
-        tag = bytes(d[24 + 8 * i:28 + 8 * i])
-        size = struct.unpack_from("<I", d, 28 + 8 * i)[0]
-        secs[tag] = off
-        off += 8 + size
-    body = secs[b"TONE"] + 8
-    count = struct.unpack_from("<I", d, body)[0]
-    out = {}
-    for i in range(count):
-        o, size = struct.unpack_from("<II", d, body + 4 + 8 * i)
-        start = body + o
-        nl = d[start + 12]
-        name = bytes(d[start + 13:start + 13 + nl - 1]).decode("ascii", "replace").lower()
-        words = start + (13 + nl + 3) // 4 * 4
-        out[name] = (words, start + size)
-    return out
-
-
 def idsp(blob):
     f = struct.unpack(">8I", blob[4:36])
     return f[2], f[3]
+
+
+def names_rate_count(rec, rate, count):
+    """True when the record's word run holds `rate, <channels>, count` for its audio exactly once."""
+    words = struct.unpack_from("<%dI" % (len(rec) // 4), rec)
+    return sum(1 for i in range(len(words) - 2) if words[i] == rate and words[i + 2] == count) == 1
 
 
 src = open(os.path.join(ROOT, "pikachu-moveset", "plugin", "src", "charaslot", "mod.rs"), encoding="utf-8").read()
@@ -112,102 +82,133 @@ if not m:
     die("no `pub const RAT_COSTUME: usize = N;` in plugin/src/charaslot/mod.rs")
 slot = "c%02d" % int(m.group(1))
 
-pika_audio = bank_path("pikachu", "nus3audio")
-pika_bank = bank_path("pikachu", "nus3bank")
-if not pika_audio or not pika_bank:
-    die("Pikachu's bank is not in work/sound/arc -- pull it with "
-        "`bash tools/arc-fetch.sh tools/arc-pull/paths-sound.txt work/sound/arc` while Smash runs")
-entries = nus3.parse(open(pika_audio, "rb").read())
-index = {e["name"].lower(): i for i, e in enumerate(entries)}
+base = {ext: os.path.join(ARC, "se_pikachu_c00.%s" % ext) for ext in ("nus3audio", "nus3bank", "tonelabel")}
+for p in base.values():
+    if not os.path.isfile(p):
+        die("Pikachu's bank is not in work/sound/arc -- pull it with "
+            "`bash tools/arc-fetch.sh tools/arc-pull/paths-sound.txt work/sound/arc` while Smash runs")
 
-rows = []
-for line in open(SLOTS, encoding="utf-8"):
+labels = []
+for line in open(MAP, encoding="utf-8"):
     if line.startswith("#") or not line.strip():
         continue
     parts = line.rstrip("\n").split("\t")
-    if len(parts) != 3:
-        die("tools/sound-slots.tsv: bad row %r" % line)
-    rows.append(parts)
+    if len(parts) >= 2 and parts[1] == "=":
+        if not parts[0].startswith("se_"):
+            die("tools/sound-map.tsv keeps %s as the donor's own, but only se_ labels are grown" % parts[0])
+        labels.append(parts[0].lower())
+if not labels:
+    die("tools/sound-map.tsv keeps no donor label (`=`) -- nothing to grow")
 
-donors = {}
-seen = set()
-plan = []
-for pika, fighter, donor in rows:
-    i = index.get(pika.lower())
-    if i is None:
-        die("%s is not an entry in Pikachu's bank" % pika)
-    if i in seen:
-        die("%s is listed twice" % pika)
-    seen.add(i)
-    if fighter not in donors:
-        p = bank_path(fighter, "nus3audio")
-        if not p:
-            die("no %s bank in work/sound/arc" % fighter)
-        donors[fighter] = {e["name"].lower(): e for e in nus3.parse(open(p, "rb").read())}
-    d = donors[fighter].get(donor.lower())
-    if d is None:
-        die("%s is not an entry in %s's bank" % (donor, fighter))
-    plan.append((pika.lower(), fighter, donor.lower(), d["data"]))
-    # A replaced entry gets a key of its own, so if it shared a blob with an untouched entry, the
-    # untouched one keeps the original audio. See tools/nus3audio.py's `build`.
-    orig = entries[i]["key"]
-    entries[i] = dict(entries[i], data=d["data"], key=(orig[0], orig[1], "new", i))
+entries = nus3.parse(open(base["nus3audio"], "rb").read())
+bank = open(base["nus3bank"], "rb").read()
+tones = blib.tones(bank)
+if [t[0].lower() for t in tones] != [e["name"].lower() for e in entries]:
+    die("Pikachu's tones and audio entries are not in the same order")
+if blib.tonelabel([t[0] for t in tones]) != open(base["tonelabel"], "rb").read():
+    die("Pikachu's own .tonelabel does not rebuild exactly -- the format reading is wrong")
+if blib.build(bank, [t[1] for t in tones]) != bank:
+    die("Pikachu's own .nus3bank does not rebuild exactly -- the format reading is wrong")
 
-blob = nus3.build(entries)
-back = nus3.parse(blob)
-for i, (a, b) in enumerate(zip(entries, back)):
-    if a["name"] != b["name"] or a["id"] != b["id"] or a["data"] != b["data"]:
-        die("round trip failed at entry %d" % i)
+records = [t[1] for t in tones]
+names = [t[0] for t in tones]
+lower = [n.lower() for n in names]
+out = list(entries)
+banks = {}
+bank_names = sorted({f[3:-9] for f in os.listdir(ARC) if f.startswith("se_") and f.endswith(".nus3bank")},
+                    key=len, reverse=True)
+
+
+def donor_bank(label):
+    """The pulled bank holding `label`: the fighter's c00 bank first, then its base bank."""
+    for b in bank_names:
+        fighter = b[:-4] if b.endswith("_c00") else b
+        if fighter == "pikachu" or not label.startswith("se_%s_" % fighter):
+            continue
+        for name in ("se_%s_c00" % fighter, "se_%s" % fighter):
+            if not os.path.isfile(os.path.join(ARC, name + ".nus3bank")):
+                continue
+            if name not in banks:
+                d = open(os.path.join(ARC, name + ".nus3bank"), "rb").read()
+                a = nus3.parse(open(os.path.join(ARC, name + ".nus3audio"), "rb").read())
+                t = blib.tones(d)
+                if [x[0].lower() for x in t] != [e["name"].lower() for e in a]:
+                    die("%s: tones and audio out of order" % name)
+                banks[name] = (t, a, {x[0].lower(): i for i, x in enumerate(t)})
+            if label in banks[name][2]:
+                return name
+        return None
+    return None
+
+
+grown = []
+for label in labels:
+    if label in lower:
+        continue
+    name = donor_bank(label)
+    if name is None:
+        die("%s is in no pulled donor bank" % label)
+    t, a, idx = banks[name]
+    order, seen = [], set()
+
+    def visit(i):
+        if i in seen:
+            return
+        seen.add(i)
+        if t[i][3]:
+            for c in blib.children(t[i][1], t[i][3]):
+                visit(c)
+        order.append(i)
+    visit(idx[label])
+    mapping = {}
+    for i in order:
+        nm = t[i][0]
+        if nm.lower() in lower:
+            mapping[i] = lower.index(nm.lower())
+            continue
+        mapping[i] = len(records)
+        names.append(nm)
+        lower.append(nm.lower())
+        records.append(None)
+        # A key of its own that sorts after every base blob (nus3audio.build orders blobs by key
+        # and expects int pairs), so Pikachu's blobs keep their places.
+        out.append(dict(a[i], id=len(out), key=((1 << 40) + len(out), len(a[i]["data"]))))
+    for i in order:
+        j = mapping[i]
+        if records[j] is None:
+            rec, kids = t[i][1], t[i][3]
+            records[j] = blib.reindex(rec, kids, mapping) if kids else rec
+            if not kids and out[j]["data"][:4] == b"IDSP" and not names_rate_count(records[j], *idsp(out[j]["data"])):
+                die("%s: its copied tone does not describe its own audio %s" % (t[i][0], idsp(out[j]["data"])))
+    grown.append((label, name, len(order)))
+
+new_bank = blib.build(bank, records)
+back = blib.tones(new_bank)
+if [x[0] for x in back] != names or len(back) != len(out):
+    die("the grown bank does not reparse to its own tone list")
+for x in back:
+    if x[3]:
+        for c in blib.children(x[1], x[3]):
+            if c >= len(back):
+                die("%s plays tone %d of %d" % (x[0], c, len(back)))
+audio = nus3.build(out)
+reparsed = nus3.parse(audio)
+if [e["name"] for e in reparsed] != names or any(r["data"] != e["data"] for r, e in zip(reparsed, out)):
+    die("the grown audio does not reparse to its own entries")
+label_file = blib.tonelabel(names)
+if blib.read_tonelabel(label_file) != {__import__("zlib").crc32(n.lower().encode()): i for i, n in enumerate(names)}:
+    die("the grown .tonelabel does not index its own tones")
 
 out_dir = os.path.join(SHIP, "sound", "bank", "fighter")
 if not os.path.isdir(os.path.join(SHIP, "fighter")):
     die("no shipped tree -- run tools/relocate-slot.sh first")
 os.makedirs(out_dir, exist_ok=True)
-with open(os.path.join(out_dir, "se_pikachu_%s.nus3audio" % slot), "wb") as fh:
-    fh.write(blob)
-bank = bytearray(open(pika_bank, "rb").read())
-ptones = tone_records(bank)
-orig_audio = {e["name"].lower(): e["data"] for e in nus3.parse(open(pika_audio, "rb").read())}
-# The layout check: each of Pikachu's own records names his own audio's rate and length exactly once.
-for name, data in orig_audio.items():
-    if name in ptones:
-        w, end = ptones[name]
-        if find_rc(bank, w, end, *idsp(data)) is None:
-            die("TONE layout check failed on %s: no single `rate, ch, count` matching its audio %s"
-                % (name, idsp(data)))
-full = partial = 0
-volume_only = []
-donor_tones = {}
-for pika, fighter, donor, data in plan:
-    w, end = ptones[pika]
-    rate, count = idsp(data)
-    if fighter not in donor_tones:
-        p = bank_path(fighter, "nus3bank")
-        donor_tones[fighter] = (open(p, "rb").read(), None) if p else (None, None)
-    dbank = donor_tones[fighter][0]
-    dt = tone_records(dbank).get(donor) if dbank else None
-    if dt and (dt[1] - dt[0]) == (end - w):
-        bank[w:end] = dbank[dt[0]:dt[1]]
-        full += 1
-    else:
-        i = find_rc(bank, w, end, *idsp(orig_audio[pika]))
-        struct.pack_into("<I", bank, w + 4 * i, rate)
-        struct.pack_into("<I", bank, w + 4 * (i + 2), count)
-        # THE VOLUME TOO, where the donor's record exists but is a different length: word VOLUME is
-        # a float in dB in every record seen (-15.8 .. +3), so that one field is safe to carry
-        # across even when the rest of the layout differs. Only if both read as a plausible gain.
-        if dt:
-            mine = struct.unpack_from("<f", bank, w + 4 * VOLUME)[0]
-            theirs = struct.unpack_from("<f", dbank, dt[0] + 4 * VOLUME)[0]
-            if -60.0 < mine < 30.0 and -60.0 < theirs < 30.0:
-                struct.pack_into("<f", bank, w + 4 * VOLUME, theirs)
-                volume_only.append(pika)
-        partial += 1
-    if find_rc(bank, w, end, rate, count) is None:
-        die("%s: the tone does not describe the audio it now carries" % pika)
-with open(os.path.join(out_dir, "se_pikachu_%s.nus3bank" % slot), "wb") as fh:
-    fh.write(bank)
-print("  se_pikachu_%s: %d of %d entries carry donor audio (%d donor banks); tones: %d copied from "
-      "the donor's own record, %d with rate/count set from the audio (%d of those also take the "
-      "donor's volume)"
-      % (slot, len(rows), len(entries), len(donors), full, partial, len(volume_only)))
+for ext, data in (("nus3audio", audio), ("nus3bank", new_bank), ("tonelabel", label_file)):
+    with open(os.path.join(out_dir, "se_pikachu_%s.%s" % (slot, ext)), "wb") as fh:
+        fh.write(data)
+donors = sorted({g[1] for g in grown})
+containers = [g for g in grown if g[2] > 1]
+print("  se_pikachu_%s: Pikachu's %d entries plus %d donor sound(s) under their own labels, %d tone(s) "
+      "in all, from %d donor bank(s)%s"
+      % (slot, len(entries), len(grown), len(names), len(donors),
+         "" if not containers else "; %d container(s) brought their children" % len(containers)))

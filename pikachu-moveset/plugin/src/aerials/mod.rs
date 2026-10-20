@@ -90,7 +90,23 @@ unsafe extern "C" fn pikachu_sound_attackairn(agent: &mut L2CAgentBase) {
     }
     frame(agent.lua_state_agent, 7.0);
     if macros::is_excute(agent) {
-        macros::PLAY_SE(agent, Hash40::new("se_pikachu_attackair_n01"));
+        macros::PLAY_SE(agent, Hash40::new("se_master_attackair_n01"));
+    }
+    frame(agent.lua_state_agent, 13.0);
+    if macros::is_excute(agent) {
+        macros::PLAY_SE(agent, Hash40::new("se_master_attackair_n02"));
+    }
+    frame(agent.lua_state_agent, 18.0);
+    if macros::is_excute(agent) {
+        macros::PLAY_SE(agent, Hash40::new("se_master_attackair_n03"));
+    }
+    frame(agent.lua_state_agent, 23.0);
+    if macros::is_excute(agent) {
+        macros::PLAY_SE(agent, Hash40::new("se_master_attackair_n04"));
+    }
+    frame(agent.lua_state_agent, 29.0);
+    if macros::is_excute(agent) {
+        macros::PLAY_SE(agent, Hash40::new("se_master_attackair_n05"));
     }
 }
 
@@ -163,7 +179,7 @@ unsafe extern "C" fn pikachu_sound_attackairf(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 6.0);
     if macros::is_excute(agent) {
         macros::PLAY_SEQUENCE(agent, Hash40::new("seq_pikachu_rnd_attack"));
-        macros::PLAY_SE(agent, Hash40::new("se_pikachu_attackair_f01"));
+        macros::PLAY_SE(agent, Hash40::new("se_wolf_attackair_f01"));
     }
 }
 
@@ -225,7 +241,7 @@ unsafe extern "C" fn pikachu_sound_attackairb(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 6.0);
     if macros::is_excute(agent) {
         macros::PLAY_SEQUENCE(agent, Hash40::new("seq_pikachu_rnd_attack"));
-        macros::PLAY_SE(agent, Hash40::new("se_pikachu_attackair_l01"));
+        macros::PLAY_SE(agent, Hash40::new("se_cloud_attackair_b01"));
     }
 }
 
@@ -281,7 +297,7 @@ unsafe extern "C" fn pikachu_effect_attackairhi(agent: &mut L2CAgentBase) {
 unsafe extern "C" fn pikachu_sound_attackairhi(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 4.0);
     if macros::is_excute(agent) {
-        macros::PLAY_SE(agent, Hash40::new("se_pikachu_attackair_l02"));
+        macros::PLAY_SE(agent, Hash40::new("se_kamui_attackair_h01"));
         macros::PLAY_SEQUENCE(agent, Hash40::new("seq_pikachu_rnd_attack"));
     }
 }
@@ -411,7 +427,7 @@ unsafe extern "C" fn pikachu_effect_attackairlw(agent: &mut L2CAgentBase) {
 unsafe extern "C" fn pikachu_sound_attackairlw(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 8.0);
     if macros::is_excute(agent) {
-        macros::PLAY_SE(agent, Hash40::new("se_pikachu_smash_h01"));
+        macros::PLAY_SE(agent, Hash40::new("se_eflame_attackair_l01"));
     }
     frame(agent.lua_state_agent, 13.0);
     if macros::is_excute(agent) {

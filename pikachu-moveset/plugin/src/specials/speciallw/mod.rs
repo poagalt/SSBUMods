@@ -112,9 +112,11 @@ const AIR_HIT_ACCEL_Y: f32 = 0.02;
 //   value, and the orange tint's alpha now carries the same ramp so the cue is visible on a model
 //   whose body material has no emissive slot.
 //
-// NOT MODELLED: special_lw_revenge_pitch_min special_lw_revenge_pitch_max
-// NOT MODELLED: special_lw_revenge_pitch_max_rate
-//   The voice pitch scales with the stored rate and would need his voice, which is not shipped.
+// MODELLED NOW: special_lw_revenge_pitch_min special_lw_revenge_pitch_max
+// MODELLED NOW: special_lw_revenge_pitch_max_rate
+//   Not a voice, as this note used to say: they pitch the BOOST SOUND, se_gaogaen_special_l04,
+//   which his counter starts and slot 13 re-pitches every frame (see BOOST_SE). The sound ships in
+//   Rat of Doom's grown bank since 2026-10-20.
 //
 // MODELLED NOW: critical_frame critical_slow_rate critical_zoom_rate critical_zoom_in_frame
 // MODELLED NOW: critical_camera_offset_x critical_camera_offset_y critical_1_on_1
@@ -363,6 +365,17 @@ unsafe fn apply_boost(boma: *mut BattleObjectModuleAccessor, row: usize) {
     AttackModule::set_reaction_mul_3rd(boma, t * gain + 1.0);
 }
 
+/// THE BOOST SOUND, `se_gaogaen_special_l04` (hash checked against the name). His counter
+/// (0xab9ed0) starts it -- `play_se(l04, false, false, false, false, 0)` when it is not already
+/// playing; the loop is the tone's own -- slot 13 (0xab8a20) re-pitches it each frame to
+/// `pitch_min + (pitch_max - pitch_min) * (rate / pitch_max_rate)`, with no upper clamp, and
+/// revenge_off (0xab86f0) stops it with `stop_se(l04, 0)` if it is playing. Values are
+/// param_special_lw[0]'s. Missing until 2026-10-20 (deep specials audit).
+const BOOST_SE: u64 = 0x16_5865_1362;
+const PITCH_MIN: f32 = 0.9;
+const PITCH_MAX: f32 = 1.0;
+const PITCH_MAX_RATE: f32 = 3.0;
+
 /// main 0xab86f0 `revenge_off(fighter, force)`: only when boosted, unless forced.
 unsafe fn revenge_off(boma: *mut BattleObjectModuleAccessor, force: bool, why: &str) {
     let e = entry_of(boma);
@@ -381,6 +394,9 @@ unsafe fn revenge_off(boma: *mut BattleObjectModuleAccessor, force: bool, why: &
     AttackModule::set_power_mul_5th(boma, 1.0);
     AttackModule::set_reaction_mul_3rd(boma, 1.0);
     aura_off(boma);
+    if SoundModule::is_playing(boma, Hash40::new_raw(BOOST_SE)) {
+        SoundModule::stop_se(boma, Hash40::new_raw(BOOST_SE), 0);
+    }
     if was {
         use crate::telemetry::probe;
         probe::event(format!(
@@ -448,6 +464,9 @@ pub unsafe fn on_damage(boma: *mut BattleObjectModuleAccessor, msg: *const u8) {
         (rate + add).min(RATE_MAX)
     };
     ModelModule::set_emmisive_scale(boma, revenge_emissive(boma, RATE[e]));
+    if !SoundModule::is_playing(boma, Hash40::new_raw(BOOST_SE)) {
+        SoundModule::play_se(boma, Hash40::new_raw(BOOST_SE), false, false, false, false, enSEType(0));
+    }
     WINDOW_OPEN[e] = false;
     PHASE[e] = PHASE_COUNTER;
     use crate::telemetry::probe;
@@ -1489,6 +1508,14 @@ pub unsafe extern "C" fn pikachu_revenge_frame(fighter: &mut L2CFighterCommon) {
         }
         if TIMER[entry] > 0 {
             TIMER[entry] -= 1;
+        }
+        if SoundModule::is_playing(boma, Hash40::new_raw(BOOST_SE)) {
+            let t = if PITCH_MAX_RATE > 0.0 && RATE[entry] / PITCH_MAX_RATE >= 0.0 {
+                RATE[entry] / PITCH_MAX_RATE
+            } else {
+                0.0
+            };
+            SoundModule::set_se_pitch_ratio(boma, Hash40::new_raw(BOOST_SE), PITCH_MIN + (PITCH_MAX - PITCH_MIN) * t);
         }
     }
 

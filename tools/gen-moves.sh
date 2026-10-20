@@ -178,8 +178,11 @@ Revenge counter AIR (Incineroar)|gaogaen|SpecialAirLw|specialairlw
 # The stance's EFFECTS, though, are his, verbatim: gaogaen_revenge_pose on frame 7 and the purple
 # FLASH pulse against COL_NORMAL while he holds it. Effects only, so the hand-written game script
 # and its counter window are untouched.
-Revenge stance effects (Incineroar)|fx:gaogaen|SpecialLwStart|speciallwstart
-Revenge stance effects AIR (Incineroar)|fx:gaogaen|SpecialAirLwStart|specialairlwstart
+# fxsnd SINCE 2026-10-20: the stance's sound script (se_gaogaen_special_l01 on 1, his voice on 8)
+# was never ported, so the stance was silent (deep specials audit). The game script stays
+# hand-written in src/specials/acmd_speciallw.
+Revenge stance effects (Incineroar)|fxsnd:gaogaen|SpecialLwStart|speciallwstart
+Revenge stance effects AIR (Incineroar)|fxsnd:gaogaen|SpecialAirLwStart|specialairlwstart
 # THE TURN-AROUND HALF OF REVENGE, found by tools/check-scripts.sh and missing since the counter
 # was ported. special_lw_turn and special_air_lw_turn are in tools/ported-motions.txt -- the
 # animations have been shipping all along -- and their motion entries name game_speciallwturn and
@@ -208,6 +211,11 @@ Revenge turn AIR (Incineroar)|gaogaen|SpecialAirLwTurn|specialairlwturn
 # topscale edits MUST be a generated file.
 up-B ground (Game & Watch)|gamewatch|SpecialHi|specialhi
 up-B air (Game & Watch)|gamewatch|SpecialAirHi|specialairhi
+# THE PARACHUTE'S OPEN AND CLOSE, silent until 2026-10-20 (deep specials audit). G&W's FIGHTER
+# defines sound_specialhiopen and sound_specialhiclose (lua2cpp_gamewatch/gamewatch/, not the
+# parachute article's directory), and the Rat's SPECIAL_HI_OPEN and CLOSE play those motions.
+up-B parachute open (Game & Watch)|fxsnd:gamewatch|SpecialHiOpen|specialhiopen
+up-B parachute close (Game & Watch)|fxsnd:gamewatch|SpecialHiClose|specialhiclose
 # Alolan Whip. The victim side is engine-global (FIGHTER_STATUS_KIND_SWING_GAOGAEN_*), so only
 # Pikachu's own six scripts are ported; the CATCH in specialsstart names the victim status
 # directly and works for any grabber.

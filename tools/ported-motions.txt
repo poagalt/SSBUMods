@@ -20,17 +20,24 @@ littlemac:attack_13
 littlemac:attack_100_start
 littlemac:attack_100
 littlemac:attack_100_end
-samus:special_n_s
-samus:special_n_h
-samus:special_n_c
-samus:special_n_f
-samus:special_n_f_max
-samus:special_air_n_s
-samus:special_air_n_h
-samus:special_air_n_c
-samus:special_air_n_f
-samus:special_air_n_f_max
-samus:special_air_n_jump_c
+# Ptooie (Piranha Plant), which replaced Samus's Charge Shot on 2026-10-18; the Charge Shot rows
+# stayed here until 2026-10-20, so these sixteen motions were outside gate 3e entirely.
+packun:special_n_start
+packun:special_n_blow
+packun:special_n_wait
+packun:special_n_shoot_f
+packun:special_n_shoot_b
+packun:special_n_end
+packun:special_n_hit
+packun:special_n_failure
+packun:special_air_n_start
+packun:special_air_n_blow
+packun:special_air_n_wait
+packun:special_air_n_shoot_f
+packun:special_air_n_shoot_b
+packun:special_air_n_end
+packun:special_air_n_hit
+packun:special_air_n_failure
 elight:attack_dash
 sheik:attack_s3_s
 falco:attack_hi3

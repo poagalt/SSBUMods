@@ -1,3 +1,9 @@
+# RETIRED 2026-10-20, with option A. This file swapped donor audio into 21 of Pikachu's own bank
+# entries; tools/build-sound-bank.py now GROWS the bank instead, appending every donor label that
+# tools/sound-map.tsv keeps (`=`) under its own name, and no longer reads this file. Kept so the
+# history of which sounds shared which slot is one `git log -p` away. The last contents follow,
+# commented out.
+#
 # Which DONOR sound goes into which of Pikachu's bank entries, for Rat of Doom's slot.
 #
 #   pikachu entry<TAB>donor bank<TAB>donor entry
@@ -20,24 +26,24 @@
 # The list of what is free came from mapping every entry to the Pikachu scripts that play it
 # (vendor/SSBU-Dumped-Scripts/smashline/lua2cpp_pikachu). Entries NO script plays (jump03,
 # special_L02, final04..final04_09) are played by native status code and are never touched here.
-se_pikachu_swing_s	littlemac	se_littlemac_swing_m
-se_pikachu_tailswing	littlemac	se_littlemac_attack100
-se_pikachu_attackhard_L01	littlemac	se_littlemac_smash_S03
-se_pikachu_attackhard_S01	elight	se_elight_attackdash01
-se_pikachu_attackair_N01	master	se_master_attackair_N01
-se_pikachu_attackair_F01	wolf	se_wolf_attackair_F01
-se_pikachu_attackair_L01	cloud	se_cloud_attackair_B01
-se_pikachu_attackair_L02	kamui	se_kamui_attackair_H01
-se_pikachu_smash_H01	eflame	se_eflame_attackair_L01
-se_pikachu_smash_L01	fox	se_fox_smash_H01
-se_pikachu_smash_S01	gamewatch	se_gamewatch_wave05_mi
-se_pikachu_special_H01	gamewatch	se_gamewatch_wave10_mi
-se_pikachu_special_L01	gaogaen	se_gaogaen_special_L02
-se_pikachu_special_L03	gaogaen	se_gaogaen_special_L03
-se_pikachu_special_S01	gaogaen	se_gaogaen_special_S01
-se_pikachu_special_S01_charge	gaogaen	se_gaogaen_special_S07
-se_pikachu_special_S02_s	falco	se_falco_attackhard_H01
-se_pikachu_special_S02_m	ness	se_ness_throw_pk01
-se_pikachu_special_S02_l	mewtwo	se_mewtwo_throw_H
-se_pikachu_special_N01	packun	se_packun_special_n01
-se_pikachu_special_N02	packun	se_packun_special_n03
+# se_pikachu_swing_s	littlemac	se_littlemac_swing_m
+# se_pikachu_tailswing	littlemac	se_littlemac_attack100
+# se_pikachu_attackhard_L01	littlemac	se_littlemac_smash_S03
+# se_pikachu_attackhard_S01	elight	se_elight_attackdash01
+# se_pikachu_attackair_N01	master	se_master_attackair_N01
+# se_pikachu_attackair_F01	wolf	se_wolf_attackair_F01
+# se_pikachu_attackair_L01	cloud	se_cloud_attackair_B01
+# se_pikachu_attackair_L02	kamui	se_kamui_attackair_H01
+# se_pikachu_smash_H01	eflame	se_eflame_attackair_L01
+# se_pikachu_smash_L01	fox	se_fox_smash_H01
+# se_pikachu_smash_S01	gamewatch	se_gamewatch_wave05_mi
+# se_pikachu_special_H01	gamewatch	se_gamewatch_wave10_mi
+# se_pikachu_special_L01	gaogaen	se_gaogaen_special_L02
+# se_pikachu_special_L03	gaogaen	se_gaogaen_special_L03
+# se_pikachu_special_S01	gaogaen	se_gaogaen_special_S01
+# se_pikachu_special_S01_charge	gaogaen	se_gaogaen_special_S07
+# se_pikachu_special_S02_s	falco	se_falco_attackhard_H01
+# se_pikachu_special_S02_m	ness	se_ness_throw_pk01
+# se_pikachu_special_S02_l	mewtwo	se_mewtwo_throw_H
+# se_pikachu_special_N01	packun	se_packun_special_n01
+# se_pikachu_special_N02	packun	se_packun_special_n03
