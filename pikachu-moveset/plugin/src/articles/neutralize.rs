@@ -201,6 +201,74 @@ static mut ROPE_CAMERA_RANGE: [[f32; 5]; 4] = [[10.0, 19.0, -9.0, 12.0, -9.0]; 4
 static mut ROPE_SLOT3_ORIGINAL: usize = 0;
 static mut ROPE_GUARD_LOGGED: bool = false;
 
+/// THE ROPE'S ATTACH CAPSULE (the rope build, 2026-10-20): slot 40, main 0x34042c0, transcribed.
+///
+/// Natively this is what catches the victim. On the rope's status-change message it opens search
+/// shape 0 -- unless it is already searching -- from param_rope's attach_area_size and offsets and
+/// its attach_area_node, read through Incineroar's param object (`FPA2 + 0xff8`, null when he is
+/// absent, which is why the slot was a bare `ret` until now). When that capsule touches the thrown
+/// victim's hurtbox, the rope's own slot 35 raises FLAG_SWING_THROWN_FIGHTER_HIT and its slot 36
+/// sends the victim 0x22b95a7320, whose generic handler links them to the rope in ATTACH_ROPE.
+///
+/// Same layout as the native stack frame: p1 (0, y1, x1, 0), p2 (0, y2, x2, 0), the radius, the
+/// node, kind 2 (HIT collisions), situation 7, flags 0x0201000100071f07. Values are Incineroar's
+/// (fighter/gaogaen/param/vl.prc, param_rope[0]): size 10, (x1, y1) = (5, 5), (x2, y2) = (25, 5),
+/// node `top`. SearchModule multiplies offsets and radius by its own scale (module + 0x334, main
+/// 0x4bfd40) and his rope's is his 1.0, so ours is divided out to land his size in the world.
+#[repr(C, align(16))]
+struct AttachShape {
+    p1: [f32; 4],
+    p2: [f32; 4],
+    size: f32,
+    pad0: u32,
+    node: u64,
+    kind: u8,
+    pad1: u8,
+    situation: u16,
+    masks: [u8; 8],
+    last: u8,
+    pad2: [u8; 3],
+}
+const _: () = assert!(core::mem::size_of::<AttachShape>() == 0x40);
+static mut ROPE_ATTACH_LOGGED: bool = false;
+
+extern "C" fn rope_slot40_shim(_this: *mut u8, object: *mut u8) {
+    unsafe {
+        let boma = *(object.add(0x20) as *const *mut smash::app::BattleObjectModuleAccessor);
+        if boma.is_null() || smash::app::lua_bind::SearchModule::is_search(boma, 0) {
+            return;
+        }
+        let module = *((boma as *const u8).add(0xe0) as *const *mut u64);
+        if module.is_null() {
+            return;
+        }
+        let scale = *((module as *const u8).add(0x334) as *const f32);
+        let k = if scale > 0.1 && scale < 10.0 { 1.0 / scale } else { 1.0 };
+        let shape = AttachShape {
+            p1: [0.0, 5.0 * k, 5.0 * k, 0.0],
+            p2: [0.0, 5.0 * k, 25.0 * k, 0.0],
+            size: 10.0 * k,
+            pad0: 0,
+            node: smash::hash40("top"),
+            kind: 2,
+            pad1: 0,
+            situation: 7,
+            masks: [0x07, 0x1f, 0x07, 0x00, 0x01, 0x00, 0x01, 0x02],
+            last: 0,
+            pad2: [0; 3],
+        };
+        let set: extern "C" fn(*mut u64, i32, i32, *const AttachShape) =
+            core::mem::transmute(*((*module) as *const usize).add(0x60 / 8));
+        set(module, 0, 0, &shape);
+        if !ROPE_ATTACH_LOGGED {
+            ROPE_ATTACH_LOGGED = true;
+            crate::telemetry::sink::diag(format!(
+                "[rat] articles: rope slot 40 opened its attach capsule (search scale {scale}, x{k:.4})"
+            ));
+        }
+    }
+}
+
 /// THE ROPE'S SLOT 3, GUARDED. Slot 3 is the rope's module start, and its first act is its
 /// CameraModule's vfunc +0x50, which tail-calls +0x58 (13.0.5 0x3eaa80): reset each camera range
 /// record from the pointer at camera+0x30. That pointer is Incineroar's compiled param lookup for
@@ -365,6 +433,8 @@ unsafe fn private_singleton(row: usize, singleton: usize, slots: &[usize]) -> us
     if NEUTRALIZED[row].0 == "rope" {
         ROPE_SLOT3_ORIGINAL = group[VTABLE_HEADER_WORDS + 3];
         group[VTABLE_HEADER_WORDS + 3] = rope_slot3_guard as usize;
+        // Slot 40 is still listed (it reads his param object) but runs its body on constants now.
+        group[VTABLE_HEADER_WORDS + 40] = rope_slot40_shim as usize;
     }
     // The spikeball's two listed slots run against the stand-in instead of returning: the
     // ORIGINALS are read off the class's own vtable, since the loop above already overwrote them.

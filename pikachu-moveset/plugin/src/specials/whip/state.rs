@@ -126,9 +126,8 @@ pub fn reset(entry: usize) {
         ROPE_X[entry] = 0.0;
         ROPE_X_SET[entry] = false;
         ROPE_Y[entry] = 0.0;
-        FLIGHT_FRAMES[entry] = 0;
-        ROPE_HOLD_FROM[entry] = 0;
-        ROPE_SPENT[entry] = 0.0;
+        ROPE_ALLOWED[entry] = false;
+        ROPE_HIT_FRAMES[entry] = 0;
         CAPTURE_BY_ENGINE[entry] = false;
     }
 }
@@ -193,40 +192,22 @@ slot!(rope_x, set_rope_x, ROPE_X, f32, 0.0);
 slot!(rope_x_set, set_rope_x_set, ROPE_X_SET, bool, false);
 slot!(rope_y, set_rope_y, ROPE_Y, f32, 0.0);
 
-/// Frames elapsed in the current leg of the victim's flight -- THROWN, then ATTACH_ROPE.
-///
-/// NOT ONE OF INCINEROAR'S IDS. For him the rope article ends each leg by sending an event; this
-/// counts instead. See `whip_flight` for the two numbers and where each comes from.
-static mut FLIGHT_FRAMES: [i32; MAX] = [0; MAX];
-slot!(flight_frames, set_flight_frames, FLIGHT_FRAMES, i32, 0);
+/// WHETHER generate_rope WOULD BUILD A ROPE HERE: its last act is a stage-bounds gate, and outside
+/// it no rope is generated and the victim takes the native no-rope path. Decided when ROPE_X is
+/// latched, because the victim's CATCHED asks GENERATED_ROPE before the rope is spawned.
+static mut ROPE_ALLOWED: [bool; MAX] = [false; MAX];
+slot!(rope_allowed, set_rope_allowed, ROPE_ALLOWED, bool, false);
 
-/// The captor's animation frame at the moment the rope caught the victim, so the hold can be
-/// counted in animation frames -- the unit it was measured in. See `ROPE_HOLD_FRAMES`.
-static mut ROPE_HOLD_FROM: [i32; MAX] = [0; MAX];
-slot!(rope_hold_from, set_rope_hold_from, ROPE_HOLD_FROM, i32, 0);
-
-/// How much of the rope stretch this whip has already spent, in world units.
-///
-/// The engine cannot supply it. Native ATTACH_ROPE slides the victim the last 7.84 because the
-/// ROPE ARTICLE is dragging them, and ADR 0004 ships no article -- pt23 measured the victim
-/// stationary at a single `off` for all twenty frames of the hold. So the port pays it out
-/// itself, one `special_s_through_target_speed_over_rope` per frame, and this is the meter.
-static mut ROPE_SPENT: [f32; MAX] = [0.0; MAX];
-slot!(rope_spent, set_rope_spent, ROPE_SPENT, f32, 0.0);
+/// Frames the rope has held FLAG_SWING_THROWN_FIGHTER_HIT without its slot 36 acting on it, for
+/// the backstop in ../mod.rs (`rope_backstop`). Natively the next message clears it at once.
+static mut ROPE_HIT_FRAMES: [i32; MAX] = [0; MAX];
+slot!(rope_hit_frames, set_rope_hit_frames, ROPE_HIT_FRAMES, i32, 0);
 
 /// Whether this whip's capture is the ENGINE's (accepted in `catch::accept_capture`, as Incineroar's
 /// handler accepts it) rather than the hand-made fallback, which decides how it is released.
 static mut CAPTURE_BY_ENGINE: [bool; MAX] = [false; MAX];
 slot!(capture_by_engine, set_capture_by_engine, CAPTURE_BY_ENGINE, bool, false);
 
-/// THE ROPE CARRIES THE VICTIM NOW (2026-10-18), so the meter above is only the fallback for a
-/// whip with no rope article. Natively the victim is linked to the rope for ATTACH_ROPE and rides
-/// its `Throw_TR` joint, which the rope's own `bend` animates (see `rope_carry` in ../mod.rs). These
-/// are the two x's the carry is measured from: the victim's, and the joint's, at the attach.
-static mut ROPE_VICTIM_X0: [f32; MAX] = [0.0; MAX];
-slot!(rope_victim_x0, set_rope_victim_x0, ROPE_VICTIM_X0, f32, 0.0);
-static mut ROPE_JOINT_X0: [f32; MAX] = [0.0; MAX];
-slot!(rope_joint_x0, set_rope_joint_x0, ROPE_JOINT_X0, f32, 0.0);
-/// Whether this whip's attach found the rope's joint to measure from.
-static mut ROPE_CARRY: [bool; MAX] = [false; MAX];
-slot!(rope_carry_on, set_rope_carry_on, ROPE_CARRY, bool, false);
+// The hand-made carry's x's (ROPE_VICTIM_X0 / ROPE_JOINT_X0), its meter (ROPE_SPENT), its hold
+// counter (ROPE_HOLD_FROM) and the flight's frame count are gone with it (the rope build,
+// 2026-10-20): the rope links and carries the victim itself.

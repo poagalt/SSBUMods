@@ -83,9 +83,6 @@ koopa:slip_attack
 ganon:cliff_attack_quick
 
 # Fox dodges
-fox:escape
-fox:escape_f
-fox:escape_b
 fox:escape_air
 fox:escape_air_slide
 

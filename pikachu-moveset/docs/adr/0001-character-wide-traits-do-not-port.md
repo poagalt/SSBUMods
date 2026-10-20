@@ -24,8 +24,9 @@ across their moveset do not.
 
 - **Bowser's Tough Guy** (his slot 7's no-reaction mode at reaction 19.0) is left out of the
   get-up and trip attacks. It is the K. Rool case: a passive of the fighter, not of the moves.
-- **Fox's spot dodge and back roll** port whole -- animation, effects, sounds and expression with
-  the timing they already had -- rather than Fox's timing on Pikachu's animation.
+- **Every roll is Pikachu's own** -- spot dodge, forward roll and back roll: animation, scripts,
+  motion entry and timing. The spot dodge and back roll went fully Fox's for one build first; after
+  playing it the user chose Pikachu's for all three. Only the air dodges stay Fox's.
 - **The smash-charge scale** (`attack_4_hold_scale`, Pikachu 0.8) is taken from the smashes'
   donors (all 1.0), so it is treated as a property of the moves. The game applies one value per
   fighter at match setup; `plugin/src/holdscale.rs` answers that read with the donors' value and

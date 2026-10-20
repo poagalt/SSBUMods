@@ -52,8 +52,10 @@ const MAP: &[(&str, &str, &str)] = &[
     // defensive
     ("down_attack_u", "down_attack_u", "koopa"), ("down_attack_d", "down_attack_d", "koopa"), ("slip_attack", "slip_attack", "koopa"),
     ("cliff_attack_quick", "cliff_attack_quick", "ganon"),
-    // Fox dodges
-    ("escape", "escape", "fox"), ("escape_f", "escape_f", "fox"), ("escape_b", "escape_b", "fox"), ("escape_air", "escape_air", "fox"),
+    // Fox's AIR dodges only. Every roll -- `escape`, `escape_f`, `escape_b` -- is Pikachu's own
+    // (the user's call, 2026-10-20: "All rolls should be pikachu's"): entry, animation, scripts
+    // and timing.
+    ("escape_air", "escape_air", "fox"),
     ("escape_air_slide", "escape_air_slide", "fox"),
 ];
 

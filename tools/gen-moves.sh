@@ -295,19 +295,14 @@ Thunder air hit, nulled|N|-|specialairlwhit
 "
 
 DODGES="
-# The dodge MOTIONS were already retimed to Fox's windows via motion_list. These are the
-# ACMD scripts that go with them -- Fox defines game_escapef, game_escapeair and
-# game_escapeairslide, and without porting them Pikachu's own versions still run.
-# Fox has no game_escape or game_escapeb, and Pikachu's are empty, so there is nothing to null.
+# The AIR dodge motions are retimed to Fox's windows via motion_list, and these are the ACMD
+# scripts that go with them -- Fox defines game_escapeair and game_escapeairslide, and without
+# porting them Pikachu's own versions still run.
 air dodge (Fox)|fox|EscapeAir|escapeair
 air dodge directional (Fox)|fox|EscapeAirSlide|escapeairslide
-forward roll (Fox)|fox|EscapeF|escapef
-# THE SPOT DODGE AND BACK ROLL ARE WHOLLY FOX'S since 2026-10-20 (the user's call on the deep
-# defensive audit's finding that they ran Fox's timing on Pikachu's animation and effects). Fox has
-# no game script for either, so effect, sound and expression only; the animations are dropped in
-# by tools/anim-dropin.sh. The spot dodge's scripts are *_escapen -- the motion is named escape.
-spot dodge (Fox)|fxsnd:fox|EscapeN|escapen
-back roll (Fox)|fxsnd:fox|EscapeB|escapeb
+# NO ROLL IS HERE: spot dodge, forward roll and back roll are all Pikachu's own -- scripts,
+# animation, motion entry and timing (the user's call, 2026-10-20: all rolls should be
+# Pikachu's, after a round with Fox's).
 "
 
 # THE FOURTH SCRIPT A MOTION NAMES. Until 2026-10-20 no expression_ script was ported, so every

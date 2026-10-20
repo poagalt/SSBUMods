@@ -54,13 +54,14 @@ unsafe fn setup_read(ctx: &mut skyline::hooks::InlineCtx) {
     }
     let rat = crate::charaslot::is_rat_costume(boma);
     let read = ctx.registers_f[0].s();
+    let answer = SCALE;
     crate::telemetry::sink::diag(format!(
         "[rat] HOLDSCALE a Pikachu is set up: color {} rat={rat}; the game read attack_4_hold_scale = {read}{}",
         WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_COLOR),
-        if rat { format!(", answered {SCALE} (its smashes' donors')") } else { String::new() }
+        if rat { format!(", answered {answer} (its smashes' donors')") } else { String::new() }
     ));
     if rat {
-        ctx.registers_f[0].set_s(SCALE);
+        ctx.registers_f[0].set_s(answer);
     }
 }
 

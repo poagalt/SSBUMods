@@ -572,16 +572,19 @@ unsafe fn whip_release_teardown(fighter: &mut L2CFighterCommon) {
     if let Some(vboma) = crate::victim::boma(id) {
         let st = StatusModule::status_kind(vboma);
         // ALL SEVEN, 0x176..0x17c, which is the range his victim's handler for 0x1465ed7a5c tests
-        // (rope audit, section 1d). ATTACH_ROPE and RETURN were missing, so a Pikachu knocked out
-        // of THROW while the victim was on the ropes left them there: ATTACH_ROPE (common
-        // 0x710028e970) has no exit of its own (2026-10-20, deep whip audit, D14).
-        if st == *FIGHTER_STATUS_KIND_SWING_GAOGAEN_CATCHED
+        // (rope audit, section 1d) -- except that a victim on a LIVE rope is the rope's: its BEND
+        // returns them on its own clock, as it does for Incineroar knocked out of THROW. Without a
+        // rope, ATTACH_ROPE (common 0x710028e970) has no exit of its own, so they are cut free.
+        let on_rope = (st == *FIGHTER_STATUS_KIND_SWING_GAOGAEN_ATTACH_ROPE
+            || st == *FIGHTER_STATUS_KIND_SWING_GAOGAEN_RETURN)
+            && rope_exists(boma);
+        if !on_rope && (st == *FIGHTER_STATUS_KIND_SWING_GAOGAEN_CATCHED
             || st == *FIGHTER_STATUS_KIND_SWING_GAOGAEN_THROWN
             || st == *FIGHTER_STATUS_KIND_SWING_GAOGAEN_ATTACH_ROPE
             || st == *FIGHTER_STATUS_KIND_SWING_GAOGAEN_RETURN
             || st == *FIGHTER_STATUS_KIND_SWING_GAOGAEN_LARIAT
             || st == *FIGHTER_STATUS_KIND_SWING_GAOGAEN_SHOULDER
-            || st == *FIGHTER_STATUS_KIND_SWING_GAOGAEN_FAILURE
+            || st == *FIGHTER_STATUS_KIND_SWING_GAOGAEN_FAILURE)
         {
             crate::telemetry::sink::diag(format!(
                 "[rat] WHIP p{entry} victim {id:#x} still in {st:#x} after release -- forcing \
@@ -731,6 +734,8 @@ unsafe extern "C" fn special_s_main(fighter: &mut L2CFighterCommon) -> L2CValue 
     let entry = entry_of(boma);
 
     state::reset(entry);
+    ROPE_FIXED[entry.min(7)] = false;
+    LAST_VST[entry.min(7)] = -1;
     state::set_swing_thrown_fighter(entry, *BATTLE_OBJECT_ID_INVALID as u32);
     state::set_invalid_special_air_s(entry, true);
     // AND THE FLAG NOW LIMITS SOMETHING. His is read by the engine's per-kind switch (main
@@ -994,6 +999,12 @@ unsafe extern "C" fn special_s_throw_main(fighter: &mut L2CFighterCommon) -> L2C
 unsafe fn update_rope_x(fighter: &mut L2CFighterCommon) {
     let boma = fighter.module_accessor;
     let entry = entry_of(boma);
+    // ONCE THE ROPE IS UP, IT IS WHERE IT IS. Native generate_rope writes ROPE_X once, at THROW's
+    // main, and nothing moves the rope after; this kept refreshing until the victim flew, and
+    // `rope_hold` dragged the article after the number (the rope build, 2026-10-20).
+    if ROPE_FIXED[entry.min(7)] {
+        return;
+    }
     if let Some(vboma) = crate::victim::boma(state::swing_thrown_fighter(entry)) {
         let vst = StatusModule::status_kind(vboma);
         let flying = vst == *FIGHTER_STATUS_KIND_SWING_GAOGAEN_THROWN
@@ -1003,18 +1014,16 @@ unsafe fn update_rope_x(fighter: &mut L2CFighterCommon) {
             return;
         }
     }
-    // `ROPE_OFFSET_X`, NOT `special_s_lariat_offset_x1`. The lariat offsets describe the WINDOW
-    // the follow-up connects in, which is a different thing that happens to be on the same axis;
-    // the docs already recorded that -24 is not the rope and this is the read that was still
-    // using it.
-    state::set_rope_x(
-        entry,
-        PostureModule::pos_x(boma) + ROPE_OFFSET_X * PostureModule::lr(boma),
-    );
-    // And the posts' height, latched with it: native generate_rope's no-wall branch writes the
-    // captor's `pos.y` to float 0x1000008, and `rope_spawn` writes it there before it spawns.
-    state::set_rope_y(entry, PostureModule::pos_y(boma));
+    // generate_rope's open-floor branch: back_meter x 10 x scale behind, at his own height. Latched
+    // ahead of the spawn because the victim's CATCHED asks GENERATED_ROPE while we are still in
+    // SPECIAL_S -- and with it, the stage gate that decides whether a rope is built at all.
+    let lr = PostureModule::lr(boma);
+    let x = PostureModule::pos_x(boma) - ROPE_BACK_METER * 10.0 * PostureModule::scale(boma) * lr;
+    let y = PostureModule::pos_y(boma);
+    state::set_rope_x(entry, x);
+    state::set_rope_y(entry, y);
     state::set_rope_x_set(entry, true);
+    state::set_rope_allowed(entry, rope_gate(x, y).0);
 }
 
 // ---- THE ROPE ARTICLE, VISUAL ONLY -----------------------------------------------------------------
@@ -1063,6 +1072,13 @@ unsafe fn rope_spawn(fighter: &mut L2CFighterCommon) {
     if ArticleModule::is_exist(boma, id) {
         ArticleModule::remove_exist(boma, id, ArticleOperationTarget(*ARTICLE_OPE_TARGET_ALL));
     }
+    // GENERATE_ROPE'S LAST ACT IS A STAGE GATE: outside its bounds no rope is built, and the victim
+    // flies the native no-rope path (GENERATED_ROPE answers false the same way).
+    let (allowed, why) = rope_gate(state::rope_x(entry), state::rope_y(entry));
+    if !allowed {
+        crate::telemetry::sink::diag(format!("[rat] WHIP p{entry} no rope here, as natively: {why}"));
+        return;
+    }
     // WHERE THE ROPE IS BUILT IS WHAT THE SPAWN CALLBACK READS, AND IT READS IT NATIVELY.
     //
     // generate_article reaches FUN_00abede0 through the global weapon-kind table, and that builds
@@ -1076,19 +1092,37 @@ unsafe fn rope_spawn(fighter: &mut L2CFighterCommon) {
     let (rope_x, rope_y) = if state::rope_x_set(entry) {
         (state::rope_x(entry), state::rope_y(entry))
     } else {
-        (PostureModule::pos_x(boma) + ROPE_OFFSET_X * lr, PostureModule::pos_y(boma))
+        (
+            PostureModule::pos_x(boma) - ROPE_BACK_METER * 10.0 * PostureModule::scale(boma) * lr,
+            PostureModule::pos_y(boma),
+        )
     };
     WorkModule::set_float(boma, rope_x, *FIGHTER_GAOGAEN_STATUS_SPECIAL_S_FLOAT_ROPE_X);
     WorkModule::set_float(boma, rope_y, SPECIAL_S_FLOAT_ROPE_Y);
+    // generate_rope's other writes for this branch: TARGET_X is his own x, and CHECK_WALL_MOVE off.
+    WorkModule::set_float(boma, PostureModule::pos_x(boma), *FIGHTER_GAOGAEN_STATUS_SPECIAL_S_FLOAT_GAOGAEN_TARGET_X);
+    WorkModule::off_flag(boma, *FIGHTER_GAOGAEN_STATUS_SPECIAL_S_FLAG_CHECK_WALL_MOVE);
+    // THE SPAWN CALLBACK (main 0xabede0) WRITES THE ROPE'S ID INTO THE OWNER'S int 0x100000bf --
+    // Incineroar's, which on Pikachu is FIGHTER_PIKACHU_INSTANCE_WORK_ID_INT_UNIQ_ID. So it is put
+    // back. (It also raises the owner's flag 0x200000ea, which on Pikachu is bit 10 of the eighth
+    // flag word, past his 232 flags: WorkModule::on_flag (main 0x4e4930) does not bounds-check,
+    // and the bit sits in the unused tail of a word he owns.)
+    let uniq = WorkModule::get_int(boma, PIKACHU_INT_UNIQ_ID);
     ArticleModule::generate_article(boma, id, false, -1);
+    WorkModule::set_int(boma, uniq, PIKACHU_INT_UNIQ_ID);
+    ROPE_FIXED[entry.min(7)] = ArticleModule::is_exist(boma, id);
+    WAITED_FOR_ROPE[entry.min(7)] = 0;
     if !ArticleModule::is_exist(boma, id) {
         crate::telemetry::sink::diag(format!("[rat] WHIP p{entry} rope did not generate"));
         return;
     }
-    // ROPE_X is where the victim meets the ropes -- the same line `whip_flight` attaches them at.
     let (x, y) = (rope_x, rope_y);
     ROPE_AGE[entry.min(7)] = 0;
     if let Some(abm) = crate::articles::accessor(boma, id) {
+        // ITS LIFETIME COUNTER, which its slot 8 copied from the owner's int 0x100000c1 -- on
+        // Incineroar special_s_through_target_cancel_frame, on Pikachu his FIGHTER_CATEGORY. Slot
+        // 17 removes a rope that waited this long after a throw without catching anyone.
+        WorkModule::set_int(abm, ROPE_CANCEL_FRAME, ROPE_INT_CANCEL_FRAME);
         // WHERE THE CALLBACK BUILT IT, before anything of ours moves it: the question the 10-18 log
         // could not answer, because every line it has is from after a frame of the rope's own update.
         crate::telemetry::sink::diag(format!(
@@ -1103,80 +1137,65 @@ unsafe fn rope_spawn(fighter: &mut L2CFighterCommon) {
         PostureModule::update_rot_y_lr(abm);
     }
     crate::telemetry::sink::diag(format!(
-        "[rat] WHIP p{entry} rope spawned at ({x:.2},{y:.2}) facing {:+.0}", -lr
+        "[rat] WHIP p{entry} rope spawned at ({x:.2},{y:.2}) facing {:+.0}; {why}", -lr
     ));
 }
 
-unsafe fn rope_bend(boma: *mut BattleObjectModuleAccessor) {
-    let Some(id) = crate::articles::article_id("rope") else {
-        return;
-    };
-    if crate::articles::rope_ready() && ArticleModule::is_exist(boma, id) {
-        ArticleModule::change_status_exist(boma, id, *WEAPON_GAOGAEN_ROPE_STATUS_KIND_BEND);
+unsafe fn rope_exists(boma: *mut BattleObjectModuleAccessor) -> bool {
+    match crate::articles::article_id("rope") {
+        Some(id) => crate::articles::rope_ready() && ArticleModule::is_exist(boma, id),
+        None => false,
     }
 }
 
-/// The rope's `Throw_TR` in the world, through the ROPE's own ModelModule (the only joint read
-/// src/sword trusts on an article). `None` without a rope to read.
-unsafe fn rope_joint(boma: *mut BattleObjectModuleAccessor) -> Option<Vector3f> {
+unsafe fn rope_accessor(boma: *mut BattleObjectModuleAccessor) -> Option<*mut BattleObjectModuleAccessor> {
     let id = crate::articles::article_id("rope")?;
-    if !crate::articles::rope_ready() || !ArticleModule::is_exist(boma, id) {
+    if !rope_exists(boma) {
         return None;
     }
-    let abm = crate::articles::accessor(boma, id)?;
-    let mut p = Vector3f { x: 0.0, y: 0.0, z: 0.0 };
-    crate::phxvec::joint_global_position(abm, Hash40::new("throw_tr"), &mut p, true);
-    Some(p)
+    crate::articles::accessor(boma, id)
 }
 
-/// THE VICTIM RIDES THE ROPE FOR THE HOLD, AS NATIVELY.
-///
-/// The rope's own class links the victim to it for ATTACH_ROPE (main sub_3404560 sends them
-/// 0x22b95a7320 and requests BEND; sub_3403e70 makes the link), and the rope's `bend` animates its
-/// `Throw_TR` joint: local z 0 on frame 0, 7.725 on frame 1, then 0.234, 0.221, 0.207 ... a frame,
-/// 9.615 by frame 12 -- the exact shape of the native victim trace (-41.55, then -48.15, -48.32,
-/// -48.49 ... -49.39), and 9.615 at the rope's scale is the 7.84 `ROPE_STRETCH_X` measured. ADR
-/// 0004 forbids the link itself, so the victim's x is set where it would carry them: its x at the
-/// attach plus how far the joint has moved since. y is the victim's own.
-unsafe fn rope_carry_begin(
-    boma: *mut BattleObjectModuleAccessor,
-    vboma: *mut BattleObjectModuleAccessor,
-    entry: usize,
-) {
-    match rope_joint(boma) {
-        Some(j) => {
-            state::set_rope_victim_x0(entry, PostureModule::pos_x(vboma));
-            state::set_rope_joint_x0(entry, j.x);
-            state::set_rope_carry_on(entry, true);
-            crate::telemetry::sink::diag(format!(
-                "[rat] WHIP p{entry} rope carry from victim x {:.2}, Throw_TR ({:.2},{:.2}) -- rope at ({:.2},{:.2})",
-                PostureModule::pos_x(vboma), j.x, j.y, state::rope_x(entry), state::rope_y(entry)
-            ));
-        }
-        None => state::set_rope_carry_on(entry, false),
+unsafe fn symbol(name: &str) -> usize {
+    let mut out: usize = 0;
+    if skyline::nn::ro::LookupSymbol(&mut out as *mut usize, name.as_ptr()) != 0 {
+        return 0;
     }
+    out
 }
 
-unsafe fn rope_carry(
-    boma: *mut BattleObjectModuleAccessor,
-    vboma: *mut BattleObjectModuleAccessor,
-    entry: usize,
-) -> bool {
-    if !state::rope_carry_on(entry) {
-        return false;
+/// GENERATE_ROPE'S STAGE GATE (main 0xabec14..0xabecc8), transcribed. The rope point is compared
+/// with two floats of a global at main+0x52b8f00 (+0xc30 and +0xc34); outside them the article is
+/// not generated. On a world whose flags +0x5c and +0x59 are both clear the point is first turned
+/// into an arc around the world's centre -- the planet stages -- exactly as his code does.
+unsafe fn rope_gate(x: f32, y: f32) -> (bool, String) {
+    let text = skyline::hooks::getRegionAddress(skyline::hooks::Region::Text) as usize;
+    let g = *((text + ROPE_BOUNDS_GLOBAL) as *const *const u8);
+    let world_at = symbol("_ZN3lib9SingletonIN3app16BattleObjectWorldEE9instance_E\0");
+    if g.is_null() || world_at == 0 {
+        return (true, "stage bounds unreadable, rope allowed".to_string());
     }
-    let Some(j) = rope_joint(boma) else {
-        return false;
+    let world = *(world_at as *const *const u8);
+    if world.is_null() {
+        return (true, "no world, rope allowed".to_string());
+    }
+    let lo = *(g.add(0xc30) as *const f32);
+    let hi = *(g.add(0xc34) as *const f32);
+    let flat = *world.add(0x5c) != 0 || *world.add(0x59) != 0;
+    let v = if flat {
+        x
+    } else {
+        let cx = *(world.add(0x10) as *const f32);
+        let cy = *(world.add(0x14) as *const f32);
+        let theta = (y - cy).atan2(x - cx);
+        let a = std::f32::consts::FRAC_PI_2 - theta;
+        let b = if 0.0 <= a { hi } else { -lo };
+        b * (a / (b / -cy))
     };
-    let x = state::rope_victim_x0(entry) + (j.x - state::rope_joint_x0(entry));
-    let p = Vector3f { x, y: PostureModule::pos_y(vboma), z: 0.0 };
-    PostureModule::set_pos(vboma, &p);
-    crate::telemetry::sink::diag(format!(
-        "[rat] WHIP p{entry} rope carry: Throw_TR x {:.2} (moved {:+.2}) -> victim x {x:.2}",
-        j.x, j.x - state::rope_joint_x0(entry)
-    ));
-    true
+    let ok = lo <= v && v + 0.0 <= hi;
+    (ok, format!("rope x {x:.2} -> {v:.2} against the stage's [{lo:.1}, {hi:.1}]{}", if flat { "" } else { " (arc)" }))
 }
+
 
 /// WHERE THE ROPE IS IN ITS OWN BEND, for the release line. The victim is let go on the measured
 /// native hold (`ROPE_HOLD_FRAMES`, from native traces of the VICTIM's status change), and the rope
@@ -1331,6 +1350,7 @@ unsafe extern "C" fn air_whip_refresh(fighter: &mut L2CFighterCommon) {
 unsafe extern "C" fn rope_watch(fighter: &mut L2CFighterCommon) {
     let boma = fighter.module_accessor;
     rope_hold(boma);
+    rope_backstop(boma);
     let st = StatusModule::status_kind(boma);
     let whip = st == *FIGHTER_STATUS_KIND_SPECIAL_S
         || st == RAT_STATUS_KIND_SPECIAL_S_THROW
@@ -1338,8 +1358,17 @@ unsafe extern "C" fn rope_watch(fighter: &mut L2CFighterCommon) {
         || st == RAT_STATUS_KIND_SPECIAL_S_LARIAT
         || st == RAT_STATUS_KIND_SPECIAL_S_FAILURE
         || st == RAT_STATUS_KIND_SPECIAL_S_END;
+    // NATIVELY THE ROPE FINISHES ITSELF: BEND runs on to END, and a rope told of a throw that
+    // catches nobody is removed by its own slot 17 after CANCEL_FRAME. So only a rope native code
+    // would never end is ended here -- one still in APPEAR or WAIT that was never told of a throw,
+    // with Pikachu out of the whip.
     if !whip {
-        rope_end(boma);
+        if let Some(abm) = rope_accessor(boma) {
+            let st = StatusModule::status_kind(abm);
+            if (st == ROPE_STATUS_APPEAR || st == ROPE_STATUS_WAIT) && !WorkModule::is_flag(abm, ROPE_FLAG_SWING_THROWN) {
+                rope_end(boma);
+            }
+        }
     }
 }
 
@@ -1381,52 +1410,13 @@ unsafe fn whip_update_areas(fighter: &mut L2CFighterCommon) {
         ));
     }
 
-    // THE ROPE'S ONE REMAINING JOB, SUPPLIED BY THE PORT: turning the victim around.
-    //
-    // The playtest said "mario just walks away rather than getting thrown into ropes and coming
-    // back for a hit", and that is the CORRECT no-rope behaviour of his own status. The ropes are
-    // not stage geometry -- they are the article Incineroar generates, which ADR 0004 excludes --
-    // so `status_SwingGaogaenThrown_Main` (common 0x710028d180) finds no wall to bounce off:
-    // `is_touch(GROUND_TOUCH_FLAG_RIGHT/LEFT)` -> `STOP_WALL` never fires and the loop ends him in
-    // WAIT. `crate::victim::trace` recorded exactly that: 0x176 -> 0x177 -> 0x0.
-    //
-    // But the trip BACK is its own status and it needs nothing from the rope.
-    // `status_SwingGaogaenReturn` (0x710028f230) reverses his facing, plays the rope-run motion and
-    // drives the STOP energy from `..._WORK_FLOAT_RETURN_SPEED_X` -- which his own CATCHED status
-    // already stored from OUR `special_s_through_target_return_speed`. So the port only has to
-    // supply the trigger the rope would have supplied, which is "he got out to the ropes".
-    //
-    // The distance is the game's own: `special_s_lariat_offset_x1` is -24, and the lariat area IS
-    // where the ropes are -- that is why pressing inside it is the lariat and why the rate formula
-    // measures from its entry point. So reaching -24 is the rope hit.
-    //
-    // This is the same substitution as the area flags above and it is the last piece of the rope
-    // the move actually needs. What is still missing without the article is the rope's visual and
-    // the `_over_rope` case, neither of which is a behaviour the follow-ups read.
-    // THE MISSING LEG: THROWN -> ATTACH_ROPE -> RETURN, WHICH IS THE SNAP INTO THE ROPES.
-    //
-    // The port used to go THROWN -> RETURN directly. The native recording does not:
-    //
-    //     TRACE mario1 st=0x176  ControlModule::start_clatter(85, 0, 5, -1, 0, false, false)
-    //     TRACE GAOGAEN0 st=0x1e1  LinkModule::send_event_nodes(link=0, gaogaen_swing_throw, 0)
-    //     TRACE mario1 st=0x177  mot=0xbca3f3207  enable_energy(0x3)
-    //     TRACE GAOGAEN0 st=0x1e1  LinkModule::send_event_nodes(link=3, 0x2a5eaa0cb9, 0)
-    //     TRACE mario1 st=0x178  LinkModule::unlink(link=0)
-    //     TRACE mario1 st=0x179  mot=0x35076a4c0  enable_energy(0x3)
-    //
-    // Two events, and the second goes to link 3 -- the ROPE, not the victim. The rope receives it
-    // and puts the victim into 0x178, which is `SWING_GAOGAEN_ATTACH_ROPE`: `change_motion`,
-    // `set_rate` and `GroundModule::correct`, the visual of being caught by the ropes. Then the
-    // rope moves them on to RETURN. This port has no rope to receive that event, so it supplies
-    // both halves -- the same substitution as the trigger itself, and the reason
-    // `FORBIDDEN_VICTIM_STATUSES` is now empty is that all three of those functions were
-    // disassembled and none of them touches a rope.
-    //
-    // ONE FRAME IN ATTACH_ROPE, AND THAT IS A MEASUREMENT RATHER THAN A CHOICE. Its `Main` has no
-    // `change_status` in it at all, so it cannot decide its own length -- natively the rope's next
-    // event is what ends it, and in the recording the victim's 0x178 and 0x179 entry traces are
-    // adjacent lines. Holding them there for a duration would mean inventing one.
-    whip_flight(fighter, entry, off);
+    // THE ROPE CATCHES, HOLDS AND RETURNS THE VICTIM (the rope build, 2026-10-20). Its capsule
+    // (articles/neutralize.rs, slot 40) meets their hurtbox in THROWN; its slots 35 and 36 send them
+    // 0x22b95a7320, which their own generic handler answers by linking them to the rope in
+    // ATTACH_ROPE, constrained to its `throw_tr`; its BEND, at `bend_time`, sends 0x226f4131dd
+    // (RETURN) and unlinks them, and sends us 0x25c84e475a (catch.rs: the lariat areas). Until this
+    // build the port did each of those itself from a place test and measured frame counts.
+    rope_progress(fighter, entry, off);
 }
 
 unsafe extern "C" fn special_s_throw_main_loop(fighter: &mut L2CFighterCommon) -> L2CValue {
@@ -1451,14 +1441,13 @@ unsafe extern "C" fn special_s_throw_main_loop(fighter: &mut L2CFighterCommon) -
         return 0.into();
     }
 
-    // Dragged along the ropes: the ACMD raises CHECK_WALL_MOVE and parks the destination in
-    // FLOAT_GAOGAEN_TARGET_X, and this pins x to it every frame while keeping y and z.
+    // CHECK_WALL_MOVE: generate_rope raises it when a wall stands where the rope would go, and
+    // parks the destination in TARGET_X; his loop EASES there, a twentieth of the way a frame. This
+    // pinned x to it instead, and claimed the ACMD raised the flag; only generate_rope does.
     if WorkModule::is_flag(boma, *FIGHTER_GAOGAEN_STATUS_SPECIAL_S_FLAG_CHECK_WALL_MOVE) {
         let mut pos: Vector3f = *PostureModule::pos(boma);
-        pos.x = WorkModule::get_float(
-            boma,
-            *FIGHTER_GAOGAEN_STATUS_SPECIAL_S_FLOAT_GAOGAEN_TARGET_X,
-        );
+        let target = WorkModule::get_float(boma, *FIGHTER_GAOGAEN_STATUS_SPECIAL_S_FLOAT_GAOGAEN_TARGET_X);
+        pos.x += (target - pos.x) / 20.0;
         PostureModule::set_pos(boma, &pos);
     }
 
@@ -1474,6 +1463,7 @@ unsafe extern "C" fn special_s_throw_main_loop(fighter: &mut L2CFighterCommon) -
             Hash40::new("gaogaen_swing_throw"),
             0,
         );
+        rope_told_of_throw(boma, entry);
     }
 
     // THE FOLLOW-UP WINDOW OPENS WHEN `THROW_ROPE_END` IS SET, AND THIS PORT HAD THE TEST
@@ -1583,8 +1573,21 @@ unsafe extern "C" fn special_s_throw_main_loop(fighter: &mut L2CFighterCommon) -
             );
             whip_kinetics(fighter, true);
         }
-    } else {
+    } else if !rope_exists(boma) {
+        // His end waits for the rope as well (`!is_exist(ROPE)`): BEND runs on into END and
+        // removes itself, and only then does THROW move on.
         fighter.change_status(RAT_STATUS_KIND_SPECIAL_S_END.into(), false.into());
+    } else {
+        // A SAFETY NET, NOT HIS: a rope that outlives the throw's motion by two seconds is not
+        // finishing, and THROW does not wait for it any longer.
+        WAITED_FOR_ROPE[entry.min(7)] += 1;
+        if WAITED_FOR_ROPE[entry.min(7)] > 120 {
+            crate::telemetry::sink::diag(format!(
+                "[rat] WHIP p{entry} THROW waited 120 frames past its motion for a rope that did not end -- ending it"
+            ));
+            rope_end(boma);
+            fighter.change_status(RAT_STATUS_KIND_SPECIAL_S_END.into(), false.into());
+        }
     }
 
     0.into()
@@ -2649,276 +2652,126 @@ pub fn install() {
     hit::install();
 }
 
-/// WHERE THE ROPES ARE, in the captor's facing frame at the moment of the throw.
+/// generate_rope's open-floor placement: param_rope's back_meter (4) x 10 x scale behind him.
+/// Until 2026-10-20 this was -40.69, a VICTIM position from native traces; where the victim stops
+/// is the rope capsule's business now, and the rope's own place is this.
 ///
-/// MEASURED, LIKE `ROPE_HOLD_FRAMES`, AND FOR THE SAME REASON. The ropes belong to gaogaen's
-/// ROPE article, which ADR 0004 excludes, so their position is not in `param_special_s` -- the
-/// whole object is dumped in `tools/prc-tool` output and there is no rope entry in it. What there
-/// is instead is 8070 frames of traced native Incineroar, and the outbound leg in them has ZERO
-/// variance across 58 whips:
-///
-///     victim st  frame  off        delta
-///     0x176      19     +1.49              last CATCHED frame, being dragged in
-///     0x177      0      -7.09              THROWN begins, always here
-///     0x177      1      -18.29     -11.20  = special_s_through_target_speed
-///     0x177      2      -29.49     -11.20
-///     0x177      3      -40.69     -11.20  <- the ropes
-///     0x178      0      -41.55             ATTACH_ROPE
-///     0x178      -      -48.15      -6.60  = four frames of _speed_over_rope (1.6)
-///     0x178      -      -48.32 .. -49.39   a decaying spring tail, 1.24 in total
-///     0x179      1      -46.59     +2.80   = special_s_through_target_return_speed
-///
-/// Every number in that table except the two `off` extremes is a param this port already reads.
-/// `-40.69` is exactly `-7.09 - 3 * 11.20`, so the leg is four frames of the game's own speed and
-/// the constant is really "four frames" written as a distance -- which is the form the trigger
-/// needs, because comparing a world x cannot drift with a captor who is still sliding.
-///
-/// THE PORT WAS USING `special_s_lariat_offset_x1` (-24) FOR THIS, and that is the reported bug:
-/// -24 puts the line between the second and third frame of the leg, so the victim attached at
-/// -29.49 instead of -40.69. One frame short of the ropes, every time. "It goes 4 tiles in the
-/// training room instead of 5."
-const ROPE_OFFSET_X: f32 = -40.69;
+/// NOT TRANSCRIBED: generate_rope's wall and slope branches -- the backward
+/// ray_check_hit_pos_normal, the 45-degree floor test and its 7-unit retry (GroundModule vtable
+/// +0x5b8, which has no lua_bind), and the wall case that raises CHECK_WALL_MOVE with a TARGET_X.
+/// Near a wall the rope still goes the full distance behind.
+const ROPE_BACK_METER: f32 = 4.0;
 /// Status float 0x1000008, unnamed in the constant table: native generate_rope's posts' height.
 const SPECIAL_S_FLOAT_ROPE_Y: i32 = 0x0100_0008;
+/// The global generate_rope's stage gate reads its bounds from (+0xc30, +0xc34).
+const ROPE_BOUNDS_GLOBAL: usize = 0x52b_8f00;
+/// FIGHTER_PIKACHU_INSTANCE_WORK_ID_INT_UNIQ_ID -- the slot the rope's spawn callback writes into.
+const PIKACHU_INT_UNIQ_ID: i32 = 0x1000_00bf;
+/// FIGHTER_PIKACHU_INSTANCE_WORK_ID_INT_KAMINARI_CLOUD_ADDRESS -- the slot the rope's slot 13 reads
+/// the victim from, as Incineroar's SWING_THROWN_FIGHTER (0x100000c0).
+const PIKACHU_INT_SWING_SLOT: i32 = 0x1000_00c0;
+/// The rope's own work ids and links (WEAPON_GAOGAEN_ROPE_*, 13.0.5).
+const ROPE_INT_THROWN_FIGHTER: i32 = 0x1000_000b;
+const ROPE_INT_CANCEL_FRAME: i32 = 0x1000_000c;
+const ROPE_FLAG_SWING_THROWN: i32 = 0x2000_0006;
+const ROPE_FLAG_THROWN_FIGHTER_HIT: i32 = 0x2000_0007;
+const ROPE_LINK_NO_ATTACH: i32 = 4;
+/// WEAPON_LINK_NO_CONSTRAINT, over which an owner's events reach its weapons.
+const LINK_NO_CONSTRAINT: i32 = 3;
+const ROPE_STATUS_APPEAR: i32 = 0;
+const ROPE_STATUS_WAIT: i32 = 1;
+const ROPE_STATUS_BEND: i32 = 2;
+/// special_s_through_target_cancel_frame (gaogaen param_special_s), which his slot 7 puts in the
+/// int his rope's slot 8 copies.
+const ROPE_CANCEL_FRAME: i32 = 30;
+/// What his throw sends the rope, and what the rope's slot 36 sends the victim.
+const EVENT_THROW_TO_ROPE: u64 = 0x2a_5eaa_0cb9;
+const EVENT_ROPE_ATTACH: u64 = 0x22_b95a_7320;
 
-/// How far the ropes give before they stop, measured from `ROPE_OFFSET_X`.
-///
-/// The 6.60 and the 1.24 spring tail in the table above, which together put the native extreme at
-/// off = -48.53. The engine produces this leg ITSELF once the victim is past
-/// `SPECIAL_S_FLOAT_ROPE_X` -- it drops them from `_speed` to `_speed_over_rope` -- so this is not
-/// a motion this port drives, it is only where it stops.
-///
-/// AND THE VARIANCE WAS THE MISSING STOP, NOT THE CREEP. Before the rope was a place at all the
-/// port let that 1.6 run until the hold timer happened to fire, and the same whip finished
-/// anywhere from -48.69 to -58.29: "modified pikachu sometimes throws farther". The creep is
-/// deterministic; what was not was when anybody told it to end.
-///
-/// AND THE PORT PAYS IT OUT ITSELF NOW, in `whip_flight`. The round that added this constant
-/// assumed the engine would produce the slow leg once the victim passed `SPECIAL_S_FLOAT_ROPE_X`,
-/// and recorded the ATTACH_ROPE animation as a known gap. pt23 measured both assumptions false:
-/// the victim took FIVE full 11.20 steps to -51.89 where native takes four to -40.69, and then
-/// sat at -51.89 for every one of the twenty hold frames. The engine has the number -- `rope_x`
-/// and `GENERATED_ROPE` are both in the param log -- and does not act on it in time.
-///
-/// So the attach happens at the line, which is native's timing and native's position, and the
-/// give is paid out one `_speed_over_rope` per frame inside ATTACH_ROPE, which is native's status
-/// as well. The gap is closed rather than recorded.
-const ROPE_STRETCH_X: f32 = 7.84;
+/// D1: THE ROPE IS TOLD WHO WAS THROWN, the frame the throw goes out -- native
+/// `send_event_nodes(LINK_NO_CONSTRAINT, 0x2a5eaa0cb9)`. The rope's slot 13 answers it by reading the
+/// SENDER's int 0x100000c0 for the victim, storing it as THROWN_FIGHTER_OBJECT_ID, raising
+/// FLAG_SWING_THROWN and linking the victim on its link 4. On Pikachu that int is another slot, so
+/// it holds the victim for the one call and is put back. If the rope did not take it -- it is not
+/// our node on the link, say -- the same three writes are made directly, and the log says which.
+unsafe fn rope_told_of_throw(boma: *mut BattleObjectModuleAccessor, entry: usize) {
+    let Some(abm) = rope_accessor(boma) else {
+        return;
+    };
+    let victim = state::swing_thrown_fighter(entry);
+    let owner = WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_ENTRY_ID);
+    let parent = LinkModule::get_parent_id(abm, LINK_NO_CONSTRAINT, true) as u32;
+    let saved = WorkModule::get_int(boma, PIKACHU_INT_SWING_SLOT);
+    WorkModule::set_int(boma, victim as i32, PIKACHU_INT_SWING_SLOT);
+    LinkModule::send_event_nodes(boma, LINK_NO_CONSTRAINT, Hash40::new_raw(EVENT_THROW_TO_ROPE), 0);
+    WorkModule::set_int(boma, saved, PIKACHU_INT_SWING_SLOT);
+    let took = WorkModule::get_int(abm, ROPE_INT_THROWN_FIGHTER) as u32 == victim
+        && WorkModule::is_flag(abm, ROPE_FLAG_SWING_THROWN);
+    if !took {
+        WorkModule::set_int(abm, victim as i32, ROPE_INT_THROWN_FIGHTER);
+        WorkModule::on_flag(abm, ROPE_FLAG_SWING_THROWN);
+        if !LinkModule::is_link(abm, ROPE_LINK_NO_ATTACH) {
+            LinkModule::link(abm, ROPE_LINK_NO_ATTACH, victim);
+        }
+    }
+    crate::telemetry::sink::diag(format!(
+        "[rat] WHIP p{entry} rope told of the throw ({}): victim {victim:#x}, rope's parent on link 3 {parent:#x} \
+         (p{owner}), linked to the victim {}",
+        if took { "its own slot 13" } else { "written directly -- its slot 13 did not take the event" },
+        LinkModule::is_link(abm, ROPE_LINK_NO_ATTACH)
+    ));
+}
 
-/// How long the ropes hold the victim, in captor animation frames.
-///
-/// THE ONE NUMBER IN THE WHIP THAT IS MEASURED RATHER THAN READ. It is not in `param_special_s` --
-/// the whole object is dumped in `tools/prc-tool` output and there is no rope entry in it -- because
-/// it belongs to the rope ARTICLE, which ADR 0004 excludes. So it comes from three native whips
-/// that agree to the frame:
-///
-///     NATIVE captor st=0x1e1 f=44 | victim st=0x178 off=-41.55
-///     NATIVE captor st=0x1e1 f=64 | victim st=0x179 off=-46.59
-///     NATIVE captor st=0x1e1 f=42 | victim st=0x178 off=-39.46
-///     NATIVE captor st=0x1e1 f=63 | victim st=0x179 off=-44.50
-///
-/// Twenty and twenty-one captor animation frames, with the victim moving five units in all of
-/// them: the stretch and the hold. This is the "missing pieces of animation for the bounce against
-/// the rope" from the playtest, and holding them for one frame is why "the timing needed to get the
-/// ideal lariat is way too fast".
-const ROPE_HOLD_FRAMES: i32 = 20;
-
-/// THE TWO LEGS OF THE FLIGHT, TIMED BY THE GAME'S OWN FRAME COUNTS INSTEAD OF BY A DISTANCE.
-///
-/// This replaces a watcher that put the victim on the ropes the frame their captor-relative x
-/// crossed `special_s_lariat_offset_x1` (-24). The native measurement says that is the wrong
-/// mechanism and the wrong place:
-///
-///     f1   victim 0x176 CATCHED      off=+14.41   rope flags 00
-///     f36  victim 0x177 THROWN       off=-7.09    rope flags 01   <- the ACMD's frame-37 flag
-///     f44  victim 0x178 ATTACH_ROPE  off=-41.55   rope flags 01
-///     f64  victim 0x179 RETURN       off=-46.59   rope flags 01
-///     f73  follow-up                 off=+3.09
-///
-/// The victim is already BEHIND him at -7.09 when the throw fires -- the swing happens during
-/// CATCHED -- and the rope catches them at -41.55, seventeen units past the -24 line. So -24 was
-/// never the rope; it is a tripwire the victim crosses on the way out and again on the way back,
-/// which is what the three area params are for and why they are all `node = top` with
-/// `x1 == x2`.
-///
-/// THE LEG LENGTHS ARE PARAMS, AND THEY MATCH THE MEASUREMENT EXACTLY:
-///
-///     special_s_through_target_motion_frame_fix        = 8   THROWN, measured f36 -> f44
-///     special_s_through_target_return_motion_frame_fix = 8   RETURN, measured f64 -> ~f73
-///
-/// So the outbound leg ends on a frame count, not at a place, and the distance it covers is
-/// whatever `special_s_through_target_speed` = 11.2 and the engine's braking produce -- which is
-/// the game deciding it rather than this port choosing it.
-///
-/// AND THE AREA FLAGS ARE NEVER RAISED NATIVELY. `area L=0 Lend=0 F=0` on every frame of all
-/// three whips, while Incineroar still reached LARIAT and SHOULDER. Whatever raises them for him
-/// is the rope article's business. This port raises them from the geometry instead -- see the
-/// block above -- which now works for the first time, because the victim finally travels far
-/// enough to cross the three lines on the way back.
-unsafe fn whip_flight(fighter: &mut L2CFighterCommon, entry: usize, off: f32) {
+/// The victim's progress through the rope, one line per change, so a whip's log reads as the
+/// native one does: THROWN, ATTACH_ROPE, RETURN, with the rope's own status and frame beside it.
+unsafe fn rope_progress(fighter: &mut L2CFighterCommon, entry: usize, off: f32) {
     let boma = fighter.module_accessor;
-    let id = state::swing_thrown_fighter(entry);
-    let Some(vboma) = crate::victim::boma(id) else {
+    let Some(vboma) = crate::victim::boma(state::swing_thrown_fighter(entry)) else {
         return;
     };
     let vst = StatusModule::status_kind(vboma);
-    let thrown = *FIGHTER_STATUS_KIND_SWING_GAOGAEN_THROWN;
-    let attached = *FIGHTER_STATUS_KIND_SWING_GAOGAEN_ATTACH_ROPE;
-    if vst != thrown && vst != attached {
-        state::set_flight_frames(entry, 0);
+    if vst == LAST_VST[entry.min(7)] {
         return;
     }
-    let n = state::flight_frames(entry) + 1;
-    state::set_flight_frames(entry, n);
+    LAST_VST[entry.min(7)] = vst;
+    crate::telemetry::sink::log(format!(
+        "[rat] WHIP p{entry} victim now {vst:#x} at off={off:.2}; {}",
+        rope_cue(boma)
+    ));
+}
+static mut LAST_VST: [i32; 8] = [-1; 8];
+/// This whip's rope has been generated, so its place is fixed (cleared as each whip begins).
+static mut ROPE_FIXED: [bool; 8] = [false; 8];
+/// Frames THROW has sat past its motion's end waiting for the rope.
+static mut WAITED_FOR_ROPE: [i32; 8] = [0; 8];
 
-    if vst == thrown {
-        // THEY REACH THE ROPE AT A PLACE, AND THE FRAME COUNT IS ONLY THE BACKSTOP.
-        //
-        // The per-frame trace of our own whip says the engine is already doing this correctly:
-        //
-        //   f38 off=-18.29  f40 -29.49  f42 -40.69  f44 -51.89   <- 11.2/frame, the throw
-        //   f46 -53.49  f48 -55.09  f50 -56.69  f52 -58.29       <- 1.6/frame, _speed_over_rope
-        //
-        // The speed drops from `special_s_through_target_speed` to `_speed_over_rope` at f44,
-        // which is the victim's own status noticing it has passed `SPECIAL_S_FLOAT_ROPE_X`. The
-        // rope is THERE. Waiting for `_motion_frame_fix` = 8 frames then let them creep another
-        // seventeen units past it before attaching -- native ATTACH_ROPE begins at off=-41.55 and
-        // ours was beginning at -58.29. That is "alolan whip throw distance still varies -- native
-        // incineroar always throws 5 tiles, modified pikachu sometimes throws farther": the creep
-        // is 1.6 a frame off a captor who is himself still sliding, so the overshoot is whatever
-        // those two happen to add up to.
-        //
-        // So the trigger is the rope line we latched ourselves, compared in world x, which cannot
-        // drift with the captor the way a captor-relative offset does. `_motion_frame_fix` stays
-        // as the bound -- it is the game's own number for how long this leg may last, and without
-        // it a victim who somehow never reaches the line would stay in THROWN forever.
-        // ATTACH AT THE ROPE LINE. THE ENGINE WILL NOT SLOW THEM, SO WAITING COSTS A WHOLE STEP.
-        //
-        // The previous round waited until the victim had passed the line PLUS the give, on the
-        // theory that `SPECIAL_S_FLOAT_ROPE_X` makes the engine drop them from `_speed` to
-        // `_speed_over_rope` and that slow leg is the stretch. pt23 measured it and it does not:
-        //
-        //     f38 off=-18.29   f40 -29.49   f42 -40.69   f44 -51.89   vst=0x177
-        //     f46..f64         -51.89 for every one of the twenty hold frames   vst=0x178
-        //
-        // Five full 11.20 steps where native takes four, and then dead still. Both hooks are
-        // being read -- `rope_x` and `GENERATED_ROPE` are in the param log -- so the engine has
-        // the number and does not act on it in time. At 11.20 a frame there is no landing
-        // anywhere near the give: the step that crosses the line overshoots it by 11.20, which is
-        // the whole of "still sometimes goes further than 5 tiles".
-        //
-        // Native's THROWN ends AT the line, off -40.69, and ours reaches exactly that on the
-        // fourth step. So that is where this attaches now, and the give is paid out below.
-        // TO THE NEAREST STEP, BECAUSE THE FLIGHT IS QUANTISED AND `<= 0.0` LOSES BY A HAIR.
-        //
-        // pt24 attached at off -51.89 on all 50 whips even though the line was right:
-        //
-        //     reached the ropes after 4f at off=-51.89 (rope_x=-51.58 their_x=-62.78)
-        //
-        // `their_x` is one full `_speed` step past `rope_x`, so the frame before it the victim
-        // was at -51.58 -- rope_x to every digit printed. `(pos - rope_x) * lr <= 0.0` is an
-        // exact-equality test between two floats reached by different arithmetic (the engine
-        // integrating `start + 3 * 11.2`, and `captor_x + ROPE_OFFSET_X` latched at the throw),
-        // and it came out a hair positive every single time. Consistently, because the same
-        // arithmetic produces the same residue.
-        //
-        // The victim moves in whole `_speed` steps, so "has reached the line" cannot be resolved
-        // finer than one step anyway: the honest test is which step lands NEAREST the line, and
-        // half a step is the midpoint between the two candidates -- 0.0 away versus 11.2 away.
-        // No tolerance constant, just the game's own speed.
-        let lr = PostureModule::lr(boma);
-        let speed = WorkModule::get_param_float(
-            boma,
-            hash40("param_special_s"),
-            hash40("special_s_through_target_speed"),
-        );
-        let reached =
-            (PostureModule::pos_x(vboma) - state::rope_x(entry)) * lr <= speed * 0.5;
-        let bound = WorkModule::get_param_float(
-            boma,
-            hash40("param_special_s"),
-            hash40("special_s_through_target_motion_frame_fix"),
-        ) as i32;
-        if reached || n >= bound.max(1) {
-            crate::telemetry::sink::diag(format!(
-                "[rat] WHIP p{entry} {id:#x} reached the ropes after {n}f at off={off:.2} \
-                 (rope_x={:.2} their_x={:.2} by_place={reached} bound={bound}) -- attaching",
-                state::rope_x(entry),
-                PostureModule::pos_x(vboma)
-            ));
-            state::set_rope_spent(entry, 0.0);
-            rope_carry_begin(boma, vboma, entry);
-            state::set_flight_frames(entry, 0);
-            // The captor's animation frame at the moment of attaching, so the hold can be counted
-            // in the same units it was measured in. See `ROPE_HOLD_FRAMES`.
-            state::set_rope_hold_from(entry, MotionModule::frame(boma) as i32);
-            crate::victim::request_status(vboma, attached, "whip rope caught them");
-            rope_bend(boma);
-        }
+/// THE ONE MESSAGE NOBODY HAS TRACED. The rope's slot 36 -- send the victim 0x22b95a7320, request
+/// BEND -- runs on weapon message 0xf, and who sends that message is the open question of the
+/// rope audit. If our rope raises FLAG_SWING_THROWN_FIGHTER_HIT (its slot 35, the capsule meeting
+/// the victim) and two frames later is still in APPEAR or WAIT with the flag up, slot 36 has not
+/// run, and its three lines are run here instead, with a line saying so.
+unsafe fn rope_backstop(boma: *mut BattleObjectModuleAccessor) {
+    let entry = entry_of(boma);
+    let Some(abm) = rope_accessor(boma) else {
+        state::set_rope_hit_frames(entry, 0);
+        return;
+    };
+    let st = StatusModule::status_kind(abm);
+    if !WorkModule::is_flag(abm, ROPE_FLAG_THROWN_FIGHTER_HIT) || !(st == ROPE_STATUS_APPEAR || st == ROPE_STATUS_WAIT) {
+        state::set_rope_hit_frames(entry, 0);
         return;
     }
-
-    // COUNTED IN THE CAPTOR'S ANIMATION FRAMES, WHICH IS THE UNIT IT WAS MEASURED IN.
-    //
-    // The native hold is captor animation frame 44 to 64. `game_specialsthrow` sets
-    // `FT_MOTION_RATE(0.5)` from animation frame 20, so twenty ANIMATION frames there are forty
-    // GAME frames -- and this counter was counting game frames, holding for half as long in
-    // animation terms while the playtest read the whole bounce as too long anyway. Counting the
-    // same thing the measurement counted removes the ambiguity entirely: if twenty animation
-    // frames is wrong, the number is wrong, rather than the unit.
-    // THE FALLBACK WHEN NO ROPE CARRIES THEM (`rope_carry` does, as natively, whenever the rope
-    // article is up): PAY OUT THE ROPE'S GIVE, ONE `_speed_over_rope` PER FRAME.
-    //
-    // Native ATTACH_ROPE does not hold the victim still: it slides them the last 7.84 out and
-    // then settles, and the shape is identical across all 58 traced whips --
-    //
-    //     0x178  -41.55  -48.15  -48.32  -48.49  -48.63 ... -49.39
-    //
-    // -- a fast part that is four frames of `special_s_through_target_speed_over_rope` (1.6) and
-    // a spring tail of 1.24. What drags them is the ROPE ARTICLE, which ADR 0004 does not ship,
-    // so pt23 shows our victim frozen at one `off` for all twenty frames instead.
-    //
-    // THE MOVE IS FORCED INTO THIS STATUS BY THIS FILE, so driving it from this file is the same
-    // ownership the rest of the whip already has -- `take_captive` calls `CaptureModule::capture`
-    // by hand for exactly the same reason. The speed is the game's; only the total is measured,
-    // and it stops dead once the measured give is spent rather than creeping the way the
-    // pre-place version did.
-    let carried = rope_carry(boma, vboma, entry);
-    let spent = state::rope_spent(entry);
-    if !carried && spent < ROPE_STRETCH_X {
-        let over_rope = WorkModule::get_param_float(
-            boma,
-            hash40("param_special_s"),
-            hash40("special_s_through_target_speed_over_rope"),
-        );
-        if over_rope > 0.0 {
-            let step = over_rope.min(ROPE_STRETCH_X - spent);
-            let lr = PostureModule::lr(boma);
-            let p = Vector3f {
-                x: PostureModule::pos_x(vboma) - step * lr,
-                y: PostureModule::pos_y(vboma),
-                z: 0.0,
-            };
-            PostureModule::set_pos(vboma, &p);
-            state::set_rope_spent(entry, spent + step);
-        }
+    let n = state::rope_hit_frames(entry) + 1;
+    state::set_rope_hit_frames(entry, n);
+    if n < 2 {
+        return;
     }
-
-    let held = MotionModule::frame(boma) as i32 - state::rope_hold_from(entry);
-    if held >= ROPE_HOLD_FRAMES {
-        crate::telemetry::sink::diag(format!(
-            "[rat] WHIP p{entry} rope releases {id:#x} after {held} animation frame(s) \
-             ({n} game frames) at off={off:.2} -- rebounding; {}",
-            rope_cue(boma)
-        ));
-        state::set_flight_frames(entry, 0);
-        crate::victim::request_status(
-            vboma,
-            *FIGHTER_STATUS_KIND_SWING_GAOGAEN_RETURN,
-            "whip rope rebound",
-        );
-        // The same frame the rope's bend sends its owner 0x25c84e475a, which is what opens the
-        // lariat areas natively (areas.rs).
-        areas::place(boma);
-    }
+    WorkModule::off_flag(abm, ROPE_FLAG_THROWN_FIGHTER_HIT);
+    LinkModule::send_event_parents(abm, ROPE_LINK_NO_ATTACH, Hash40::new_raw(EVENT_ROPE_ATTACH));
+    StatusModule::change_status_request(abm, ROPE_STATUS_BEND, false);
+    state::set_rope_hit_frames(entry, 0);
+    crate::telemetry::sink::diag(format!(
+        "[rat] WHIP p{entry} ROPE BACKSTOP: the capsule met the victim and slot 36 never ran -- sent \
+         0x22b95a7320 and requested BEND ourselves"
+    ));
 }

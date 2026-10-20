@@ -119,3 +119,6 @@ sound/bank/fighter/se_plizardon.nus3bank
 sound/bank/fighter/se_plizardon_c00.tonelabel
 sound/bank/fighter/se_elight_c00.nus3bank
 sound/bank/fighter/se_eflame_c00.nus3bank
+sound/bank/narration/vc_narration_characall.nus3audio
+sound/bank/narration/vc_narration_characall.nus3bank
+sound/bank/narration/vc_narration_characall.tonelabel

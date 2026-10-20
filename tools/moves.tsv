@@ -62,7 +62,6 @@ gaogaen	SpecialLwTurn	speciallwturn	d03speciallwturn	specials_acmd	revenge_turn_
 gaogaen	SpecialAirLwTurn	specialairlwturn	d03specialairlwturn	specials_acmd	revenge_air_turn_incineroar
 fox	EscapeAir	escapeair	b02escapeair	dodges	airdodge_fox
 fox	EscapeAirSlide	escapeairslide	b02escapeair	dodges	airdodge_dir_fox
-fox	EscapeF	escapef	b02escapef	dodges	roll_f_fox
 packun	SpecialNStart	specialnstart	d00specialnstart	specials_acmd	ptooie_start_piranha_plant
 packun	SpecialNWait	specialnwait	d00specialnwait	specials_acmd	ptooie_wait_piranha_plant
 packun	SpecialNEnd	specialnend	d00specialnend	specials_acmd	ptooie_end_piranha_plant

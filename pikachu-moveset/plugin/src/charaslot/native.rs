@@ -72,6 +72,19 @@ const UI_CHARA_ID: u64 = 0xbd8f6a88e;
 const UI_LAYOUT_ID: u64 = 0xcce91fb47;
 const NAME_ID_FIELD: u64 = 0x771179cd6;
 const COLOR_NUM: u64 = 0x90ce65ae1;
+/// `characall_label_c00` .. `_c07` and `characall_label_article_c00` .. `_c07`, the announcer's
+/// call per colour; and `is_article`, which decides whether the article form is used.
+const CHARACALL_LABEL: [u64; 8] = [
+    0x1337fc912e, 0x1340fba1b8, 0x13d9f2f002, 0x13aef5c094, 0x1330915537, 0x13479665a1, 0x13de9f341b, 0x13a998048d,
+];
+const CHARACALL_LABEL_ARTICLE: [u64; 8] = [
+    0x1b8b13e500, 0x1bfc14d596, 0x1b651d842c, 0x1b121ab4ba, 0x1b8c7e2119, 0x1bfb79118f, 0x1b62704035, 0x1b157770a3,
+];
+const IS_ARTICLE: u64 = 0xa140688ae;
+/// hash40("vc_narration_characall_ratofdoom") and its `_article` form: Rat of Doom's own calls,
+/// appended to the global narration bank by tools/build-narration.py.
+const CALL_CSS: u64 = 0x204bbab08c;
+const CALL_VICTORY: u64 = 0x28c6e16965;
 
 /// A ui_chara hash as the game passes it: the low 40 bits, under a tag byte.
 const HASH_MASK: u64 = 0xff_ffff_ffff;
@@ -326,11 +339,26 @@ unsafe fn patch_database(hash: u64, data: *mut u8, length: usize, out_size: &mut
     true
 }
 
+/// THE ANNOUNCER (the user's request, 2026-10-20): one call on the character select screen and
+/// another on the victory screen. Both read the row through the same getter, main 0x3266830
+/// `(database, want_article, ui_chara, colour)`: it formats `characall_label_c%02d`, and when
+/// `want_article` is set AND the row's `is_article` is true it reads `characall_label_article_c%02d`
+/// instead. Of its seven callers the CSS's four pass 0 (0x1a32c98, 0x1a3366c, 0x1a37410,
+/// 0x1a52168) and the results screen passes 1 (0x1467cac, beside RBKIND_RESULT_CUTIN_%02d and
+/// edge_kime_screen). So the plain label is the select call, the article label the victory call,
+/// and `is_article` turns the second on. The two round-narration callers (0x1c37088, 0x1cf9d50)
+/// pass 2 and so take the victory call too, in modes that announce rounds.
 fn edit_chara_db(root: &mut ParamStruct) -> Result<(), String> {
-    append_clone(root, UI_CHARA_ID, UI_CHARA_PIKACHU, UI_CHARA_RATOFDOOM, &[
+    let mut edits = vec![
         (NAME_ID_FIELD, ParamKind::Str(NAME_ID.to_string())),
         (COLOR_NUM, ParamKind::U8(RAT_COSTUMES.len() as u8)),
-    ])
+        (IS_ARTICLE, ParamKind::Bool(true)),
+    ];
+    for i in 0..8 {
+        edits.push((CHARACALL_LABEL[i], ParamKind::Hash(Hash40(CALL_CSS))));
+        edits.push((CHARACALL_LABEL_ARTICLE[i], ParamKind::Hash(Hash40(CALL_VICTORY))));
+    }
+    append_clone(root, UI_CHARA_ID, UI_CHARA_PIKACHU, UI_CHARA_RATOFDOOM, &edits)
 }
 
 /// THE LAYOUT ROW IS NOT OPTIONAL. `ui_chara_db` says the slot exists; `ui_layout_db` says what the

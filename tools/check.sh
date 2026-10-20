@@ -830,17 +830,24 @@ local rc=0
 return $rc
 }
 
-gate_def gate_4b "4b. fighter_param_motion.prcxml carries Fox's dodge windows"
+gate_def gate_4b "4b. fighter_param_motion.prcxml carries Fox's air-dodge windows and no roll's"
 gate_4b() {
 local rc=0
 "$ROOT/tools/prc-tool/target/release/prcxmlcheck.exe" \
   "$ROOT/pikachu-moveset/mod/fighter/common/param/fighter_param_motion.prcxml" 7 \
   --table fighter_param_motion_table \
   escape_air_cancel_frame=40 escape_air_stiff_frame=38 escape_air_slide_stiff_frame=63 \
-  escape_air_slide_d_stiff_frame=54 escape_air_slide_u_stiff_frame=75 escape_attack_frame=19 \
-  escape_b_cancel_frame=33 escape_b_hit_normal_frame=11 escape_f_cancel_frame=27 \
-  escape_f_hit_normal_frame=9 escape_f_penalty_hit_normal_frame=5 escape_n_cancel_frame=24 \
-  escape_n_hit_normal_frame=12 escape_n_penalty_hit_normal_frame=10 || rc=1
+  escape_air_slide_d_stiff_frame=54 escape_air_slide_u_stiff_frame=75 escape_attack_frame=19 || rc=1
+# AND NO ROLL'S: every roll is Pikachu's own since 2026-10-20, so a spot-dodge, forward- or
+# back-roll param in the patch would be Fox's timing on Pikachu's animation again.
+local rolls
+rolls=$(grep -oE 'hash="escape_[nfb]_[a-z_]+"' "$ROOT/pikachu-moveset/mod/fighter/common/param/fighter_param_motion.prcxml" || true)
+if [ -n "$rolls" ]; then
+    echo "  FAIL the patch carries roll timing; every roll is Pikachu's own: $rolls"
+    rc=1
+else
+    echo "  ok  no spot dodge, forward roll or back roll param in the patch -- Pikachu's own"
+fi
 return $rc
 }
 

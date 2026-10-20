@@ -479,7 +479,15 @@ unsafe fn in_whip_status(boma: *mut BattleObjectModuleAccessor) -> bool {
 #[skyline::hook(replace = WorkModule::is_flag)]
 unsafe fn is_flag_hook(boma: *mut BattleObjectModuleAccessor, id: i32) -> bool {
     if id == GENERATED_ROPE && is_pikachu(boma) {
-        let answer = in_whip_status(boma) && crate::specials::whip::state::rope_x_set(entry_of(boma));
+        // TRUE ONLY WHEN A ROPE IS, OR IS ABOUT TO BE, REALLY THERE (the rope build, 2026-10-20):
+        // its place latched, generate_rope's stage gate passed, and the rope article usable. The
+        // victim's CATCHED asks this before THROW spawns the rope, so "about to be" counts; outside
+        // the stage bounds, or with the article disabled, the victim takes the native no-rope path.
+        let entry = entry_of(boma);
+        let answer = in_whip_status(boma)
+            && crate::specials::whip::state::rope_x_set(entry)
+            && crate::specials::whip::state::rope_allowed(entry)
+            && crate::articles::rope_ready();
         announce_once(
             std::ptr::addr_of_mut!(SEEN_ROPE_FLAG),
             "GENERATED_ROPE",

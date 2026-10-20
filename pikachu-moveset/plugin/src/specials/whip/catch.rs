@@ -33,6 +33,7 @@ use {
         lua2cpp::*,
     },
     super::state,
+    crate::specials::status::*,
 };
 
 /// THE CATCH WINDOW, STRAIGHT OUT OF THE ACMD, so the port cannot catch at a time Incineroar
@@ -113,7 +114,66 @@ unsafe fn fighter_link_event(fighter: *mut u8, event: *mut u8) -> u64 {
         // His slot answered 0, so the handler returns without its generic part.
         return 0;
     }
+    if !fighter.is_null() && !event.is_null() {
+        rope_events(fighter, event);
+    }
     call_original!(fighter, event)
+}
+
+/// hash40s of the two rope-driven events his slot 46 (main 0xaba3e0) answers and the generic
+/// handler has no case for.
+const ROPE_REBOUND_TO_OWNER: u64 = 0x25_c84e_475a;
+const VICTIM_CUT: u64 = 0x1e_3323_921b;
+
+/// HIS SLOT 46'S ROPE BRANCHES (the rope build, 2026-10-20).
+///
+///   0x25c84e475a, from the rope's BEND at `bend_time`: in his whip statuses, open the three lariat
+///   search shapes. Until this build the port opened them on its own measured release frame.
+///   0x1e3323921b, from the victim cutting loose: in SPECIAL_S or THROW, if his next status is still
+///   part of the whip, request CATCH_CUT on the ground or CATCH_JUMP in the air; and end the rope.
+///   He also clears his two victim ints there; the port's THROW teardown does that on the way out.
+unsafe fn rope_events(fighter: *mut u8, event: *mut u8) {
+    let hash = *(event.add(0x10) as *const u64) & 0xff_ffff_ffff;
+    if hash != ROPE_REBOUND_TO_OWNER && hash != VICTIM_CUT {
+        return;
+    }
+    let boma = *(fighter.add(0x20) as *const *mut BattleObjectModuleAccessor);
+    if boma.is_null()
+        || utility::get_kind(&mut *boma) != *FIGHTER_KIND_PIKACHU
+        || !crate::charaslot::is_rat_costume(boma)
+    {
+        return;
+    }
+    let entry = super::entry_of(boma);
+    if hash == ROPE_REBOUND_TO_OWNER {
+        // `place` applies his status gate itself.
+        super::areas::place(boma);
+        return;
+    }
+    let st = StatusModule::status_kind(boma);
+    if st != *FIGHTER_STATUS_KIND_SPECIAL_S && st != RAT_STATUS_KIND_SPECIAL_S_THROW {
+        return;
+    }
+    let next = StatusModule::status_kind_next(boma);
+    let whip_next = next == *FIGHTER_STATUS_KIND_SPECIAL_S
+        || next == RAT_STATUS_KIND_SPECIAL_S_THROW
+        || next == RAT_STATUS_KIND_SPECIAL_S_SHOULDER
+        || next == RAT_STATUS_KIND_SPECIAL_S_LARIAT
+        || next == RAT_STATUS_KIND_SPECIAL_S_FAILURE
+        || next == RAT_STATUS_KIND_SPECIAL_S_END;
+    if whip_next {
+        let to = if StatusModule::situation_kind(boma) == *SITUATION_KIND_GROUND {
+            *FIGHTER_STATUS_KIND_CATCH_CUT
+        } else {
+            *FIGHTER_STATUS_KIND_CATCH_JUMP
+        };
+        StatusModule::change_status_request(boma, to, false);
+    }
+    super::rope_end(boma);
+    crate::telemetry::sink::diag(format!(
+        "[rat] WHIP p{entry} the victim cut loose in {st:#x} (next {next:#x}){} -- rope ended, as his slot 46 does",
+        if whip_next { " -> CATCH_CUT / CATCH_JUMP" } else { "" }
+    ));
 }
 
 /// Incineroar's SPECIAL_S branch of his capture answer. True when it answered (accept or refuse),

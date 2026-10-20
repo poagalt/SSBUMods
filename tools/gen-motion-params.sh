@@ -44,15 +44,10 @@ escape_air_slide_stiff_frame
 escape_air_slide_d_stiff_frame
 escape_air_slide_u_stiff_frame
 escape_attack_frame
-escape_b_cancel_frame
-escape_b_hit_normal_frame
-escape_f_cancel_frame
-escape_f_hit_normal_frame
-escape_f_penalty_hit_normal_frame
-escape_n_cancel_frame
-escape_n_hit_normal_frame
-escape_n_penalty_hit_normal_frame
 "
+# NO escape_n_*, escape_f_* OR escape_b_*: every roll is Pikachu's own (the user's call,
+# 2026-10-20, "All rolls should be pikachu's"), so those eight rows stay his. Only the air dodge
+# windows above are Fox's.
 
 resolve() { # resolve <param> -> "value<TAB>type", refusing anything unusable
     local out val type

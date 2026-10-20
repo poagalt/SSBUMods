@@ -15,14 +15,6 @@
 			<float hash="escape_air_slide_d_stiff_frame">54</float>
 			<float hash="escape_air_slide_u_stiff_frame">75</float>
 			<float hash="escape_attack_frame">19</float>
-			<float hash="escape_b_cancel_frame">33</float>
-			<float hash="escape_b_hit_normal_frame">11</float>
-			<float hash="escape_f_cancel_frame">27</float>
-			<float hash="escape_f_hit_normal_frame">9</float>
-			<float hash="escape_f_penalty_hit_normal_frame">5</float>
-			<float hash="escape_n_cancel_frame">24</float>
-			<float hash="escape_n_hit_normal_frame">12</float>
-			<float hash="escape_n_penalty_hit_normal_frame">10</float>
 		</struct>
 		<hash40 index="8">dummy</hash40>
 		<hash40 index="9">dummy</hash40>

@@ -124,3 +124,24 @@ The event that would start it is identified and recorded rather than sent:
 So the rule for these three becomes: **not without a capture link, and not until Pikachu can carry
 the rope flag.** The second half is an article problem, which is where `tools/gen-vlprc.sh` and
 `src/articles/mod.rs` already point.
+
+## Amendment, 2026-10-20: the rope may hold the victim
+
+**The rope build hands the victim's flight back to the rope**, and this decision allows it, because
+each step it was written against has been read and none fails its test:
+
+- **The victim is linked to the rope by the victim's own generic handler** (main 0x635390): on the
+  rope's `0x22b95a7320`, and only in THROWN, `unlink(0)`, `link(0, rope)`, request ATTACH_ROPE. No
+  port code requests a rope status on anyone; the three victim statuses the old rule fenced off are
+  entered by the engine, from the rope's events, exactly as for Incineroar.
+- **ATTACH_ROPE's model constraint is `is_link`-guarded**, and THROWN's unguarded parent read is of
+  the CAPTOR, which exists (rope audit, section 2). The crash this ADR was written for --
+  `status_SwingGaogaenThrown` reading a rope that was not there -- needs a missing rope; there is one.
+- **The rope's two donor reads are covered**: slot 40 (the attach capsule) runs on constants
+  (`src/articles/neutralize.rs`, `rope_slot40_shim`), slot 55 stays a `ret`, slot 3 is guarded.
+
+The port still sends nothing to a victim beyond what the captor sends natively. The release net
+(`whip_release_teardown`) still forces CAPTURE_CUT on a victim left in a whip status, except one
+on a live rope, whom the rope's BEND returns on its own clock.
+
+**Suspect number one if this breaks:** the victim's link 0 to the rope.

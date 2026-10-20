@@ -202,6 +202,8 @@ bash "$ROOT/tools/relocate-slot.sh"
 # the bank must be shipped rather than shared.
 echo; echo "== 3c2. build Rat of Doom's own sound bank (donor audio, Pikachu's labels) =="
 "$PY_BIN" "$ROOT/tools/build-sound-bank.py" || exit 1
+# Rat of Doom's own announcer calls, appended to the global narration bank (select + victory).
+"$PY_BIN" "$ROOT/tools/build-narration.py" || exit 1
 
 # Same position and reason: the transplanted effect archive goes into ship/ before gen-config
 # declares what ship/ holds. Reads the effect names straight out of the plugin source.
