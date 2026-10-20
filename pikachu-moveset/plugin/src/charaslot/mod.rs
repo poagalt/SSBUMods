@@ -67,6 +67,8 @@
 //! which does the five things CSK did for this row itself. Never both: each would add 120 to the
 //! colour.
 mod native;
+mod narration_tones;
+mod sli;
 
 use std::collections::HashMap;
 

@@ -161,15 +161,20 @@ fi
 # ARCROPOLIS'S OWN CONFLICT LIST, read on every deploy (2026-10-20). Two mods shipping one path is an
 # ARCropolis error screen at boot, and only one copy loads. The first announcer build shipped
 # vc_narration_characall.nus3audio, which Kermit over Ryu also ships; his copy loaded, both new
-# calls were silent, and nothing here noticed. ARCropolis rewrites conflicts.json at each boot, so
-# this reports the LAST boot's conflicts: a warning, not a refusal, since this deploy may be the fix.
+# calls were silent, and nothing here noticed. ARCropolis writes conflicts.json at boot, so
+# this reports the conflicts of the last boot that HAD one -- ARCropolis leaves the file alone on a
+# clean boot (seen 10-20: a 22:35 file survived a clean 22:54 boot), so the date is printed with it.
+# A warning, not a refusal, since this deploy may be the fix.
 conflicts=$(curl -s "${CURL_AUTH[@]}" --max-time 15 "$B/ultimate/arcropolis/conflicts.json" 2>/dev/null | tr -d '\r')
 if printf '%s' "$conflicts" | grep -q "Rat of Doom"; then
-    echo "  WARNING: at the last boot ARCropolis found a conflict involving Rat of Doom"
+    listing=$(curl -s "${CURL_AUTH[@]}" --max-time 15 "$B/ultimate/arcropolis/" 2>/dev/null | tr -d '\r')
+    cdate=$(printf '%s\n' "$listing" | awk '$NF == "conflicts.json" { print $6, $7, $8 }')
+    echo "  WARNING: ARCropolis's conflicts.json, dated ${cdate:-unknown}, names Rat of Doom. It is written only"
+    echo "  when a boot finds a conflict, so it is stale if the card has booted cleanly since then"
     echo "  (only one mod's copy loads; fold the other mod's file in, then move it aside):"
     printf '%s\n' "$conflicts" | sed 's/^/    /'
 else
-    echo "  ok  no ARCropolis conflict involving Rat of Doom at the last boot"
+    echo "  ok  ARCropolis's conflicts.json does not name Rat of Doom"
 fi
 
 # A GUARD THAT REFUSED TO DEPLOY WHILE THE GAME RAN WAS HERE, AND IT WAS WRONG. Removed

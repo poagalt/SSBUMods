@@ -83,8 +83,8 @@ const CHARACALL_LABEL_ARTICLE: [u64; 8] = [
 const IS_ARTICLE: u64 = 0xa140688ae;
 /// hash40("vc_narration_characall_ratofdoom") and its `_article` form: Rat of Doom's own calls,
 /// appended to the global narration bank by tools/build-narration.py.
-const CALL_CSS: u64 = 0x204bbab08c;
-const CALL_VICTORY: u64 = 0x28c6e16965;
+const CALL_CSS: u64 = super::narration_tones::CALLS[0].0;
+const CALL_VICTORY: u64 = super::narration_tones::CALLS[1].0;
 
 /// A ui_chara hash as the game passes it: the low 40 bits, under a tag byte.
 const HASH_MASK: u64 = 0xff_ffff_ffff;
@@ -452,6 +452,8 @@ pub fn install() {
         skyline::install_hooks!(record_player_chara, pre_process_player_info, set_chara_color_ui, chara_nxx_index, chara_cxx_index);
         arcrop_register_callback(UI_CHARA_DB, UI_CHARA_DB_MAX, chara_db_callback);
         arcrop_register_callback(UI_LAYOUT_DB, UI_LAYOUT_DB_MAX, layout_db_callback);
+        // The labels above name the calls; the sound label table is what makes them playable.
+        super::sli::install();
         crate::telemetry::sink::diag(format!(
             "[rat] CHARASLOT native: {} words verified against 13.0.5; 5 patches, 5 hooks, 2 database callbacks in. \
              ui_chara_ratofdoom ({UI_CHARA_RATOFDOOM:#x}) clones ui_chara_pikachu with {} colour(s) -> costume(s) {RAT_COSTUMES:?}",
