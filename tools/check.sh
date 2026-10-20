@@ -825,7 +825,7 @@ local rc=0
   weight=135 walk_speed_max=1.575 dash_speed=2.42 run_speed_max=2.464 \
   jump_y=50.51 mini_jump_y=17.34 jump_aerial_y=50.51 jump_initial_y=27.7805 \
   air_speed_x_stable=1.332 air_speed_y_stable=1.63 dive_speed_y=3.097 air_accel_y=0.13 \
-  landing_attack_air_frame_n=12 landing_attack_air_frame_f=10 landing_attack_air_frame_b=8 \
+  landing_attack_air_frame_n=13 landing_attack_air_frame_f=10 landing_attack_air_frame_b=8 \
   landing_attack_air_frame_hi=9 landing_attack_air_frame_lw=14 || rc=1
 return $rc
 }

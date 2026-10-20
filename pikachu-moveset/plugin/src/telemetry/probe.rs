@@ -230,10 +230,9 @@ pub fn st_kind(k: i32, ours: bool) -> String {
 //         end
 //
 //     One joint lift, two units up, only AFTER the throw has already connected. It cannot be what
-//     stops the throw connecting, and it is deliberately NOT ported: `set_joint_translate` has no
-//     matching clear in Ness's tree, so a faithful copy risks leaving the node the victim rides
-//     permanently displaced, and ADR 0005 does not allow shipping that to fix a bug it cannot
-//     cause.
+//     stops the throw connecting. (It was left out then on the worry that nothing clears it; it
+//     is ported since 2026-10-20 in specials/cargo, as he makes it -- every frame, which is why his
+//     tree has no clear.)
 //
 // So the cause is something only the running game can show, and this is the probe for it. Two
 // lines per throw attempt, which is why it can stay on:

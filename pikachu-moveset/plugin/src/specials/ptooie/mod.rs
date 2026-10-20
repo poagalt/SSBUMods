@@ -551,8 +551,50 @@ unsafe extern "C" fn special_n_main(fighter: &mut L2CFighterCommon) -> L2CValue 
     fighter.sub_shift_status_main(L2CValue::Ptr(special_n_main_loop as *const () as _))
 }
 
+/// HIS FRAME SLOT'S SIZE TEST (main 0xe0a390): in SPECIAL_N or LOOP, a fighter whose size is
+/// changing (FLAG_ON_SCALING) or no longer the size the move started at (START_SCALE) requests
+/// HIT_END. The port stored START_SCALE and never compared it (2026-10-20, Ptooie donor audit).
+unsafe fn scale_changed(boma: *mut BattleObjectModuleAccessor) -> bool {
+    if WorkModule::is_flag(boma, *FIGHTER_INSTANCE_WORK_ID_FLAG_ON_SCALING)
+        || WorkModule::get_float(boma, *FIGHTER_PACKUN_STATUS_SPECIAL_N_WORK_FLOAT_START_SCALE)
+            != PostureModule::scale(boma)
+    {
+        crate::telemetry::sink::diag(format!(
+            "[rat] PTOOIE p{} size changed mid-move -> HIT_END, as his frame slot requests",
+            entry_of(boma)
+        ));
+        StatusModule::change_status_request(boma, RAT_STATUS_KIND_SPECIAL_N_HIT_END, false);
+        return true;
+    }
+    false
+}
+
+/// HIS DAMAGE SLOT (main 0xe0d040), for the damage message: when the message's +0x18 is set and
+/// the status just left was SPECIAL_N, LOOP or WAIT, the ball is told to fall (0x1d705643d2, the
+/// event his own END sends). WAIT's own end sends nothing, so being hit in WAIT left the ball
+/// hanging until this (2026-10-20, Ptooie donor audit). Run from crate::specializer's slot-68 hook.
+pub unsafe fn on_damage(boma: *mut BattleObjectModuleAccessor, msg: *const u8) {
+    if *msg.add(0x18) == 0 {
+        return;
+    }
+    let prev = StatusModule::prev_status_kind(boma, 0);
+    if prev == *FIGHTER_STATUS_KIND_SPECIAL_N
+        || prev == RAT_STATUS_KIND_SPECIAL_N_LOOP
+        || prev == RAT_STATUS_KIND_SPECIAL_N_WAIT
+    {
+        LinkModule::send_event_nodes(boma, *LINK_NO_ARTICLE, Hash40::new_raw(0x1d705643d2), 0);
+        crate::telemetry::sink::diag(format!(
+            "[rat] PTOOIE p{} hit out of {prev:#x}: ball told to fall (0x1d705643d2)",
+            entry_of(boma)
+        ));
+    }
+}
+
 unsafe extern "C" fn special_n_main_loop(fighter: &mut L2CFighterCommon) -> L2CValue {
     let boma = fighter.module_accessor;
+    if scale_changed(boma) {
+        return 0.into();
+    }
     if WorkModule::is_flag(boma, *FIGHTER_PACKUN_STATUS_SPECIAL_N_FLAG_GENERATE_ARTICLE_SPIKEBALL) {
         if let Some(id) = ball() {
             ArticleModule::generate_article(boma, id, false, -1);
@@ -639,6 +681,9 @@ unsafe extern "C" fn loop_main(fighter: &mut L2CFighterCommon) -> L2CValue {
 
 unsafe extern "C" fn loop_main_loop(fighter: &mut L2CFighterCommon) -> L2CValue {
     let boma = fighter.module_accessor;
+    if scale_changed(boma) {
+        return 0.into();
+    }
     ball_probe(fighter, "LOOP");
     if StopModule::is_stop(boma) || !ball_in_step(fighter) {
         to_hit_end(fighter, "loop_main_loop");

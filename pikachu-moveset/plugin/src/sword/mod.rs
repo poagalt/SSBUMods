@@ -691,11 +691,59 @@ unsafe extern "C" fn pikachu_weapon_frame(fighter: &mut L2CFighterCommon) {
                     ARTICLE_MOTION[wi] = 0;
                 }
                 show_mesh(boma, w, want && !live);
+                if w.article == "yato" {
+                    yato_aura(boma, entry, want);
+                }
             }
             // No article installed for this weapon -- either it has none in the game, or its row
             // is disabled. Fall back to the merged mesh.
-            None => show_mesh(boma, w, want),
+            None => {
+                show_mesh(boma, w, want);
+                if w.article == "yato" {
+                    yato_aura(boma, entry, want);
+                }
+            }
         }
+    }
+}
+
+/// CORRIN'S YATO CARRIES ITS AURA. His slot 7 (main 0xb5cb30 -> 0xb5cbf0) puts `kamui_sword_aura`
+/// on `haver` for the whole match, and his slots 59 and 13 keep it there: `kill_kind(aura, true,
+/// true)`, `req_follow(aura, haver, 0, 0, size 1.0, false, 0x40000, 0, -1)`,
+/// `enable_sync_init_pos_last`, and hidden under a Spy Cloak. On Rat of Doom the Yato is out only
+/// for his up-air, so the aura is out exactly when the Yato is (2026-10-20, aerial-donor audit; it
+/// had none). The name in the `kill_kind` call is what tools/build-effects.py ships it by.
+static mut YATO_AURA: [bool; 8] = [false; 8];
+
+unsafe fn yato_aura(boma: *mut BattleObjectModuleAccessor, entry: usize, on: bool) {
+    if on == YATO_AURA[entry] {
+        return;
+    }
+    YATO_AURA[entry] = on;
+    EffectModule::kill_kind(boma, Hash40::new("kamui_sword_aura"), true, true);
+    if !on {
+        return;
+    }
+    crate::phxvec::req_follow(
+        boma,
+        Hash40::new("kamui_sword_aura"),
+        Hash40::new("haver"),
+        (0.0, 0.0, 0.0),
+        (0.0, 0.0, 0.0),
+        1.0,
+        false,
+        0x40000,
+        0,
+        -1,
+        0,
+        0,
+        false,
+        false,
+    );
+    EffectModule::enable_sync_init_pos_last(boma);
+    let handle = EffectModule::get_last_handle(boma) as u32;
+    if handle != 0 && WorkModule::is_flag(boma, *FIGHTER_INSTANCE_WORK_ID_FLAG_SPYCLOAK) {
+        EffectModule::set_visible(boma, handle, false);
     }
 }
 
@@ -764,6 +812,13 @@ unsafe fn hold(boma: *mut BattleObjectModuleAccessor, id: i32, w: &Weapon) {
     // Diddy and DK drive exactly this call for their held articles -- barreljets, gun, dkbarrel --
     // so it is the game's own idiom and not a workaround, and it is harmless on an article that
     // was already visible.
+    //
+    // NOT THE PARACHUTE. G&W's up-B generates it hidden and his own substatus shows it on frame 33
+    // of the rise, when game_specialhi raises PARACHUTE_OPEN -- src/specials/specialhi does that
+    // now (2026-10-20). Showing it here put the canopy out on the rise's first frame.
+    if w.article == "parachute" {
+        return;
+    }
     ArticleModule::set_visibility_whole(
         boma,
         id,

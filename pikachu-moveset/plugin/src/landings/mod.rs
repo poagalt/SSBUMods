@@ -23,7 +23,7 @@ use crate::acmd_ext as macros;
 
 // ---- landing n (Byleth) : game_landingairn ----
 unsafe extern "C" fn pikachu_game_landingairn(agent: &mut L2CAgentBase) {
-    if macros::IS_EXIST_ARTICLE(agent, *FIGHTER_MASTER_GENERATE_ARTICLE_BOW) {
+    if crate::articles::is_exist(agent.module_accessor, "bow") {
         if macros::is_excute(agent) {
             crate::articles::change_motion(agent.module_accessor, "bow", Hash40::new("landing_air_n"), false, -1.0);
         }

@@ -148,14 +148,19 @@ unsafe extern "C" fn pikachu_specialhi_main(fighter: &mut L2CFighterCommon) -> L
 }
 
 unsafe extern "C" fn pikachu_specialhi_main_loop(fighter: &mut L2CFighterCommon) -> L2CValue {
+    // HIS SUBSTATUS (lua2cpp_gamewatch 0x710002cab0, set as globalTable[0x15] by SpecialHi_main):
+    // when FLAG_PARACHUTE_OPEN is up -- game_specialhi raises it on frame 33 -- the parachute is
+    // SHOWN, `set_visibility_whole(PARACHUTE, true, ALL)`, and the flag lowered. The flag is not the
+    // end of the rise: until 2026-10-20 the port read it as that, so the rise ended 8 frames
+    // early and nothing ever showed the parachute it had hidden at the start (G&W donor audit).
+    let boma = fighter.module_accessor;
+    if WorkModule::is_flag(boma, *FIGHTER_GAMEWATCH_STATUS_SPECIAL_HI_FLAG_PARACHUTE_OPEN) {
+        crate::articles::set_visibility_whole(boma, "parachute", true, ArticleOperationTarget(*ARTICLE_OPE_TARGET_ALL));
+        WorkModule::off_flag(boma, *FIGHTER_GAMEWATCH_STATUS_SPECIAL_HI_FLAG_PARACHUTE_OPEN);
+    }
     if !fighter.sub_transition_group_check_air_cliff().get_bool() {
-        // G&W raises FLAG_PARACHUTE_OPEN on script frame 33 of game_specialhi, and that -- not
-        // the end of the animation -- is when the parachute comes out. The port used
-        // MotionModule::is_end as a stand-in because the flag had no source; ../acmd_specialhi
-        // now sets it on his exact frame, so read the real thing and keep is_end only as the
-        // backstop for a motion that somehow runs past it.
-        let is_end = WorkModule::is_flag(fighter.module_accessor, *FIGHTER_GAMEWATCH_STATUS_SPECIAL_HI_FLAG_PARACHUTE_OPEN)
-            || MotionModule::is_end(fighter.module_accessor);
+        // The rise ends when its motion does (SpecialHi_main_loop's `MotionModule::is_end`).
+        let is_end = MotionModule::is_end(fighter.module_accessor);
         if !is_end {
             if fighter.global_table[0x16] == *SITUATION_KIND_GROUND {
                 let is_landing_enable = WorkModule::is_flag(fighter.module_accessor, *FIGHTER_GAMEWATCH_STATUS_SPECIAL_HI_FLAG_LANDING_ENABLE);
@@ -205,6 +210,10 @@ unsafe extern "C" fn pikachu_specialhi_exec(fighter: &mut L2CFighterCommon) -> L
         let raw_x = ControlModule::get_stick_x(boma);
         let stick_x = raw_x.abs();
 
+        // THE ANGLE GROWS WITH THE TILT. From the 13.0.5 disassembly (0x7100003c74..0x7100003d48):
+        // `(|x| - stick_min) * sign * stick_mul`, sign -1 for a stick to the right -- 0 degrees at
+        // the dead zone's edge, 22.5 at full tilt. The port had a flat 30 either way (2026-10-20,
+        // G&W donor audit); the sign was already right.
         if stick_min <= stick_x {
             // SIGN IS INVERTED FROM THE OBVIOUS READING, and two independent things say so.
             //
@@ -216,7 +225,8 @@ unsafe extern "C" fn pikachu_specialhi_exec(fighter: &mut L2CFighterCommon) -> L
             //
             // Ghidra lost the comparison operator itself, so the decomp alone would leave this
             // 50/50. The report settles which way round it goes.
-            let angle = if raw_x >= 0.0 { -stick_mul } else { stick_mul };
+            let sign = if 0.0 < raw_x { -1.0 } else { 1.0 };
+            let angle = (stick_x - stick_min) * sign * stick_mul;
             PostureModule::set_rot(boma, &Vector3f { x: angle, y: 0.0, z: 0.0 }, 0);
             PostureModule::set_stick_lr(boma, 0.0);
             PostureModule::update_rot_y_lr(boma);

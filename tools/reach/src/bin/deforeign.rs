@@ -102,6 +102,10 @@ const KEEP_STATUS_IDS: &[&str] = &[
     "FIGHTER_GAOGAEN_STATUS_SPECIAL_S_FLAG_ENABLE_GRAVITY",
     "FIGHTER_GAOGAEN_STATUS_SPECIAL_S_WORK_ID_FLAG_AIR_CONTROL",
     "FIGHTER_GAOGAEN_STATUS_SPECIAL_S_FLOAT_LARIAT_HIT_FRAME",
+    // DK's lift -- SHOULDER_START is entirely ours (Init/Pre/Main/Exit, src/specials/shoulder), and
+    // 0x2100000C is inside Pikachu's own flag region. game_throwf raises it on frame 16 and it is
+    // what ends the lift; stripped, the lift ran on a frame count instead (2026-10-20).
+    "FIGHTER_DONKEY_STATUS_SHOULDER_START_FLAG_SHOULDER_WAIT",
     // Game & Watch up-B -- SPECIAL_HI is entirely ours.
     "FIGHTER_GAMEWATCH_STATUS_SPECIAL_HI_FLAG_DECIDE_DIRECTION",
     "FIGHTER_GAMEWATCH_STATUS_SPECIAL_HI_FLAG_LANDING_ENABLE",
@@ -141,7 +145,7 @@ const KEEP_STATUS_IDS: &[&str] = &[
 // A CLONED ARTICLE'S CALL IS RETARGETED, NOT DELETED.
 //
 // Stripping is right when the article is not cloned: the id is a per-fighter enumeration and
-// `FIGHTER_MASTER_GENERATE_ARTICLE_BOW` is 0, which on Pikachu is his electro ball. It is WRONG
+// `FIGHTER_MASTER_GENERATE_ARTICLE_BOW` is 1, which on Pikachu is his Thunder Jolt. It is WRONG
 // when the article IS cloned, because then a correct id exists and deleting the call throws the
 // move's visual away.
 //
@@ -192,7 +196,23 @@ fn cloned_articles(src_dir: &str) -> Vec<(String, String, String)> {
 
 /// If this line is an `ArticleModule::<op>(.., *FIGHTER_<DONOR>_GENERATE_ARTICLE_<ART>, ..)` for an
 /// article we clone, return the rewritten line.
+///
+/// AND `IS_EXIST_ARTICLE`, WHICH IS A CONDITION RATHER THAN A CALL. Byleth's `game_landingairn`
+/// wraps the bow's landing motion in `if macros::IS_EXIST_ARTICLE(agent, *..._BOW) {`. The body was
+/// retargeted, so the block was no longer foreign-only and survived -- with Byleth's id in its
+/// condition, which on Pikachu is the Thunder Jolt. The bow's landing motion then played only while
+/// a Thunder Jolt existed (found 2026-10-20 by the aerial-donor audit). The condition is the same
+/// article and gets the same lookup.
 fn retarget(line: &str, arts: &[(String, String, String)]) -> Option<String> {
+    for (donor, art, host) in arts {
+        let call = format!("macros::IS_EXIST_ARTICLE(agent, *FIGHTER_{donor}_GENERATE_ARTICLE_{art})");
+        if line.contains(&call) {
+            return Some(line.replace(
+                &call,
+                &format!("crate::articles::is_exist(agent.module_accessor, \"{host}\")"),
+            ));
+        }
+    }
     let op_at = line.find("ArticleModule::")? + "ArticleModule::".len();
     let rest = &line[op_at..];
     let op = &rest[..rest.find('(')?];

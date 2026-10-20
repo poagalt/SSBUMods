@@ -43,3 +43,47 @@ pub unsafe fn joint_global_rotation(boma: *mut BattleObjectModuleAccessor, joint
     out.y = v.y;
     out.z = v.z;
 }
+
+/// `ModelModule::set_joint_translate`, its vector passed as the game's four lanes.
+pub unsafe fn set_joint_translate(boma: *mut BattleObjectModuleAccessor, joint: Hash40, x: f32, y: f32, z: f32, a: bool, b: bool) {
+    let v = Lanes4 { x, y, z, w: 0.0 };
+    ModelModule::set_joint_translate(boma, joint, &v as *const Lanes4 as *const Vector3f, a, b);
+}
+
+/// `EffectModule::req_follow`, its position and rotation passed as the game's four lanes.
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn req_follow(
+    boma: *mut BattleObjectModuleAccessor,
+    effect: Hash40,
+    joint: Hash40,
+    pos: (f32, f32, f32),
+    rot: (f32, f32, f32),
+    size: f32,
+    a7: bool,
+    a8: u32,
+    a9: i32,
+    a10: i32,
+    a11: i32,
+    a12: i32,
+    a13: bool,
+    a14: bool,
+) -> u64 {
+    let p = Lanes4 { x: pos.0, y: pos.1, z: pos.2, w: 0.0 };
+    let r = Lanes4 { x: rot.0, y: rot.1, z: rot.2, w: 0.0 };
+    smash::app::lua_bind::EffectModule::req_follow(
+        boma,
+        effect,
+        joint,
+        &p as *const Lanes4 as *const Vector3f,
+        &r as *const Lanes4 as *const Vector3f,
+        size,
+        a7,
+        a8,
+        a9,
+        a10,
+        a11,
+        a12,
+        a13,
+        a14,
+    )
+}

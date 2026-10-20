@@ -92,11 +92,6 @@ mini_jump_y|falco|Falco
 jump_aerial_y|falco|Falco
 jump_initial_y|falco|Falco
 jump_speed_x_mul|falco|Falco
-landing_attack_air_frame_n|palutena|n-air is Palutena's
-landing_attack_air_frame_f|demon|f-air is Kazuya's
-landing_attack_air_frame_b|cloud|b-air is Cloud's
-landing_attack_air_frame_hi|kamui|u-air is Corrin's
-landing_attack_air_frame_lw|krool|d-air is K. Rool's
 attack_combo_max|littlemac|three jabs, not one
 combo_attack_12_end|littlemac|the jab-1 window, read natively by ComboModule
 combo_attack_13_end|littlemac|the jab-2 window, same
@@ -105,6 +100,21 @@ attack_100_enable_cnt|littlemac|how many mashes open the rapid jab
 attack_100_rebound_count|littlemac|how far the rapid jab pushes
 attack_combo_type|littlemac|the combo advances on hit, as Mac's does
 "
+
+# THE LANDING LAG ROWS ARE READ OFF tools/moves.tsv, NOT TYPED HERE. They used to be five lines of
+# "n-air is Palutena's, f-air is Kazuya's, d-air is K. Rool's" that the moveset had moved on from:
+# the aerials became Byleth's, Wolf's and Pyra's, and two of the three survived only because Wolf's
+# and Pyra's happen to equal Kazuya's and K. Rool's. Byleth's n-air is 13 and shipped 12 (found
+# 2026-10-20 by the aerial-donor audit). The donor of each aerial is whoever moves.tsv says ports
+# AttackAirN/F/B/Hi/Lw -- one list, as ADR 0005 asks.
+for pair in N:n F:f B:b Hi:hi Lw:lw; do
+    move="AttackAir${pair%%:*}"
+    key="landing_attack_air_frame_${pair##*:}"
+    donor=$(awk -v m="$move" '!/^#/ && $2 == m { print $1; exit }' "$ROOT/tools/moves.tsv")
+    [ -n "$donor" ] || { echo "no $move in tools/moves.tsv" >&2; exit 1; }
+    ATTRS="$ATTRS$key|$donor|$move is $donor's (tools/moves.tsv)
+"
+done
 
 resolve() { # resolve <param> <fighter> -> "value<TAB>type", refusing anything unusable
     local out

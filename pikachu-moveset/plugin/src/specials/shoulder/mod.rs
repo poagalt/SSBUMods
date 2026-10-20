@@ -49,13 +49,8 @@ use {
     smashline::{*, Priority::*}
 };
 
-/// Frame of `throw_f` at which DK hands off from SHOULDER_START to SHOULDER_WAIT.
-///
-/// Measured from the real fighter rather than assumed: the trace shows
-/// `0x1EA -> 0x1EB on frame 15 of throw_f (anim end 24)`. His ACMD raises
-/// FIGHTER_DONKEY_STATUS_SHOULDER_START_FLAG_SHOULDER_WAIT and his C++ turns that into the
-/// transition; we have his flag in the ported script but nothing reads it, so the frame is used.
-const SHOULDER_WAIT_FRAME: f32 = 15.0;
+/// The lift ends on DK's own flag, FIGHTER_DONKEY_STATUS_SHOULDER_START_FLAG_SHOULDER_WAIT, which
+/// `game_throwf` raises on frame 16 -- not on a frame count kept here. See `shoulder_start_loop`.
 
 /// Stick deflection needed to walk or to turn, from `common/walk_stick_x` and
 /// `common/turn_stick_x` -- the same commons DK's ShoulderWait reads.
@@ -180,6 +175,17 @@ unsafe fn hold_victim(boma: *mut BattleObjectModuleAccessor, entry: usize) {
 /// THROW ends when our SHOULDER_START takes over, so the victim leaves THROWN within a frame or
 /// two and every status in the list stops matching. `CaptureModule::catch_object_id` naming us is
 /// the durable fact, and it is the same question `hold_victim` asks.
+/// The victim mashed out, so the next `carry_change` goes to CATCH_CUT whatever its caller asked.
+///
+/// DK's answer to a mash-out (2026-10-20, DK donor audit): the carried fighter's own
+/// SHOULDERED_DONKEY substatus sends 0x21ba53a92c to its parent when its clatter runs out, and his
+/// slot 46 (main 0x993ee0) answers `change_status_request(CATCH_CUT, false)` -- from any carry
+/// status, ground or air. The port's carry ended in WAIT or FALL instead, which drops the
+/// catch-cut pose and timing. The port detects the mash-out itself (below), since its victim is not
+/// in SHOULDERED_DONKEY, and every carry loop's "victim lost" transition goes through
+/// `carry_change`, which reads this.
+static mut MASHED_OUT: [bool; 8] = [false; 8];
+
 unsafe fn still_held(boma: *mut BattleObjectModuleAccessor, entry: usize) -> bool {
     // OURS TO ANSWER. "The opponent falls off Pikachu's shoulder after a second" is this
     // function, and the reason is the same one that cancelled the whip's rope throw: it was
@@ -234,6 +240,7 @@ unsafe fn still_held(boma: *mut BattleObjectModuleAccessor, entry: usize) -> boo
             // few seconds are the ceiling. `release` requests CAPTURE_CUT on them, which is how
             // the engine pops an escapee out of an ordinary grab.
             crate::victim::release(entry, "victim mashed out of the carry");
+            MASHED_OUT[entry] = true;
             return false;
         }
     }
@@ -349,7 +356,21 @@ unsafe extern "C" fn shoulder_start_main(fighter: &mut L2CFighterCommon) -> L2CV
         VICTIM[entry],
         crate::telemetry::probe::ctx(boma)
     ));
-    // DK stays on `throw_f` through the lift; the pose only changes at SHOULDER_WAIT.
+    // DK'S ShoulderStart_main, IN FULL: `change_motion(throw_f, 0.0, 1.0, false)`, then his stats
+    // line, then the loop. The port used to assume Pikachu ARRIVED on `throw_f` -- true when the
+    // carry was entered from THROW, false since `globalTable[0x45]` brings him straight from the
+    // catch -- so every lift played the catch pose (34 of 34 logged lifts on `catch_pull` or
+    // `catch_wait`) and `game_throwf`, `effect_throwf` and `sound_throwf` never ran: no lift
+    // animation, no WHOLE_HIT invincibility, no lift effect or sound (found 2026-10-20 by the
+    // DK donor audit).
+    MotionModule::change_motion(boma, Hash40::new("throw_f"), 0.0, 1.0, false, 0.0, false, false);
+    notify_event_msc_cmd!(
+        fighter,
+        Hash40::new_raw(0x20cbc92683),
+        1,
+        *FIGHTER_LOG_DATA_INT_ATTACK_NUM_KIND,
+        *FIGHTER_LOG_ATTACK_KIND_ADDITIONS_ATTACK_01 - 1
+    );
     fighter.sub_shift_status_main(L2CValue::Ptr(shoulder_start_loop as *const () as _))
 }
 
@@ -448,8 +469,39 @@ unsafe extern "C" fn shoulder_start_loop(fighter: &mut L2CFighterCommon) -> L2CV
         apply_lift_param(boma, entry, false);
         return carry_change(fighter, entry, *FIGHTER_STATUS_KIND_WAIT, "victim lost -> WAIT");
     }
-    if MotionModule::frame(boma) >= SHOULDER_WAIT_FRAME || MotionModule::is_end(boma) {
-        return carry_change(fighter, entry, RAT_STATUS_KIND_SHOULDER_WAIT, "SHOULDER_WAIT");
+    // DK'S ShoulderStart_main_loop (donkey 0x7100024aa0, from the disassembly -- the decompile
+    // drops the branch that skips his interrupts when both common checks say no):
+    //
+    //   in the cancel window (throw_f's cancel_frame, 16):
+    //       unless sub_wait_ground_check_common(false) and sub_air_check_fall_common() are both
+    //       false: his throw check, then his jump check, then TURN on a turn command and WALK on a
+    //       walk or dash command, on the ground
+    //   then FLAG_SHOULDER_WAIT (game_throwf, frame 16): SHOULDER_WAIT on the ground, SHOULDER_FALL
+    //   in the air
+    if CancelModule::is_enable_cancel(boma) {
+        let ground = fighter.sub_wait_ground_check_common(false.into()).get_bool();
+        let any = ground || fighter.sub_air_check_fall_common().get_bool();
+        if any {
+            if carry_interrupts(fighter, entry) {
+                return 1.into();
+            }
+            let cat1 = fighter.global_table[0x20].get_i32();
+            let on_ground = fighter.global_table[0x16] == *SITUATION_KIND_GROUND;
+            if cat1 & (*FIGHTER_PAD_CMD_CAT1_FLAG_TURN_DASH | *FIGHTER_PAD_CMD_CAT1_FLAG_TURN) != 0 && on_ground {
+                return carry_change_input(fighter, entry, RAT_STATUS_KIND_SHOULDER_TURN, "SHOULDER_TURN");
+            }
+            if cat1 & (*FIGHTER_PAD_CMD_CAT1_FLAG_DASH | *FIGHTER_PAD_CMD_CAT1_FLAG_WALK) != 0 && on_ground {
+                return carry_change_input(fighter, entry, RAT_STATUS_KIND_SHOULDER_WALK, "SHOULDER_WALK");
+            }
+        }
+    }
+    if WorkModule::is_flag(boma, *FIGHTER_DONKEY_STATUS_SHOULDER_START_FLAG_SHOULDER_WAIT) {
+        if fighter.global_table[0x16] == *SITUATION_KIND_GROUND {
+            return carry_change(fighter, entry, RAT_STATUS_KIND_SHOULDER_WAIT, "SHOULDER_WAIT");
+        }
+        if fighter.global_table[0x16] == *SITUATION_KIND_AIR {
+            return carry_change(fighter, entry, RAT_STATUS_KIND_SHOULDER_FALL, "SHOULDER_FALL");
+        }
     }
     0.into()
 }
@@ -466,7 +518,11 @@ unsafe extern "C" fn shoulder_wait_main(fighter: &mut L2CFighterCommon) -> L2CVa
         "[rat] SHOULDER p{} WAIT entered, about to change motion to shoulder_wait",
         entry_of(boma)
     ));
-    MotionModule::change_motion(boma, Hash40::new("shoulder_wait"), 0.0, 1.0, false, 0.0, false, false);
+    // Not straight out of the lift: DK lets `throw_f` play out into the wait, and the wait loop
+    // changes to `shoulder_wait` when it ends (ShoulderWait_main tests globalTable[0xa]).
+    if fighter.global_table[0xa].get_i32() != RAT_STATUS_KIND_SHOULDER_START {
+        MotionModule::change_motion(boma, Hash40::new("shoulder_wait"), 0.0, 1.0, false, 0.0, false, false);
+    }
     fighter.sub_shift_status_main(L2CValue::Ptr(shoulder_wait_loop as *const () as _))
 }
 
@@ -1487,7 +1543,11 @@ unsafe extern "C" fn shoulder_pass_main(fighter: &mut L2CFighterCommon) -> L2CVa
 // `get_node_object_id`, `send_event_nodes_throw`, `get_int64` and `set_int` is the whole list --
 // so he plants and throws rather than sliding, and MOTION was letting the animation's root motion
 // move him.
-unsafe extern "C" fn throw_pre(fighter: &mut L2CFighterCommon) -> L2CValue {
+/// DK's `ThrowFF_pre` .. `ThrowFLw_pre`, which differ only in the log mask's lift kind. Their
+/// `set_fighter_status_data` (2026-10-20, DK donor audit) is (false, NO_REAC, false, TRUE, false,
+/// THROW_LIFT_<dir> | ACTION_CATEGORY_ATTACK | ACTION_TRIGGER_ON | FLAG_THROW, 0,
+/// POWER_UP_ATTACK_BIT_THROW, 0); the port passed a CATCH log mask, false and 0.
+unsafe fn throw_pre(fighter: &mut L2CFighterCommon, lift: i32) -> L2CValue {
     StatusModule::init_settings(
         fighter.module_accessor,
         smash::app::SituationKind(*SITUATION_KIND_NONE),
@@ -1505,14 +1565,29 @@ unsafe extern "C" fn throw_pre(fighter: &mut L2CFighterCommon) -> L2CValue {
         false,
         *FIGHTER_TREADED_KIND_NO_REAC,
         false,
+        true,
         false,
-        false,
-        (*FIGHTER_LOG_MASK_FLAG_ACTION_CATEGORY_CATCH | *FIGHTER_LOG_MASK_FLAG_ACTION_TRIGGER_ON) as u64,
+        (lift
+            | *FIGHTER_LOG_MASK_FLAG_ACTION_CATEGORY_ATTACK
+            | *FIGHTER_LOG_MASK_FLAG_ACTION_TRIGGER_ON
+            | *FIGHTER_LOG_MASK_FLAG_THROW) as u64,
         0,
-        0,
+        *FIGHTER_POWER_UP_ATTACK_BIT_THROW as u32,
         0,
     );
     0.into()
+}
+unsafe extern "C" fn throw_ff_pre(fighter: &mut L2CFighterCommon) -> L2CValue {
+    throw_pre(fighter, *FIGHTER_LOG_MASK_FLAG_ATTACK_KIND_THROW_LIFT_F)
+}
+unsafe extern "C" fn throw_fb_pre(fighter: &mut L2CFighterCommon) -> L2CValue {
+    throw_pre(fighter, *FIGHTER_LOG_MASK_FLAG_ATTACK_KIND_THROW_LIFT_B)
+}
+unsafe extern "C" fn throw_fhi_pre(fighter: &mut L2CFighterCommon) -> L2CValue {
+    throw_pre(fighter, *FIGHTER_LOG_MASK_FLAG_ATTACK_KIND_THROW_LIFT_HI)
+}
+unsafe extern "C" fn throw_flw_pre(fighter: &mut L2CFighterCommon) -> L2CValue {
+    throw_pre(fighter, *FIGHTER_LOG_MASK_FLAG_ATTACK_KIND_THROW_LIFT_LW)
 }
 
 /// Start one of the four throws.
@@ -1671,10 +1746,15 @@ unsafe extern "C" fn throw_loop(fighter: &mut L2CFighterCommon) -> L2CValue {
     // The animation running out is still a backstop, for the case where neither common helper
     // takes the frame -- a situation that is neither GROUND nor AIR, which is how the port used to
     // lose a whole carry at a ledge.
+    // His end test reads globalTable[0x16] and only knows GROUND and AIR; any other situation
+    // falls through to the kinetics below, as his does.
     if MotionModule::is_end(boma) {
-        let ground = StatusModule::situation_kind(boma) == *SITUATION_KIND_GROUND;
-        let next = if ground { *FIGHTER_STATUS_KIND_WAIT } else { *FIGHTER_STATUS_KIND_FALL };
-        return carry_change(fighter, entry, next, "throw animation over");
+        if fighter.global_table[0x16] == *SITUATION_KIND_GROUND {
+            return carry_change(fighter, entry, *FIGHTER_STATUS_KIND_WAIT, "throw animation over");
+        }
+        if fighter.global_table[0x16] == *SITUATION_KIND_AIR {
+            return carry_change(fighter, entry, *FIGHTER_STATUS_KIND_FALL, "throw animation over");
+        }
     }
 
     // THE KINETICS FOLLOW THE SITUATION, EVERY FRAME, AND THAT IS THE LANDING SLIDE.
@@ -1720,18 +1800,33 @@ unsafe extern "C" fn throw_loop(fighter: &mut L2CFighterCommon) -> L2CValue {
     // Calling `change_kinetic` to the type it is already set to every frame probably costs
     // nothing, and `GroundModule::correct` every frame probably does not either -- but "probably"
     // is what this project keeps paying for, and the source is right here.
-    if !StatusModule::is_changing(boma) {
-        let now_ground = fighter.global_table[0x16] == *SITUATION_KIND_GROUND;
-        let was_ground = fighter.global_table[0x17] == *SITUATION_KIND_GROUND;
-        if now_ground != was_ground {
-            if now_ground {
-                GroundModule::correct(boma, GroundCorrectKind(*GROUND_CORRECT_KIND_GROUND));
-                KineticModule::change_kinetic(boma, *FIGHTER_KINETIC_TYPE_GROUND_STOP);
-            } else {
-                GroundModule::correct(boma, GroundCorrectKind(*GROUND_CORRECT_KIND_AIR));
-                KineticModule::change_kinetic(boma, *FIGHTER_KINETIC_TYPE_AIR_STOP);
-            }
+    //
+    // CORRECTED 2026-10-20 from the disassembly (donkey 0x7100021d8c..): the test is
+    // `is_changing() == true`, not false. On the throw's FIRST frame he sets the kinetic for the
+    // situation he is in -- so every cargo throw starts on GROUND_STOP or AIR_STOP, not on the
+    // UNIQ `throw_pre` leaves it in (which is why ThrowFLw's SET_SPEED_EX ran under UNIQ). After
+    // that he swaps only on ground -> AIR, and on not-ground -> GROUND.
+    let now = fighter.global_table[0x16].get_i32();
+    let was = fighter.global_table[0x17].get_i32();
+    let to_ground = if StatusModule::is_changing(boma) {
+        if now == *SITUATION_KIND_GROUND { Some(true) } else { Some(false) }
+    } else if was == *SITUATION_KIND_GROUND && now == *SITUATION_KIND_AIR {
+        Some(false)
+    } else if was != *SITUATION_KIND_GROUND && now == *SITUATION_KIND_GROUND {
+        Some(true)
+    } else {
+        None
+    };
+    match to_ground {
+        Some(true) => {
+            GroundModule::correct(boma, GroundCorrectKind(*GROUND_CORRECT_KIND_GROUND));
+            KineticModule::change_kinetic(boma, *FIGHTER_KINETIC_TYPE_GROUND_STOP);
         }
+        Some(false) => {
+            GroundModule::correct(boma, GroundCorrectKind(*GROUND_CORRECT_KIND_AIR));
+            KineticModule::change_kinetic(boma, *FIGHTER_KINETIC_TYPE_AIR_STOP);
+        }
+        None => {}
     }
     0.into()
 }
@@ -2010,19 +2105,19 @@ pub fn install() {
         .status(CheckDamage, RAT_STATUS_KIND_SHOULDER_LANDING,    shoulder_check_damage)
         .status(CheckDamage, RAT_STATUS_KIND_SHOULDER_PASS,       shoulder_check_damage)
         .status(Init, RAT_STATUS_KIND_THROW_F_F, throw_init)
-        .status(Pre,  RAT_STATUS_KIND_THROW_F_F,  throw_pre)
+        .status(Pre,  RAT_STATUS_KIND_THROW_F_F,  throw_ff_pre)
         .status(Main, RAT_STATUS_KIND_THROW_F_F,  throw_ff_main)
         .status(Exit, RAT_STATUS_KIND_THROW_F_F,  throw_exit)
         .status(Init, RAT_STATUS_KIND_THROW_F_B, throw_init)
-        .status(Pre,  RAT_STATUS_KIND_THROW_F_B,  throw_pre)
+        .status(Pre,  RAT_STATUS_KIND_THROW_F_B,  throw_fb_pre)
         .status(Main, RAT_STATUS_KIND_THROW_F_B,  throw_fb_main)
         .status(Exit, RAT_STATUS_KIND_THROW_F_B,  throw_exit)
         .status(Init, RAT_STATUS_KIND_THROW_F_HI, throw_init)
-        .status(Pre,  RAT_STATUS_KIND_THROW_F_HI, throw_pre)
+        .status(Pre,  RAT_STATUS_KIND_THROW_F_HI, throw_fhi_pre)
         .status(Main, RAT_STATUS_KIND_THROW_F_HI, throw_fhi_main)
         .status(Exit, RAT_STATUS_KIND_THROW_F_HI, throw_exit)
         .status(Init, RAT_STATUS_KIND_THROW_F_LW, throw_init)
-        .status(Pre,  RAT_STATUS_KIND_THROW_F_LW, throw_pre)
+        .status(Pre,  RAT_STATUS_KIND_THROW_F_LW, throw_flw_pre)
         .status(Main, RAT_STATUS_KIND_THROW_F_LW, throw_flw_main)
         .status(Exit, RAT_STATUS_KIND_THROW_F_LW, throw_exit)
         .install();
@@ -2250,6 +2345,7 @@ unsafe extern "C" fn shoulder_start_init(fighter: &mut L2CFighterCommon) -> L2CV
 /// engine's own teardown ends it. That is a change to WHERE the handoff happens, not to what it
 /// does, and it wants its own round with the crash budget that a status-entry change deserves.
 unsafe fn enter_carry(boma: *mut BattleObjectModuleAccessor, entry: usize) {
+    MASHED_OUT[entry] = false;
     // ESTABLISH THE CAPTURE BEFORE SENDING THE EVENT, because the log said there was nothing to
     // send it to:
     //
@@ -2414,6 +2510,12 @@ unsafe fn carry_change(fighter: &mut L2CFighterCommon, entry: usize, next: i32, 
     if !crate::victim::allow_shift(entry, why) {
         return 0.into();
     }
+    let next = if MASHED_OUT[entry] {
+        MASHED_OUT[entry] = false;
+        *FIGHTER_STATUS_KIND_CATCH_CUT
+    } else {
+        next
+    };
     // `leave_carry` USED TO BE CALLED HERE, and the reasoning for that was wrong in one specific
     // way. The old comment said: "DK does this in the status EXIT line, which smashline supports --
     // but every one of these transitions already funnels through here, and one place that knows
@@ -2450,7 +2552,14 @@ unsafe extern "C" fn shoulder_exit(fighter: &mut L2CFighterCommon) -> L2CValue {
     // `global_table[0xb]` is the incoming status. `specialhi` already reads it this way.
     let next = fighter.global_table[0xb].get_i32();
     if is_carry_status(next) {
-        // Still carrying: DK's helper jumps straight past the teardown for this case.
+        // Still carrying: DK's helper jumps straight past the teardown for this case -- but not
+        // past his throw branch. Into a cargo throw his exit writes the throw's motion into
+        // CATCH_WAIT_WORK_INT_MOTION_KIND and clears ignore_catching, and `leave_carry` has
+        // always transcribed that; this early return was skipping it (2026-10-20, DK donor
+        // audit), so ignore_catching stayed on until `throw_exit`.
+        if throw_motion(next).is_some() {
+            leave_carry(boma, entry, next);
+        }
         return 0.into();
     }
     leave_carry(boma, entry, next);

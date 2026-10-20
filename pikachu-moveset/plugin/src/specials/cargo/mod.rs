@@ -122,6 +122,19 @@ pub unsafe extern "C" fn pikachu_cargo_frame(fighter: &mut L2CFighterCommon) {
     let motion = MotionModule::motion_kind(boma);
     let status = StatusModule::status_kind(boma);
 
+    // NESS'S BACK THROW, which is the only throw of his here. His THROW init (lua2cpp_ness
+    // 0x7100004840) installs a per-frame helper as globalTable[0x15], 0x7100006190: once the throw
+    // has connected (`AttackModule::is_hit_abs`), `set_joint_translate("throw", {0, 2, 0}, false,
+    // true)` every frame to the end of THROW -- it lifts the node the frame-29 flash is on. It was
+    // left out on the worry that nothing clears it; his tree never clears it either, and he makes
+    // the call every frame (2026-10-20, throw-donor audit).
+    if status == *FIGHTER_STATUS_KIND_THROW
+        && motion == smash::hash40("throw_b")
+        && AttackModule::is_hit_abs(boma)
+    {
+        crate::phxvec::set_joint_translate(boma, Hash40::new("throw"), 0.0, 2.0, 0.0, false, true);
+    }
+
     // ONE LINE PER GRAB saying what the engine's four throw-destination slots hold. See the note
     // on `log_throw_destinations`: four of six grabs in the 2026-10-18 capture ran
     // CATCH_WAIT -> WAIT with no THROW status anywhere, which is what `change_status(0)` looks
