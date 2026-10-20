@@ -74,6 +74,21 @@ unsafe extern "C" fn pikachu_sound_attack11(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- jab (Little Mac) : expression_attack11, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_attack11(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        camera!(agent, *MA_MSC_CMD_CAMERA_SET_UPDATE_POS, 0);
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+    frame(agent.lua_state_agent, 1.0);
+    if macros::is_excute(agent) {
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_attacks"), 0);
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohits"), 3, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+}
+
 // ---- jab 2 (Little Mac) : game_attack12 ----
 unsafe extern "C" fn pikachu_game_attack12(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 1.0);
@@ -135,6 +150,21 @@ unsafe extern "C" fn pikachu_sound_attack12(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- jab 2 (Little Mac) : expression_attack12, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_attack12(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        camera!(agent, *MA_MSC_CMD_CAMERA_SET_UPDATE_POS, *CAMERA_UPDATE_POS_XYZ);
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+    frame(agent.lua_state_agent, 1.0);
+    if macros::is_excute(agent) {
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_attacks"), 0);
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohits"), 6, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+}
+
 // ---- jab 3 (Little Mac) : game_attack13 ----
 unsafe extern "C" fn pikachu_game_attack13(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 1.0);
@@ -180,6 +210,27 @@ unsafe extern "C" fn pikachu_sound_attack13(agent: &mut L2CAgentBase) {
     if macros::is_excute(agent) {
         macros::PLAY_SEQUENCE(agent, Hash40::new("seq_pikachu_rnd_attack"));
         macros::PLAY_SE(agent, Hash40::new("se_pikachu_swing_s"));
+    }
+}
+
+// ---- jab 3 (Little Mac) : expression_attack13, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_attack13(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_L);
+    }
+    frame(agent.lua_state_agent, 2.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohits"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 4.0);
+    if macros::is_excute(agent) {
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_attacks"), 0);
+    }
+    frame(agent.lua_state_agent, 32.0);
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE_INTP, *SLOPE_STATUS_LR, 3);
     }
 }
 
@@ -330,6 +381,39 @@ unsafe extern "C" fn pikachu_sound_attack100(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- rapid jab (Little Mac) : expression_attack100, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_attack100(agent: &mut L2CAgentBase) {
+    loop {
+        if macros::is_excute(agent) {
+            ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+            slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+        }
+        frame(agent.lua_state_agent, 1.0);
+        if macros::is_excute(agent) {
+            macros::RUMBLE_HIT(agent, Hash40::new("rbkind_attackss"), 6);
+            ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohits"), 3, false, *BATTLE_OBJECT_ID_INVALID as u32);
+        }
+        frame(agent.lua_state_agent, 5.0);
+        if macros::is_excute(agent) {
+            ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohits"), 3, false, *BATTLE_OBJECT_ID_INVALID as u32);
+        }
+        frame(agent.lua_state_agent, 9.0);
+        if macros::is_excute(agent) {
+            ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohits"), 3, false, *BATTLE_OBJECT_ID_INVALID as u32);
+        }
+        frame(agent.lua_state_agent, 13.0);
+        if macros::is_excute(agent) {
+            ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohits"), 3, false, *BATTLE_OBJECT_ID_INVALID as u32);
+        }
+        frame(agent.lua_state_agent, 17.0);
+        if macros::is_excute(agent) {
+            ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohits"), 3, false, *BATTLE_OBJECT_ID_INVALID as u32);
+        }
+        macros::wait_loop_clear(agent);
+    }
+}
+
 // ---- rapid jab end (Little Mac) : game_attack100end ----
 unsafe extern "C" fn pikachu_game_attack100end(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 5.0);
@@ -362,6 +446,23 @@ unsafe extern "C" fn pikachu_sound_attack100end(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 3.0);
     if macros::is_excute(agent) {
         macros::PLAY_SE(agent, Hash40::new("se_pikachu_swing_s"));
+    }
+}
+
+// ---- rapid jab end (Little Mac) : expression_attack100end, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_attack100end(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+    frame(agent.lua_state_agent, 3.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohitm"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 5.0);
+    if macros::is_excute(agent) {
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_attackm"), 0);
     }
 }
 
@@ -456,6 +557,35 @@ unsafe extern "C" fn pikachu_sound_attackdash(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- dash attack (Mythra) : expression_attackdash, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_attackdash(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_79_slashsmall"), 0);
+    }
+    frame(agent.lua_state_agent, 2.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_dash"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 8.0);
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE_INTP, *SLOPE_STATUS_TOP, 2);
+    }
+    frame(agent.lua_state_agent, 9.0);
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE_INTP, *SLOPE_STATUS_TOP, 2, true);
+    }
+    frame(agent.lua_state_agent, 11.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohitm"), 12, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 43.0);
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE_INTP, *SLOPE_STATUS_LR, 17);
+    }
+}
+
 // ---- f-tilt (Sheik) : game_attacks3 ----
 unsafe extern "C" fn pikachu_game_attacks3(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 4.0);
@@ -495,6 +625,26 @@ unsafe extern "C" fn pikachu_sound_attacks3(agent: &mut L2CAgentBase) {
     if macros::is_excute(agent) {
         macros::PLAY_SEQUENCE(agent, Hash40::new("seq_pikachu_rnd_attack"));
         macros::PLAY_SE(agent, Hash40::new("se_pikachu_swing_s"));
+    }
+}
+
+// ---- f-tilt (Sheik) : expression_attacks3, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_attacks3(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_L);
+    }
+    frame(agent.lua_state_agent, 3.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohitm"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 5.0);
+    if macros::is_excute(agent) {
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_attackm"), 0);
+    }
+    frame(agent.lua_state_agent, 23.0);
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE_INTP, *SLOPE_STATUS_LR, 2);
     }
 }
 
@@ -554,6 +704,36 @@ unsafe extern "C" fn pikachu_sound_attackhi3(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 12.0);
     if macros::is_excute(agent) {
         macros::PLAY_SE(agent, Hash40::new("se_pikachu_special_s02_s"));
+    }
+}
+
+// ---- u-tilt (Falco) : expression_attackhi3, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_attackhi3(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        AttackModule::set_attack_reference_joint_id(agent.module_accessor, Hash40::new("handr"), AttackDirectionAxis(*ATTACK_DIRECTION_Z_MINUS), AttackDirectionAxis(*ATTACK_DIRECTION_X), AttackDirectionAxis(*ATTACK_DIRECTION_Y));
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+    frame(agent.lua_state_agent, 3.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohits"), 5, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 5.0);
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_L);
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_attackm"), 0);
+    }
+    frame(agent.lua_state_agent, 10.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohitm"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 12.0);
+    if macros::is_excute(agent) {
+        AttackModule::set_attack_reference_joint_id(agent.module_accessor, Hash40::new("handl"), AttackDirectionAxis(*ATTACK_DIRECTION_Z_MINUS), AttackDirectionAxis(*ATTACK_DIRECTION_X), AttackDirectionAxis(*ATTACK_DIRECTION_Y));
+    }
+    frame(agent.lua_state_agent, 25.0);
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE_INTP, *SLOPE_STATUS_LR, 4);
     }
 }
 
@@ -617,29 +797,60 @@ unsafe extern "C" fn pikachu_sound_attacklw3(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- d-tilt (Incineroar) : expression_attacklw3, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_attacklw3(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE_INTP, *SLOPE_STATUS_TOP, 3);
+    }
+    frame(agent.lua_state_agent, 3.0);
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE_INTP, *SLOPE_STATUS_TOP, 3, true);
+    }
+    frame(agent.lua_state_agent, 7.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohitm"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 9.0);
+    if macros::is_excute(agent) {
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_attackm"), 0);
+    }
+    frame(agent.lua_state_agent, 24.0);
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE_INTP, *SLOPE_STATUS_LR, 5);
+    }
+}
+
 pub fn install() {
     crate::charaslot::agent("pikachu")
         .game_acmd("game_attack11", pikachu_game_attack11, Default)
         .effect_acmd("effect_attack11", pikachu_effect_attack11, Default)
         .sound_acmd("sound_attack11", pikachu_sound_attack11, Default)
+        .expression_acmd("expression_attack11", pikachu_expression_attack11, Default)
         .game_acmd("game_attack12", pikachu_game_attack12, Default)
         .effect_acmd("effect_attack12", pikachu_effect_attack12, Default)
         .sound_acmd("sound_attack12", pikachu_sound_attack12, Default)
+        .expression_acmd("expression_attack12", pikachu_expression_attack12, Default)
         .game_acmd("game_attack13", pikachu_game_attack13, Default)
         .effect_acmd("effect_attack13", pikachu_effect_attack13, Default)
         .sound_acmd("sound_attack13", pikachu_sound_attack13, Default)
+        .expression_acmd("expression_attack13", pikachu_expression_attack13, Default)
         .game_acmd("game_attack100", pikachu_game_attack100, Default)
         .effect_acmd("effect_attack100", pikachu_effect_attack100, Default)
         .sound_acmd("sound_attack100", pikachu_sound_attack100, Default)
+        .expression_acmd("expression_attack100", pikachu_expression_attack100, Default)
         .game_acmd("game_attack100end", pikachu_game_attack100end, Default)
         .effect_acmd("effect_attack100end", pikachu_effect_attack100end, Default)
         .sound_acmd("sound_attack100end", pikachu_sound_attack100end, Default)
+        .expression_acmd("expression_attack100end", pikachu_expression_attack100end, Default)
         .game_acmd("game_attackdash", pikachu_game_attackdash, Default)
         .effect_acmd("effect_attackdash", pikachu_effect_attackdash, Default)
         .sound_acmd("sound_attackdash", pikachu_sound_attackdash, Default)
+        .expression_acmd("expression_attackdash", pikachu_expression_attackdash, Default)
         .game_acmd("game_attacks3", pikachu_game_attacks3, Default)
         .effect_acmd("effect_attacks3", pikachu_effect_attacks3, Default)
         .sound_acmd("sound_attacks3", pikachu_sound_attacks3, Default)
+        .expression_acmd("expression_attacks3", pikachu_expression_attacks3, Default)
         .game_acmd("game_attacks3hi", pikachu_game_attacks3, Default)
         .effect_acmd("effect_attacks3hi", pikachu_effect_attacks3, Default)
         .sound_acmd("sound_attacks3hi", pikachu_sound_attacks3, Default)
@@ -649,8 +860,10 @@ pub fn install() {
         .game_acmd("game_attackhi3", pikachu_game_attackhi3, Default)
         .effect_acmd("effect_attackhi3", pikachu_effect_attackhi3, Default)
         .sound_acmd("sound_attackhi3", pikachu_sound_attackhi3, Default)
+        .expression_acmd("expression_attackhi3", pikachu_expression_attackhi3, Default)
         .game_acmd("game_attacklw3", pikachu_game_attacklw3, Default)
         .effect_acmd("effect_attacklw3", pikachu_effect_attacklw3, Default)
         .sound_acmd("sound_attacklw3", pikachu_sound_attacklw3, Default)
+        .expression_acmd("expression_attacklw3", pikachu_expression_attacklw3, Default)
         .install();
 }

@@ -43,6 +43,12 @@ unsafe extern "C" fn pikachu_sound_escapeair(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- air dodge (Fox) : expression_escapeair, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_escapeair(agent: &mut L2CAgentBase) {
+
+}
+
 // ---- air dodge directional (Fox) : game_escapeairslide ----
 unsafe extern "C" fn pikachu_game_escapeairslide(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 14.0);
@@ -68,6 +74,12 @@ unsafe extern "C" fn pikachu_sound_escapeairslide(agent: &mut L2CAgentBase) {
     if macros::is_excute(agent) {
         macros::PLAY_SE(agent, Hash40::new("se_pikachu_escape"));
     }
+}
+
+// ---- air dodge directional (Fox) : expression_escapeairslide, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_escapeairslide(agent: &mut L2CAgentBase) {
+
 }
 
 // ---- forward roll (Fox) : game_escapef ----
@@ -110,16 +122,31 @@ unsafe extern "C" fn pikachu_sound_escapef(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- forward roll (Fox) : expression_escapef, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_escapef(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE_INTP, *SLOPE_STATUS_TOP, 6);
+    }
+    frame(agent.lua_state_agent, 20.0);
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE_INTP, *SLOPE_STATUS_LR, 3);
+    }
+}
+
 pub fn install() {
     crate::charaslot::agent("pikachu")
         .game_acmd("game_escapeair", pikachu_game_escapeair, Default)
         .effect_acmd("effect_escapeair", pikachu_effect_escapeair, Default)
         .sound_acmd("sound_escapeair", pikachu_sound_escapeair, Default)
+        .expression_acmd("expression_escapeair", pikachu_expression_escapeair, Default)
         .game_acmd("game_escapeairslide", pikachu_game_escapeairslide, Default)
         .effect_acmd("effect_escapeairslide", pikachu_effect_escapeairslide, Default)
         .sound_acmd("sound_escapeairslide", pikachu_sound_escapeairslide, Default)
+        .expression_acmd("expression_escapeairslide", pikachu_expression_escapeairslide, Default)
         .game_acmd("game_escapef", pikachu_game_escapef, Default)
         .effect_acmd("effect_escapef", pikachu_effect_escapef, Default)
         .sound_acmd("sound_escapef", pikachu_sound_escapef, Default)
+        .expression_acmd("expression_escapef", pikachu_expression_escapef, Default)
         .install();
 }

@@ -58,6 +58,17 @@ unsafe extern "C" fn pikachu_sound_landingairn(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- landing n (Byleth) : expression_landingairn, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_landingairn(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_lands"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_attackm"), 0);
+    }
+}
+
 // ---- landing f (Wolf has none) : empty override of game_landingairf ----
 unsafe extern "C" fn pikachu_game_landingairf(_agent: &mut L2CAgentBase) {}
 
@@ -83,6 +94,19 @@ unsafe extern "C" fn pikachu_sound_landingairf(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- landing f (Wolf) : expression_landingairf, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_landingairf(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE_INTP, *SLOPE_STATUS_TOP, 3);
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_lands"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 21.0);
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE_INTP, *SLOPE_STATUS_LR, 4);
+    }
+}
+
 // ---- landing b (Cloud) : effect_landingairb and sound_landingairb only (no game script) ----
 unsafe extern "C" fn pikachu_effect_landingairb(agent: &mut L2CAgentBase) {
     if macros::is_excute(agent) {
@@ -93,6 +117,15 @@ unsafe extern "C" fn pikachu_sound_landingairb(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 2.0);
     if macros::is_excute(agent) {
         macros::PLAY_LANDING_SE(agent, Hash40::new("se_pikachu_landing02"));
+    }
+}
+
+// ---- landing b (Cloud) : expression_landingairb, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_landingairb(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_lands"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
     }
 }
 
@@ -109,6 +142,15 @@ unsafe extern "C" fn pikachu_sound_landingairhi(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- landing hi (Corrin) : expression_landingairhi, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_landingairhi(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_lands"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+}
+
 // ---- landing lw (Pyra) : effect_landingairlw and sound_landingairlw only (no game script) ----
 unsafe extern "C" fn pikachu_effect_landingairlw(agent: &mut L2CAgentBase) {
     if macros::is_excute(agent) {
@@ -122,22 +164,40 @@ unsafe extern "C" fn pikachu_sound_landingairlw(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- landing lw (Pyra) : expression_landingairlw, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_landingairlw(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_TOP);
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_lands"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 27.0);
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE_INTP, *SLOPE_STATUS_LR, 10);
+    }
+}
+
 pub fn install() {
     crate::charaslot::agent("pikachu")
         .game_acmd("game_landingairn", pikachu_game_landingairn, Default)
         .effect_acmd("effect_landingairn", pikachu_effect_landingairn, Default)
         .sound_acmd("sound_landingairn", pikachu_sound_landingairn, Default)
+        .expression_acmd("expression_landingairn", pikachu_expression_landingairn, Default)
         .game_acmd("game_landingairf", pikachu_game_landingairf, Default)
         .game_acmd("game_landingairb", pikachu_game_landingairb, Default)
         .game_acmd("game_landingairhi", pikachu_game_landingairhi, Default)
         .game_acmd("game_landingairlw", pikachu_game_landingairlw, Default)
         .effect_acmd("effect_landingairf", pikachu_effect_landingairf, Default)
         .sound_acmd("sound_landingairf", pikachu_sound_landingairf, Default)
+        .expression_acmd("expression_landingairf", pikachu_expression_landingairf, Default)
         .effect_acmd("effect_landingairb", pikachu_effect_landingairb, Default)
         .sound_acmd("sound_landingairb", pikachu_sound_landingairb, Default)
+        .expression_acmd("expression_landingairb", pikachu_expression_landingairb, Default)
         .effect_acmd("effect_landingairhi", pikachu_effect_landingairhi, Default)
         .sound_acmd("sound_landingairhi", pikachu_sound_landingairhi, Default)
+        .expression_acmd("expression_landingairhi", pikachu_expression_landingairhi, Default)
         .effect_acmd("effect_landingairlw", pikachu_effect_landingairlw, Default)
         .sound_acmd("sound_landingairlw", pikachu_sound_landingairlw, Default)
+        .expression_acmd("expression_landingairlw", pikachu_expression_landingairlw, Default)
         .install();
 }

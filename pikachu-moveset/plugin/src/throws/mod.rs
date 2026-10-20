@@ -59,6 +59,18 @@ unsafe extern "C" fn pikachu_sound_catch(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- grab (Charizard) : expression_catch, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_catch(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+    frame(agent.lua_state_agent, 7.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohits"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+}
+
 // ---- dash grab (Charizard) : game_catchdash ----
 unsafe extern "C" fn pikachu_game_catchdash(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 10.0);
@@ -101,6 +113,22 @@ unsafe extern "C" fn pikachu_sound_catchdash(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- dash grab (Charizard) : expression_catchdash, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_catchdash(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_TOP);
+    }
+    frame(agent.lua_state_agent, 2.0);
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE_INTP, *SLOPE_STATUS_LR, 8);
+    }
+    frame(agent.lua_state_agent, 10.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohits"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+}
+
 // ---- pivot grab (Charizard) : game_catchturn ----
 unsafe extern "C" fn pikachu_game_catchturn(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 11.0);
@@ -136,6 +164,22 @@ unsafe extern "C" fn pikachu_sound_catchturn(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 10.0);
     if macros::is_excute(agent) {
         macros::STOP_SE(agent, Hash40::new("se_pikachu_swing_s"));
+    }
+}
+
+// ---- pivot grab (Charizard) : expression_catchturn, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_catchturn(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_TOP);
+    }
+    frame(agent.lua_state_agent, 3.0);
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE_INTP, *SLOPE_STATUS_LR, 8);
+    }
+    frame(agent.lua_state_agent, 11.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohits"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
     }
 }
 
@@ -180,6 +224,15 @@ unsafe extern "C" fn pikachu_sound_catchattack(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- pummel (Kazuya) : expression_catchattack, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_catchattack(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_80_attacks"), 0);
+    }
+}
+
 // ---- f-throw cargo grab (Donkey Kong) : game_throwf ----
 unsafe extern "C" fn pikachu_game_throwf(agent: &mut L2CAgentBase) {
     if macros::is_excute(agent) {
@@ -215,6 +268,20 @@ unsafe extern "C" fn pikachu_sound_throwf(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 14.0);
     if macros::is_excute(agent) {
         macros::PLAY_SE(agent, Hash40::new("se_common_throw_01"));
+    }
+}
+
+// ---- f-throw cargo grab (Donkey Kong) : expression_throwf, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_throwf(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+    frame(agent.lua_state_agent, 15.0);
+    if macros::is_excute(agent) {
+        macros::QUAKE(agent, *CAMERA_QUAKE_KIND_M);
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_grapple"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
     }
 }
 
@@ -268,6 +335,20 @@ unsafe extern "C" fn pikachu_sound_throwff(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- cargo throw forward (Donkey Kong) : expression_throwff, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_throwff(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+    frame(agent.lua_state_agent, 15.0);
+    if macros::is_excute(agent) {
+        macros::QUAKE(agent, *CAMERA_QUAKE_KIND_M);
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_attackm"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+}
+
 // ---- cargo throw back (Donkey Kong) : game_throwfb ----
 unsafe extern "C" fn pikachu_game_throwfb(agent: &mut L2CAgentBase) {
     if macros::is_excute(agent) {
@@ -317,6 +398,20 @@ unsafe extern "C" fn pikachu_sound_throwfb(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 16.0);
     if macros::is_excute(agent) {
         macros::PLAY_SE(agent, Hash40::new("se_common_throw_02"));
+    }
+}
+
+// ---- cargo throw back (Donkey Kong) : expression_throwfb, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_throwfb(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+    frame(agent.lua_state_agent, 16.0);
+    if macros::is_excute(agent) {
+        macros::QUAKE(agent, *CAMERA_QUAKE_KIND_M);
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_attackm"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
     }
 }
 
@@ -374,6 +469,20 @@ unsafe extern "C" fn pikachu_sound_throwfhi(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- cargo throw up (Donkey Kong) : expression_throwfhi, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_throwfhi(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+    frame(agent.lua_state_agent, 15.0);
+    if macros::is_excute(agent) {
+        macros::QUAKE(agent, *CAMERA_QUAKE_KIND_M);
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_attackm"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+}
+
 // ---- cargo throw down (Donkey Kong) : game_throwflw ----
 unsafe extern "C" fn pikachu_game_throwflw(agent: &mut L2CAgentBase) {
     if macros::is_excute(agent) {
@@ -425,6 +534,20 @@ unsafe extern "C" fn pikachu_sound_throwflw(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- cargo throw down (Donkey Kong) : expression_throwflw, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_throwflw(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+    frame(agent.lua_state_agent, 17.0);
+    if macros::is_excute(agent) {
+        macros::QUAKE(agent, *CAMERA_QUAKE_KIND_L);
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_attackm"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+}
+
 // ---- cargo carry wait (Donkey Kong) : effect_shoulderwait and sound_shoulderwait only (no game script) ----
 unsafe extern "C" fn pikachu_effect_shoulderwait(agent: &mut L2CAgentBase) {
 
@@ -440,6 +563,14 @@ unsafe extern "C" fn pikachu_sound_shoulderwait(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- cargo carry wait (Donkey Kong) : expression_shoulderwait, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_shoulderwait(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+    }
+}
+
 // ---- cargo carry turn (Donkey Kong) : effect_shoulderturn and sound_shoulderturn only (no game script) ----
 unsafe extern "C" fn pikachu_effect_shoulderturn(agent: &mut L2CAgentBase) {
 
@@ -452,6 +583,14 @@ unsafe extern "C" fn pikachu_sound_shoulderturn(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 11.0);
     if macros::is_excute(agent) {
         macros::PLAY_STEP(agent, Hash40::new("se_pikachu_step_left_m"));
+    }
+}
+
+// ---- cargo carry turn (Donkey Kong) : expression_shoulderturn, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_shoulderturn(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
     }
 }
 
@@ -474,6 +613,26 @@ unsafe extern "C" fn pikachu_sound_shoulderwalkslow(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- cargo carry walk slow (Donkey Kong) : expression_shoulderwalkslow, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_shoulderwalkslow(agent: &mut L2CAgentBase) {
+    loop {
+        if macros::is_excute(agent) {
+            ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+        }
+        frame(agent.lua_state_agent, 2.0);
+        if macros::is_excute(agent) {
+            ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_walk_hv"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+        }
+        frame(agent.lua_state_agent, 14.0);
+        if macros::is_excute(agent) {
+            ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_walk_hv"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+        }
+        agent.clear_lua_stack();
+        smash::app::sv_animcmd::wait_loop_sync_mot(agent.lua_state_agent);
+    }
+}
+
 // ---- cargo carry walk middle (Donkey Kong) : effect_shoulderwalkmiddle and sound_shoulderwalkmiddle only (no game script) ----
 unsafe extern "C" fn pikachu_effect_shoulderwalkmiddle(agent: &mut L2CAgentBase) {
 
@@ -490,6 +649,26 @@ unsafe extern "C" fn pikachu_sound_shoulderwalkmiddle(agent: &mut L2CAgentBase) 
     }
     agent.clear_lua_stack();
     smash::app::sv_animcmd::wait_loop_sync_mot(agent.lua_state_agent);
+    }
+}
+
+// ---- cargo carry walk middle (Donkey Kong) : expression_shoulderwalkmiddle, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_shoulderwalkmiddle(agent: &mut L2CAgentBase) {
+    loop {
+        if macros::is_excute(agent) {
+            ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+        }
+        frame(agent.lua_state_agent, 1.0);
+        if macros::is_excute(agent) {
+            ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_walk_hv"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+        }
+        frame(agent.lua_state_agent, 14.0);
+        if macros::is_excute(agent) {
+            ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_walk_hv"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+        }
+        agent.clear_lua_stack();
+        smash::app::sv_animcmd::wait_loop_sync_mot(agent.lua_state_agent);
     }
 }
 
@@ -512,6 +691,26 @@ unsafe extern "C" fn pikachu_sound_shoulderwalkfast(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- cargo carry walk fast (Donkey Kong) : expression_shoulderwalkfast, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_shoulderwalkfast(agent: &mut L2CAgentBase) {
+    loop {
+        if macros::is_excute(agent) {
+            ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+        }
+        frame(agent.lua_state_agent, 1.0);
+        if macros::is_excute(agent) {
+            ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_walk_hv"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+        }
+        frame(agent.lua_state_agent, 16.0);
+        if macros::is_excute(agent) {
+            ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_walk_hv"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+        }
+        agent.clear_lua_stack();
+        smash::app::sv_animcmd::wait_loop_sync_mot(agent.lua_state_agent);
+    }
+}
+
 // ---- cargo carry jump (Donkey Kong) : effect_shoulderjump and sound_shoulderjump only (no game script) ----
 unsafe extern "C" fn pikachu_effect_shoulderjump(agent: &mut L2CAgentBase) {
 
@@ -520,6 +719,15 @@ unsafe extern "C" fn pikachu_sound_shoulderjump(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 3.0);
     if macros::is_excute(agent) {
         macros::PLAY_SE(agent, Hash40::new("se_pikachu_jump01"));
+    }
+}
+
+// ---- cargo carry jump (Donkey Kong) : expression_shoulderjump, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_shoulderjump(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_jump"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
     }
 }
 
@@ -533,6 +741,16 @@ unsafe extern "C" fn pikachu_sound_shoulderlanding(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 6.0);
     if macros::is_excute(agent) {
         macros::PLAY_LANDING_SE(agent, Hash40::new("se_pikachu_landing02"));
+    }
+}
+
+// ---- cargo carry landing (Donkey Kong) : expression_shoulderlanding, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_shoulderlanding(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+        macros::QUAKE(agent, *CAMERA_QUAKE_KIND_S);
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_landl_hv"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
     }
 }
 
@@ -605,6 +823,27 @@ unsafe extern "C" fn pikachu_sound_throwb(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- b-throw (Ness) : expression_throwb, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_throwb(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+    frame(agent.lua_state_agent, 2.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_elecattack"), 24, true, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 27.0);
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE_INTP, *SLOPE_STATUS_NONE, 3);
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_attackm"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 45.0);
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE_INTP, *SLOPE_STATUS_LR, 3);
+    }
+}
+
 // ---- u-throw (Mewtwo) : game_throwhi ----
 unsafe extern "C" fn pikachu_game_throwhi(agent: &mut L2CAgentBase) {
     if macros::is_excute(agent) {
@@ -666,6 +905,27 @@ unsafe extern "C" fn pikachu_sound_throwhi(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- u-throw (Mewtwo) : expression_throwhi, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_throwhi(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+    frame(agent.lua_state_agent, 5.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_elecattacks"), 0, true, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 42.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_erase"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 43.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_attackm"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+        macros::QUAKE(agent, *CAMERA_QUAKE_KIND_M);
+    }
+}
+
 // ---- d-throw (Dr. Mario) : game_throwlw ----
 unsafe extern "C" fn pikachu_game_throwlw(agent: &mut L2CAgentBase) {
     if macros::is_excute(agent) {
@@ -720,57 +980,97 @@ unsafe extern "C" fn pikachu_sound_throwlw(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- d-throw (Dr. Mario) : expression_throwlw, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_throwlw(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+    frame(agent.lua_state_agent, 11.0);
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE_INTP, *SLOPE_STATUS_NONE, 3);
+    }
+    frame(agent.lua_state_agent, 18.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_attackm"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+        macros::QUAKE(agent, *CAMERA_QUAKE_KIND_L);
+    }
+    frame(agent.lua_state_agent, 33.0);
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE_INTP, *SLOPE_STATUS_LR, 3);
+    }
+}
+
 pub fn install() {
     crate::charaslot::agent("pikachu")
         .game_acmd("game_catch", pikachu_game_catch, Default)
         .effect_acmd("effect_catch", pikachu_effect_catch, Default)
         .sound_acmd("sound_catch", pikachu_sound_catch, Default)
+        .expression_acmd("expression_catch", pikachu_expression_catch, Default)
         .game_acmd("game_catchdash", pikachu_game_catchdash, Default)
         .effect_acmd("effect_catchdash", pikachu_effect_catchdash, Default)
         .sound_acmd("sound_catchdash", pikachu_sound_catchdash, Default)
+        .expression_acmd("expression_catchdash", pikachu_expression_catchdash, Default)
         .game_acmd("game_catchturn", pikachu_game_catchturn, Default)
         .effect_acmd("effect_catchturn", pikachu_effect_catchturn, Default)
         .sound_acmd("sound_catchturn", pikachu_sound_catchturn, Default)
+        .expression_acmd("expression_catchturn", pikachu_expression_catchturn, Default)
         .game_acmd("game_catchattack", pikachu_game_catchattack, Default)
         .effect_acmd("effect_catchattack", pikachu_effect_catchattack, Default)
         .sound_acmd("sound_catchattack", pikachu_sound_catchattack, Default)
+        .expression_acmd("expression_catchattack", pikachu_expression_catchattack, Default)
         .game_acmd("game_throwf", pikachu_game_throwf, Default)
         .effect_acmd("effect_throwf", pikachu_effect_throwf, Default)
         .sound_acmd("sound_throwf", pikachu_sound_throwf, Default)
+        .expression_acmd("expression_throwf", pikachu_expression_throwf, Default)
         .game_acmd("game_throwff", pikachu_game_throwff, Default)
         .effect_acmd("effect_throwff", pikachu_effect_throwff, Default)
         .sound_acmd("sound_throwff", pikachu_sound_throwff, Default)
+        .expression_acmd("expression_throwff", pikachu_expression_throwff, Default)
         .game_acmd("game_throwfb", pikachu_game_throwfb, Default)
         .effect_acmd("effect_throwfb", pikachu_effect_throwfb, Default)
         .sound_acmd("sound_throwfb", pikachu_sound_throwfb, Default)
+        .expression_acmd("expression_throwfb", pikachu_expression_throwfb, Default)
         .game_acmd("game_throwfhi", pikachu_game_throwfhi, Default)
         .effect_acmd("effect_throwfhi", pikachu_effect_throwfhi, Default)
         .sound_acmd("sound_throwfhi", pikachu_sound_throwfhi, Default)
+        .expression_acmd("expression_throwfhi", pikachu_expression_throwfhi, Default)
         .game_acmd("game_throwflw", pikachu_game_throwflw, Default)
         .effect_acmd("effect_throwflw", pikachu_effect_throwflw, Default)
         .sound_acmd("sound_throwflw", pikachu_sound_throwflw, Default)
+        .expression_acmd("expression_throwflw", pikachu_expression_throwflw, Default)
         .effect_acmd("effect_shoulderwait", pikachu_effect_shoulderwait, Default)
         .sound_acmd("sound_shoulderwait", pikachu_sound_shoulderwait, Default)
+        .expression_acmd("expression_shoulderwait", pikachu_expression_shoulderwait, Default)
         .effect_acmd("effect_shoulderturn", pikachu_effect_shoulderturn, Default)
         .sound_acmd("sound_shoulderturn", pikachu_sound_shoulderturn, Default)
+        .expression_acmd("expression_shoulderturn", pikachu_expression_shoulderturn, Default)
         .effect_acmd("effect_shoulderwalkslow", pikachu_effect_shoulderwalkslow, Default)
         .sound_acmd("sound_shoulderwalkslow", pikachu_sound_shoulderwalkslow, Default)
+        .expression_acmd("expression_shoulderwalkslow", pikachu_expression_shoulderwalkslow, Default)
         .effect_acmd("effect_shoulderwalkmiddle", pikachu_effect_shoulderwalkmiddle, Default)
         .sound_acmd("sound_shoulderwalkmiddle", pikachu_sound_shoulderwalkmiddle, Default)
+        .expression_acmd("expression_shoulderwalkmiddle", pikachu_expression_shoulderwalkmiddle, Default)
         .effect_acmd("effect_shoulderwalkfast", pikachu_effect_shoulderwalkfast, Default)
         .sound_acmd("sound_shoulderwalkfast", pikachu_sound_shoulderwalkfast, Default)
+        .expression_acmd("expression_shoulderwalkfast", pikachu_expression_shoulderwalkfast, Default)
         .effect_acmd("effect_shoulderjump", pikachu_effect_shoulderjump, Default)
         .sound_acmd("sound_shoulderjump", pikachu_sound_shoulderjump, Default)
+        .expression_acmd("expression_shoulderjump", pikachu_expression_shoulderjump, Default)
         .effect_acmd("effect_shoulderlanding", pikachu_effect_shoulderlanding, Default)
         .sound_acmd("sound_shoulderlanding", pikachu_sound_shoulderlanding, Default)
+        .expression_acmd("expression_shoulderlanding", pikachu_expression_shoulderlanding, Default)
         .game_acmd("game_throwb", pikachu_game_throwb, Default)
         .effect_acmd("effect_throwb", pikachu_effect_throwb, Default)
         .sound_acmd("sound_throwb", pikachu_sound_throwb, Default)
+        .expression_acmd("expression_throwb", pikachu_expression_throwb, Default)
         .game_acmd("game_throwhi", pikachu_game_throwhi, Default)
         .effect_acmd("effect_throwhi", pikachu_effect_throwhi, Default)
         .sound_acmd("sound_throwhi", pikachu_sound_throwhi, Default)
+        .expression_acmd("expression_throwhi", pikachu_expression_throwhi, Default)
         .game_acmd("game_throwlw", pikachu_game_throwlw, Default)
         .effect_acmd("effect_throwlw", pikachu_effect_throwlw, Default)
         .sound_acmd("sound_throwlw", pikachu_sound_throwlw, Default)
+        .expression_acmd("expression_throwlw", pikachu_expression_throwlw, Default)
         .install();
 }

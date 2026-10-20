@@ -94,6 +94,39 @@ unsafe extern "C" fn pikachu_sound_attackairn(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- n-air (Byleth) : expression_attackairn, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_attackairn(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+    }
+    frame(agent.lua_state_agent, 4.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohits"), 6, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 6.0);
+    if macros::is_excute(agent) {
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_attacks"), 0);
+    }
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohits"), 5, true, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    wait(agent.lua_state_agent, 7.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohits"), 5, true, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    wait(agent.lua_state_agent, 7.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohits"), 5, true, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    wait(agent.lua_state_agent, 7.0);
+    frame(agent.lua_state_agent, 28.0);
+    if macros::is_excute(agent) {
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_attackm"), 0);
+    }
+    frame(agent.lua_state_agent, 53.0);
+}
+
 // ---- f-air (Wolf) : game_attackairf ----
 unsafe extern "C" fn pikachu_game_attackairf(agent: &mut L2CAgentBase) {
     if macros::is_excute(agent) {
@@ -131,6 +164,19 @@ unsafe extern "C" fn pikachu_sound_attackairf(agent: &mut L2CAgentBase) {
     if macros::is_excute(agent) {
         macros::PLAY_SEQUENCE(agent, Hash40::new("seq_pikachu_rnd_attack"));
         macros::PLAY_SE(agent, Hash40::new("se_pikachu_attackair_f01"));
+    }
+}
+
+// ---- f-air (Wolf) : expression_attackairf, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_attackairf(agent: &mut L2CAgentBase) {
+    frame(agent.lua_state_agent, 5.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohitm"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 7.0);
+    if macros::is_excute(agent) {
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_slashm"), 0);
     }
 }
 
@@ -183,6 +229,19 @@ unsafe extern "C" fn pikachu_sound_attackairb(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- b-air (Cloud) : expression_attackairb, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_attackairb(agent: &mut L2CAgentBase) {
+    frame(agent.lua_state_agent, 9.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohitm"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 11.0);
+    if macros::is_excute(agent) {
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_slashm"), 0);
+    }
+}
+
 // ---- u-air (Corrin) : game_attackairhi ----
 unsafe extern "C" fn pikachu_game_attackairhi(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 4.0);
@@ -224,6 +283,19 @@ unsafe extern "C" fn pikachu_sound_attackairhi(agent: &mut L2CAgentBase) {
     if macros::is_excute(agent) {
         macros::PLAY_SE(agent, Hash40::new("se_pikachu_attackair_l02"));
         macros::PLAY_SEQUENCE(agent, Hash40::new("seq_pikachu_rnd_attack"));
+    }
+}
+
+// ---- u-air (Corrin) : expression_attackairhi, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_attackairhi(agent: &mut L2CAgentBase) {
+    frame(agent.lua_state_agent, 5.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohitm"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 7.0);
+    if macros::is_excute(agent) {
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_slashm"), 0);
     }
 }
 
@@ -347,22 +419,39 @@ unsafe extern "C" fn pikachu_sound_attackairlw(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- d-air (Pyra) : expression_attackairlw, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_attackairlw(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_attackl"), 7);
+    }
+    frame(agent.lua_state_agent, 12.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohitl_l"), 18, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+}
+
 pub fn install() {
     crate::charaslot::agent("pikachu")
         .game_acmd("game_attackairn", pikachu_game_attackairn, Default)
         .effect_acmd("effect_attackairn", pikachu_effect_attackairn, Default)
         .sound_acmd("sound_attackairn", pikachu_sound_attackairn, Default)
+        .expression_acmd("expression_attackairn", pikachu_expression_attackairn, Default)
         .game_acmd("game_attackairf", pikachu_game_attackairf, Default)
         .effect_acmd("effect_attackairf", pikachu_effect_attackairf, Default)
         .sound_acmd("sound_attackairf", pikachu_sound_attackairf, Default)
+        .expression_acmd("expression_attackairf", pikachu_expression_attackairf, Default)
         .game_acmd("game_attackairb", pikachu_game_attackairb, Default)
         .effect_acmd("effect_attackairb", pikachu_effect_attackairb, Default)
         .sound_acmd("sound_attackairb", pikachu_sound_attackairb, Default)
+        .expression_acmd("expression_attackairb", pikachu_expression_attackairb, Default)
         .game_acmd("game_attackairhi", pikachu_game_attackairhi, Default)
         .effect_acmd("effect_attackairhi", pikachu_effect_attackairhi, Default)
         .sound_acmd("sound_attackairhi", pikachu_sound_attackairhi, Default)
+        .expression_acmd("expression_attackairhi", pikachu_expression_attackairhi, Default)
         .game_acmd("game_attackairlw", pikachu_game_attackairlw, Default)
         .effect_acmd("effect_attackairlw", pikachu_effect_attackairlw, Default)
         .sound_acmd("sound_attackairlw", pikachu_sound_attackairlw, Default)
+        .expression_acmd("expression_attackairlw", pikachu_expression_attackairlw, Default)
         .install();
 }

@@ -73,6 +73,23 @@ unsafe extern "C" fn pikachu_sound_speciallw(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- Revenge counter (Incineroar) : expression_speciallw, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_speciallw(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+    frame(agent.lua_state_agent, 1.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_counter"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 8.0);
+    if macros::is_excute(agent) {
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_explosion"), 0);
+    }
+}
+
 // ---- Revenge counter AIR (Incineroar) : game_specialairlw ----
 unsafe extern "C" fn pikachu_game_specialairlw(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 1.0);
@@ -125,6 +142,22 @@ unsafe extern "C" fn pikachu_sound_specialairlw(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- Revenge counter AIR (Incineroar) : expression_specialairlw, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialairlw(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+    }
+    frame(agent.lua_state_agent, 1.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_counter"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 8.0);
+    if macros::is_excute(agent) {
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_explosion"), 0);
+    }
+}
+
 // ---- Revenge stance effects (Incineroar) : effect_speciallwstart only, ported by tools/port-effects.py (ADR 0007) ----
 unsafe extern "C" fn pikachu_effect_speciallwstart(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 7.0);
@@ -167,6 +200,19 @@ unsafe extern "C" fn pikachu_effect_speciallwstart(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- Revenge stance effects (Incineroar) : expression_speciallwstart, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_speciallwstart(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+    frame(agent.lua_state_agent, 8.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohits"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+}
+
 // ---- Revenge stance effects AIR (Incineroar) : effect_specialairlwstart only, ported by tools/port-effects.py (ADR 0007) ----
 unsafe extern "C" fn pikachu_effect_specialairlwstart(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 7.0);
@@ -206,6 +252,18 @@ unsafe extern "C" fn pikachu_effect_specialairlwstart(agent: &mut L2CAgentBase) 
     wait(agent.lua_state_agent, 2.0);
     if macros::is_excute(agent) {
         macros::COL_NORMAL(agent);
+    }
+}
+
+// ---- Revenge stance effects AIR (Incineroar) : expression_specialairlwstart, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialairlwstart(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+    }
+    frame(agent.lua_state_agent, 8.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohits"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
     }
 }
 
@@ -265,6 +323,24 @@ unsafe extern "C" fn pikachu_sound_speciallwturn(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- Revenge turn (Incineroar) : expression_speciallwturn, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_speciallwturn(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+    frame(agent.lua_state_agent, 1.0);
+    if macros::is_excute(agent) {
+        notify_event_msc_cmd!(agent, Hash40::new_raw(0x23c33f3bdc));
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_counter"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 8.0);
+    if macros::is_excute(agent) {
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_explosion"), 0);
+    }
+}
+
 // ---- Revenge turn AIR (Incineroar) : game_specialairlwturn ----
 unsafe extern "C" fn pikachu_game_specialairlwturn(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 1.0);
@@ -318,6 +394,23 @@ unsafe extern "C" fn pikachu_sound_specialairlwturn(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 6.0);
     if macros::is_excute(agent) {
         macros::PLAY_SEQUENCE(agent, Hash40::new("seq_pikachu_rnd_attack"));
+    }
+}
+
+// ---- Revenge turn AIR (Incineroar) : expression_specialairlwturn, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialairlwturn(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+    }
+    frame(agent.lua_state_agent, 1.0);
+    if macros::is_excute(agent) {
+        notify_event_msc_cmd!(agent, Hash40::new_raw(0x23c33f3bdc));
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_counter"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 8.0);
+    if macros::is_excute(agent) {
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_explosion"), 0);
     }
 }
 
@@ -387,6 +480,31 @@ unsafe extern "C" fn pikachu_sound_specialhi(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- up-B ground (Game & Watch) : expression_specialhi, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialhi(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        ItemModule::set_attach_item_visibility(agent.module_accessor, false, 0xff);
+    }
+    frame(agent.lua_state_agent, 2.0);
+    if macros::is_excute(agent) {
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_attacks"), 0);
+    }
+    frame(agent.lua_state_agent, 7.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_bounce"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 9.0);
+    if macros::is_excute(agent) {
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_attackm"), 0);
+    }
+    frame(agent.lua_state_agent, 14.0);
+    frame(agent.lua_state_agent, 40.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohitm"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+}
+
 // ---- up-B air (Game & Watch) : game_specialairhi ----
 unsafe extern "C" fn pikachu_game_specialairhi(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 3.0);
@@ -448,6 +566,31 @@ unsafe extern "C" fn pikachu_sound_specialairhi(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 8.0);
     if macros::is_excute(agent) {
         macros::STOP_SE(agent, Hash40::new("se_pikachu_special_h01"));
+    }
+}
+
+// ---- up-B air (Game & Watch) : expression_specialairhi, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialairhi(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        ItemModule::set_attach_item_visibility(agent.module_accessor, false, 0xff);
+    }
+    frame(agent.lua_state_agent, 2.0);
+    if macros::is_excute(agent) {
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_attacks"), 0);
+    }
+    frame(agent.lua_state_agent, 7.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_bounce"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 9.0);
+    if macros::is_excute(agent) {
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_attackm"), 0);
+    }
+    frame(agent.lua_state_agent, 14.0);
+    frame(agent.lua_state_agent, 40.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohitm"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
     }
 }
 
@@ -525,6 +668,23 @@ unsafe extern "C" fn pikachu_sound_specialsstart(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- Alolan Whip lunge (Incineroar) : expression_specialsstart, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialsstart(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+    frame(agent.lua_state_agent, 18.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_dash"), 0, true, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 32.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohitm"), 0, true, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+}
+
 // ---- Alolan Whip shoulder (Incineroar) : game_specialsshoulder ----
 unsafe extern "C" fn pikachu_game_specialsshoulder(agent: &mut L2CAgentBase) {
     if macros::is_excute(agent) {
@@ -591,6 +751,28 @@ unsafe extern "C" fn pikachu_sound_specialsshoulder(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 1.0);
     if macros::is_excute(agent) {
         macros::PLAY_SE(agent, Hash40::new("se_pikachu_special_s01"));
+    }
+}
+
+// ---- Alolan Whip shoulder (Incineroar) : expression_specialsshoulder, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialsshoulder(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        WorkModule::on_flag(agent.module_accessor, *FIGHTER_INSTANCE_WORK_ID_FLAG_BACKSHIELD_INVISIBLE);
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+    frame(agent.lua_state_agent, 10.0);
+    if macros::is_excute(agent) {
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_attackl"), 6);
+    }
+    frame(agent.lua_state_agent, 17.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohitll"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 31.0);
+    if macros::is_excute(agent) {
+        WorkModule::off_flag(agent.module_accessor, *FIGHTER_INSTANCE_WORK_ID_FLAG_BACKSHIELD_INVISIBLE);
     }
 }
 
@@ -664,6 +846,28 @@ unsafe extern "C" fn pikachu_sound_specialslariat(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- Alolan Whip lariat (Incineroar) : expression_specialslariat, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialslariat(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        WorkModule::on_flag(agent.module_accessor, *FIGHTER_INSTANCE_WORK_ID_FLAG_BACKSHIELD_INVISIBLE);
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+    frame(agent.lua_state_agent, 9.0);
+    if macros::is_excute(agent) {
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_attackll"), 0);
+    }
+    frame(agent.lua_state_agent, 31.0);
+    if macros::is_excute(agent) {
+        WorkModule::off_flag(agent.module_accessor, *FIGHTER_INSTANCE_WORK_ID_FLAG_BACKSHIELD_INVISIBLE);
+    }
+    frame(agent.lua_state_agent, 42.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohits"), 6, true, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+}
+
 // ---- Alolan Whip throw (Incineroar) : game_specialsthrow ----
 unsafe extern "C" fn pikachu_game_specialsthrow(agent: &mut L2CAgentBase) {
     if macros::is_excute(agent) {
@@ -713,6 +917,25 @@ unsafe extern "C" fn pikachu_sound_specialsthrow(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 59.0);
     if macros::is_excute(agent) {
         macros::PLAY_SE(agent, Hash40::new("se_pikachu_special_s01"));
+    }
+}
+
+// ---- Alolan Whip throw (Incineroar) : expression_specialsthrow, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialsthrow(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        WorkModule::on_flag(agent.module_accessor, *FIGHTER_INSTANCE_WORK_ID_FLAG_BACKSHIELD_INVISIBLE);
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_attacks"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 39.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_lightthrow4item"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 80.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_landl"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
     }
 }
 
@@ -771,6 +994,21 @@ unsafe extern "C" fn pikachu_effect_specialsfailure(agent: &mut L2CAgentBase) {
 unsafe extern "C" fn pikachu_sound_specialsfailure(agent: &mut L2CAgentBase) {
 }
 
+// ---- Alolan Whip whiff (Incineroar) : expression_specialsfailure, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialsfailure(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        WorkModule::on_flag(agent.module_accessor, *FIGHTER_INSTANCE_WORK_ID_FLAG_BACKSHIELD_INVISIBLE);
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_damage_lv1"), 0);
+    }
+    frame(agent.lua_state_agent, 31.0);
+    if macros::is_excute(agent) {
+        WorkModule::off_flag(agent.module_accessor, *FIGHTER_INSTANCE_WORK_ID_FLAG_BACKSHIELD_INVISIBLE);
+    }
+}
+
 // ---- Alolan Whip end (Incineroar) : game_specialsend ----
 unsafe extern "C" fn pikachu_game_specialsend(agent: &mut L2CAgentBase) {
     if macros::is_excute(agent) {
@@ -794,6 +1032,20 @@ unsafe extern "C" fn pikachu_effect_specialsend(agent: &mut L2CAgentBase) {
 
 // ---- Alolan Whip end (Incineroar) : sound_specialsend, labels through tools/sound-map.tsv ----
 unsafe extern "C" fn pikachu_sound_specialsend(agent: &mut L2CAgentBase) {
+}
+
+// ---- Alolan Whip end (Incineroar) : expression_specialsend, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialsend(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        WorkModule::on_flag(agent.module_accessor, *FIGHTER_INSTANCE_WORK_ID_FLAG_BACKSHIELD_INVISIBLE);
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+    frame(agent.lua_state_agent, 12.0);
+    if macros::is_excute(agent) {
+        WorkModule::off_flag(agent.module_accessor, *FIGHTER_INSTANCE_WORK_ID_FLAG_BACKSHIELD_INVISIBLE);
+    }
 }
 
 // ---- Alolan Whip AIR lunge (Incineroar) : game_specialairsstart ----
@@ -864,6 +1116,22 @@ unsafe extern "C" fn pikachu_sound_specialairsstart(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- Alolan Whip AIR lunge (Incineroar) : expression_specialairsstart, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialairsstart(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+    }
+    frame(agent.lua_state_agent, 16.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohits"), 0, true, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 32.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohitm"), 0, true, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+}
+
 // ---- Alolan Whip AIR shoulder (Incineroar) : game_specialairsshoulder ----
 unsafe extern "C" fn pikachu_game_specialairsshoulder(agent: &mut L2CAgentBase) {
     if macros::is_excute(agent) {
@@ -925,6 +1193,27 @@ unsafe extern "C" fn pikachu_sound_specialairsshoulder(agent: &mut L2CAgentBase)
     frame(agent.lua_state_agent, 1.0);
     if macros::is_excute(agent) {
         macros::PLAY_SE(agent, Hash40::new("se_pikachu_special_s01"));
+    }
+}
+
+// ---- Alolan Whip AIR shoulder (Incineroar) : expression_specialairsshoulder, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialairsshoulder(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        WorkModule::on_flag(agent.module_accessor, *FIGHTER_INSTANCE_WORK_ID_FLAG_BACKSHIELD_INVISIBLE);
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+    }
+    frame(agent.lua_state_agent, 10.0);
+    if macros::is_excute(agent) {
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_attackl"), 6);
+    }
+    frame(agent.lua_state_agent, 17.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohitll"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 31.0);
+    if macros::is_excute(agent) {
+        WorkModule::off_flag(agent.module_accessor, *FIGHTER_INSTANCE_WORK_ID_FLAG_BACKSHIELD_INVISIBLE);
     }
 }
 
@@ -996,6 +1285,27 @@ unsafe extern "C" fn pikachu_sound_specialairslariat(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- Alolan Whip AIR lariat (Incineroar) : expression_specialairslariat, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialairslariat(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        WorkModule::on_flag(agent.module_accessor, *FIGHTER_INSTANCE_WORK_ID_FLAG_BACKSHIELD_INVISIBLE);
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+    }
+    frame(agent.lua_state_agent, 9.0);
+    if macros::is_excute(agent) {
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_attackll"), 0);
+    }
+    frame(agent.lua_state_agent, 31.0);
+    if macros::is_excute(agent) {
+        WorkModule::off_flag(agent.module_accessor, *FIGHTER_INSTANCE_WORK_ID_FLAG_BACKSHIELD_INVISIBLE);
+    }
+    frame(agent.lua_state_agent, 42.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohits"), 6, true, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+}
+
 // ---- Alolan Whip AIR throw (Incineroar) : game_specialairsthrow ----
 unsafe extern "C" fn pikachu_game_specialairsthrow(agent: &mut L2CAgentBase) {
     if macros::is_excute(agent) {
@@ -1045,6 +1355,20 @@ unsafe extern "C" fn pikachu_sound_specialairsthrow(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 59.0);
     if macros::is_excute(agent) {
         macros::PLAY_SE(agent, Hash40::new("se_pikachu_special_s01"));
+    }
+}
+
+// ---- Alolan Whip AIR throw (Incineroar) : expression_specialairsthrow, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialairsthrow(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        WorkModule::on_flag(agent.module_accessor, *FIGHTER_INSTANCE_WORK_ID_FLAG_BACKSHIELD_INVISIBLE);
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_attacks"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 39.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_lightthrow4item"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
     }
 }
 
@@ -1098,6 +1422,20 @@ unsafe extern "C" fn pikachu_effect_specialairsfailure(agent: &mut L2CAgentBase)
 unsafe extern "C" fn pikachu_sound_specialairsfailure(agent: &mut L2CAgentBase) {
 }
 
+// ---- Alolan Whip AIR whiff (Incineroar) : expression_specialairsfailure, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialairsfailure(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        WorkModule::on_flag(agent.module_accessor, *FIGHTER_INSTANCE_WORK_ID_FLAG_BACKSHIELD_INVISIBLE);
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+        macros::RUMBLE_HIT(agent, Hash40::new("rbkind_damage_lv1"), 0);
+    }
+    frame(agent.lua_state_agent, 31.0);
+    if macros::is_excute(agent) {
+        WorkModule::off_flag(agent.module_accessor, *FIGHTER_INSTANCE_WORK_ID_FLAG_BACKSHIELD_INVISIBLE);
+    }
+}
+
 // ---- Alolan Whip AIR end (Incineroar) : game_specialairsend ----
 unsafe extern "C" fn pikachu_game_specialairsend(agent: &mut L2CAgentBase) {
     if macros::is_excute(agent) {
@@ -1121,6 +1459,19 @@ unsafe extern "C" fn pikachu_effect_specialairsend(agent: &mut L2CAgentBase) {
 
 // ---- Alolan Whip AIR end (Incineroar) : sound_specialairsend, labels through tools/sound-map.tsv ----
 unsafe extern "C" fn pikachu_sound_specialairsend(agent: &mut L2CAgentBase) {
+}
+
+// ---- Alolan Whip AIR end (Incineroar) : expression_specialairsend, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialairsend(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        WorkModule::on_flag(agent.module_accessor, *FIGHTER_INSTANCE_WORK_ID_FLAG_BACKSHIELD_INVISIBLE);
+        ItemModule::set_have_item_visibility(agent.module_accessor, false, 0);
+    }
+    frame(agent.lua_state_agent, 12.0);
+    if macros::is_excute(agent) {
+        WorkModule::off_flag(agent.module_accessor, *FIGHTER_INSTANCE_WORK_ID_FLAG_BACKSHIELD_INVISIBLE);
+    }
 }
 
 // ---- Ptooie start (Piranha Plant) : game_specialnstart ----
@@ -1158,6 +1509,18 @@ unsafe extern "C" fn pikachu_sound_specialnstart(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- Ptooie start (Piranha Plant) : expression_specialnstart, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialnstart(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+    frame(agent.lua_state_agent, 11.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_attacks"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+}
+
 // ---- Ptooie blow (Piranha Plant) : effect_specialnblow and sound_specialnblow only (no game script) ----
 unsafe extern "C" fn pikachu_effect_specialnblow(agent: &mut L2CAgentBase) {
     if macros::is_excute(agent) {
@@ -1171,6 +1534,25 @@ unsafe extern "C" fn pikachu_effect_specialnblow(agent: &mut L2CAgentBase) {
     wait(agent.lua_state_agent, 5.0);
 }
 unsafe extern "C" fn pikachu_sound_specialnblow(agent: &mut L2CAgentBase) {
+}
+
+// ---- Ptooie blow (Piranha Plant) : expression_specialnblow, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialnblow(agent: &mut L2CAgentBase) {
+    loop {
+        if macros::is_excute(agent) {
+            slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+        }
+        frame(agent.lua_state_agent, 1.0);
+        for _ in 0..9 {
+            if macros::is_excute(agent) {
+                ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_elecattacks"), 0, true, *BATTLE_OBJECT_ID_INVALID as u32);
+            }
+            wait(agent.lua_state_agent, 14.0);
+        }
+        agent.clear_lua_stack();
+        smash::app::sv_animcmd::wait_loop_sync_mot(agent.lua_state_agent);
+    }
 }
 
 // ---- Ptooie wait (Piranha Plant) : game_specialnwait ----
@@ -1194,6 +1576,12 @@ unsafe extern "C" fn pikachu_effect_specialnwait(agent: &mut L2CAgentBase) {
 unsafe extern "C" fn pikachu_sound_specialnwait(agent: &mut L2CAgentBase) {
 }
 
+// ---- Ptooie wait (Piranha Plant) : expression_specialnwait, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialnwait(agent: &mut L2CAgentBase) {
+
+}
+
 // ---- Ptooie shoot f (Piranha Plant) : effect_specialnshootf and sound_specialnshootf only (no game script) ----
 unsafe extern "C" fn pikachu_effect_specialnshootf(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 12.0);
@@ -1212,6 +1600,18 @@ unsafe extern "C" fn pikachu_sound_specialnshootf(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- Ptooie shoot f (Piranha Plant) : expression_specialnshootf, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialnshootf(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+    frame(agent.lua_state_agent, 13.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_attacks"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+}
+
 // ---- Ptooie shoot b (Piranha Plant) : effect_specialnshootb and sound_specialnshootb only (no game script) ----
 unsafe extern "C" fn pikachu_effect_specialnshootb(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 12.0);
@@ -1227,6 +1627,18 @@ unsafe extern "C" fn pikachu_sound_specialnshootb(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 6.0);
     if macros::is_excute(agent) {
         macros::PLAY_SE(agent, Hash40::new("se_pikachu_special_n02"));
+    }
+}
+
+// ---- Ptooie shoot b (Piranha Plant) : expression_specialnshootb, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialnshootb(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+    frame(agent.lua_state_agent, 13.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_attacks"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
     }
 }
 
@@ -1261,6 +1673,18 @@ unsafe extern "C" fn pikachu_sound_specialnend(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- Ptooie end (Piranha Plant) : expression_specialnend, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialnend(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+    frame(agent.lua_state_agent, 3.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_attacks"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+}
+
 // ---- Ptooie failure (Piranha Plant) : effect_specialnfailure and sound_specialnfailure only (no game script) ----
 unsafe extern "C" fn pikachu_effect_specialnfailure(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 22.0);
@@ -1272,6 +1696,22 @@ unsafe extern "C" fn pikachu_sound_specialnfailure(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 7.0);
     if macros::is_excute(agent) {
         macros::PLAY_SE(agent, Hash40::new("se_pikachu_special_n01"));
+    }
+}
+
+// ---- Ptooie failure (Piranha Plant) : expression_specialnfailure, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialnfailure(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        slope!(agent, *MA_MSC_CMD_SLOPE_SLOPE, *SLOPE_STATUS_LR);
+    }
+    frame(agent.lua_state_agent, 20.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohits"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 44.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohits"), 4, false, *BATTLE_OBJECT_ID_INVALID as u32);
     }
 }
 
@@ -1306,6 +1746,15 @@ unsafe extern "C" fn pikachu_sound_specialairnstart(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- Ptooie AIR start (Piranha Plant) : expression_specialairnstart, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialairnstart(agent: &mut L2CAgentBase) {
+    frame(agent.lua_state_agent, 11.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_attacks"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+}
+
 // ---- Ptooie AIR blow (Piranha Plant) : effect_specialairnblow and sound_specialairnblow only (no game script) ----
 unsafe extern "C" fn pikachu_effect_specialairnblow(agent: &mut L2CAgentBase) {
     if macros::is_excute(agent) {
@@ -1314,6 +1763,22 @@ unsafe extern "C" fn pikachu_effect_specialairnblow(agent: &mut L2CAgentBase) {
     }
 }
 unsafe extern "C" fn pikachu_sound_specialairnblow(agent: &mut L2CAgentBase) {
+}
+
+// ---- Ptooie AIR blow (Piranha Plant) : expression_specialairnblow, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialairnblow(agent: &mut L2CAgentBase) {
+    loop {
+        frame(agent.lua_state_agent, 1.0);
+        for _ in 0..9 {
+            if macros::is_excute(agent) {
+                ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_elecattacks"), 0, true, *BATTLE_OBJECT_ID_INVALID as u32);
+            }
+            wait(agent.lua_state_agent, 14.0);
+        }
+        agent.clear_lua_stack();
+        smash::app::sv_animcmd::wait_loop_sync_mot(agent.lua_state_agent);
+    }
 }
 
 // ---- Ptooie AIR wait (Piranha Plant) : game_specialairnwait ----
@@ -1337,6 +1802,12 @@ unsafe extern "C" fn pikachu_effect_specialairnwait(agent: &mut L2CAgentBase) {
 unsafe extern "C" fn pikachu_sound_specialairnwait(agent: &mut L2CAgentBase) {
 }
 
+// ---- Ptooie AIR wait (Piranha Plant) : expression_specialairnwait, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialairnwait(agent: &mut L2CAgentBase) {
+
+}
+
 // ---- Ptooie AIR shoot f (Piranha Plant) : effect_specialairnshootf and sound_specialairnshootf only (no game script) ----
 unsafe extern "C" fn pikachu_effect_specialairnshootf(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 14.0);
@@ -1351,6 +1822,15 @@ unsafe extern "C" fn pikachu_sound_specialairnshootf(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- Ptooie AIR shoot f (Piranha Plant) : expression_specialairnshootf, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialairnshootf(agent: &mut L2CAgentBase) {
+    frame(agent.lua_state_agent, 13.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_attacks"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+}
+
 // ---- Ptooie AIR shoot b (Piranha Plant) : effect_specialairnshootb and sound_specialairnshootb only (no game script) ----
 unsafe extern "C" fn pikachu_effect_specialairnshootb(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 14.0);
@@ -1362,6 +1842,15 @@ unsafe extern "C" fn pikachu_sound_specialairnshootb(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 6.0);
     if macros::is_excute(agent) {
         macros::PLAY_SE(agent, Hash40::new("se_pikachu_special_n02"));
+    }
+}
+
+// ---- Ptooie AIR shoot b (Piranha Plant) : expression_specialairnshootb, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialairnshootb(agent: &mut L2CAgentBase) {
+    frame(agent.lua_state_agent, 13.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_attacks"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
     }
 }
 
@@ -1391,6 +1880,15 @@ unsafe extern "C" fn pikachu_sound_specialairnend(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- Ptooie AIR end (Piranha Plant) : expression_specialairnend, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialairnend(agent: &mut L2CAgentBase) {
+    frame(agent.lua_state_agent, 3.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_attacks"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+}
+
 // ---- Ptooie AIR failure (Piranha Plant) : effect_specialairnfailure and sound_specialairnfailure only (no game script) ----
 unsafe extern "C" fn pikachu_effect_specialairnfailure(agent: &mut L2CAgentBase) {
     frame(agent.lua_state_agent, 22.0);
@@ -1402,6 +1900,19 @@ unsafe extern "C" fn pikachu_sound_specialairnfailure(agent: &mut L2CAgentBase) 
     frame(agent.lua_state_agent, 7.0);
     if macros::is_excute(agent) {
         macros::PLAY_SE(agent, Hash40::new("se_pikachu_special_n01"));
+    }
+}
+
+// ---- Ptooie AIR failure (Piranha Plant) : expression_specialairnfailure, ported by tools/port-expressions.py ----
+#[allow(unused_variables)]
+unsafe extern "C" fn pikachu_expression_specialairnfailure(agent: &mut L2CAgentBase) {
+    frame(agent.lua_state_agent, 20.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohits"), 0, false, *BATTLE_OBJECT_ID_INVALID as u32);
+    }
+    frame(agent.lua_state_agent, 44.0);
+    if macros::is_excute(agent) {
+        ControlModule::set_rumble(agent.module_accessor, Hash40::new("rbkind_nohits"), 4, false, *BATTLE_OBJECT_ID_INVALID as u32);
     }
 }
 
@@ -1462,93 +1973,127 @@ pub fn install() {
         .game_acmd("game_speciallw", pikachu_game_speciallw, Default)
         .effect_acmd("effect_speciallw", pikachu_effect_speciallw, Default)
         .sound_acmd("sound_speciallw", pikachu_sound_speciallw, Default)
+        .expression_acmd("expression_speciallw", pikachu_expression_speciallw, Default)
         .game_acmd("game_specialairlw", pikachu_game_specialairlw, Default)
         .effect_acmd("effect_specialairlw", pikachu_effect_specialairlw, Default)
         .sound_acmd("sound_specialairlw", pikachu_sound_specialairlw, Default)
+        .expression_acmd("expression_specialairlw", pikachu_expression_specialairlw, Default)
         .effect_acmd("effect_speciallwstart", pikachu_effect_speciallwstart, Default)
+        .expression_acmd("expression_speciallwstart", pikachu_expression_speciallwstart, Default)
         .effect_acmd("effect_specialairlwstart", pikachu_effect_specialairlwstart, Default)
+        .expression_acmd("expression_specialairlwstart", pikachu_expression_specialairlwstart, Default)
         .game_acmd("game_speciallwturn", pikachu_game_speciallwturn, Default)
         .effect_acmd("effect_speciallwturn", pikachu_effect_speciallwturn, Default)
         .sound_acmd("sound_speciallwturn", pikachu_sound_speciallwturn, Default)
+        .expression_acmd("expression_speciallwturn", pikachu_expression_speciallwturn, Default)
         .game_acmd("game_specialairlwturn", pikachu_game_specialairlwturn, Default)
         .effect_acmd("effect_specialairlwturn", pikachu_effect_specialairlwturn, Default)
         .sound_acmd("sound_specialairlwturn", pikachu_sound_specialairlwturn, Default)
+        .expression_acmd("expression_specialairlwturn", pikachu_expression_specialairlwturn, Default)
         .game_acmd("game_specialhi", pikachu_game_specialhi, Default)
         .effect_acmd("effect_specialhi", pikachu_effect_specialhi, Default)
         .sound_acmd("sound_specialhi", pikachu_sound_specialhi, Default)
+        .expression_acmd("expression_specialhi", pikachu_expression_specialhi, Default)
         .game_acmd("game_specialairhi", pikachu_game_specialairhi, Default)
         .effect_acmd("effect_specialairhi", pikachu_effect_specialairhi, Default)
         .sound_acmd("sound_specialairhi", pikachu_sound_specialairhi, Default)
+        .expression_acmd("expression_specialairhi", pikachu_expression_specialairhi, Default)
         .game_acmd("game_specialsstart", pikachu_game_specialsstart, Default)
         .effect_acmd("effect_specialsstart", pikachu_effect_specialsstart, Default)
         .sound_acmd("sound_specialsstart", pikachu_sound_specialsstart, Default)
+        .expression_acmd("expression_specialsstart", pikachu_expression_specialsstart, Default)
         .game_acmd("game_specialsshoulder", pikachu_game_specialsshoulder, Default)
         .effect_acmd("effect_specialsshoulder", pikachu_effect_specialsshoulder, Default)
         .sound_acmd("sound_specialsshoulder", pikachu_sound_specialsshoulder, Default)
+        .expression_acmd("expression_specialsshoulder", pikachu_expression_specialsshoulder, Default)
         .game_acmd("game_specialslariat", pikachu_game_specialslariat, Default)
         .effect_acmd("effect_specialslariat", pikachu_effect_specialslariat, Default)
         .sound_acmd("sound_specialslariat", pikachu_sound_specialslariat, Default)
+        .expression_acmd("expression_specialslariat", pikachu_expression_specialslariat, Default)
         .game_acmd("game_specialsthrow", pikachu_game_specialsthrow, Default)
         .effect_acmd("effect_specialsthrow", pikachu_effect_specialsthrow, Default)
         .sound_acmd("sound_specialsthrow", pikachu_sound_specialsthrow, Default)
+        .expression_acmd("expression_specialsthrow", pikachu_expression_specialsthrow, Default)
         .game_acmd("game_specialsfailure", pikachu_game_specialsfailure, Default)
         .effect_acmd("effect_specialsfailure", pikachu_effect_specialsfailure, Default)
         .sound_acmd("sound_specialsfailure", pikachu_sound_specialsfailure, Default)
+        .expression_acmd("expression_specialsfailure", pikachu_expression_specialsfailure, Default)
         .game_acmd("game_specialsend", pikachu_game_specialsend, Default)
         .effect_acmd("effect_specialsend", pikachu_effect_specialsend, Default)
         .sound_acmd("sound_specialsend", pikachu_sound_specialsend, Default)
+        .expression_acmd("expression_specialsend", pikachu_expression_specialsend, Default)
         .game_acmd("game_specialairsstart", pikachu_game_specialairsstart, Default)
         .effect_acmd("effect_specialairsstart", pikachu_effect_specialairsstart, Default)
         .sound_acmd("sound_specialairsstart", pikachu_sound_specialairsstart, Default)
+        .expression_acmd("expression_specialairsstart", pikachu_expression_specialairsstart, Default)
         .game_acmd("game_specialairsshoulder", pikachu_game_specialairsshoulder, Default)
         .effect_acmd("effect_specialairsshoulder", pikachu_effect_specialairsshoulder, Default)
         .sound_acmd("sound_specialairsshoulder", pikachu_sound_specialairsshoulder, Default)
+        .expression_acmd("expression_specialairsshoulder", pikachu_expression_specialairsshoulder, Default)
         .game_acmd("game_specialairslariat", pikachu_game_specialairslariat, Default)
         .effect_acmd("effect_specialairslariat", pikachu_effect_specialairslariat, Default)
         .sound_acmd("sound_specialairslariat", pikachu_sound_specialairslariat, Default)
+        .expression_acmd("expression_specialairslariat", pikachu_expression_specialairslariat, Default)
         .game_acmd("game_specialairsthrow", pikachu_game_specialairsthrow, Default)
         .effect_acmd("effect_specialairsthrow", pikachu_effect_specialairsthrow, Default)
         .sound_acmd("sound_specialairsthrow", pikachu_sound_specialairsthrow, Default)
+        .expression_acmd("expression_specialairsthrow", pikachu_expression_specialairsthrow, Default)
         .game_acmd("game_specialairsfailure", pikachu_game_specialairsfailure, Default)
         .effect_acmd("effect_specialairsfailure", pikachu_effect_specialairsfailure, Default)
         .sound_acmd("sound_specialairsfailure", pikachu_sound_specialairsfailure, Default)
+        .expression_acmd("expression_specialairsfailure", pikachu_expression_specialairsfailure, Default)
         .game_acmd("game_specialairsend", pikachu_game_specialairsend, Default)
         .effect_acmd("effect_specialairsend", pikachu_effect_specialairsend, Default)
         .sound_acmd("sound_specialairsend", pikachu_sound_specialairsend, Default)
+        .expression_acmd("expression_specialairsend", pikachu_expression_specialairsend, Default)
         .game_acmd("game_specialnstart", pikachu_game_specialnstart, Default)
         .effect_acmd("effect_specialnstart", pikachu_effect_specialnstart, Default)
         .sound_acmd("sound_specialnstart", pikachu_sound_specialnstart, Default)
+        .expression_acmd("expression_specialnstart", pikachu_expression_specialnstart, Default)
         .effect_acmd("effect_specialnblow", pikachu_effect_specialnblow, Default)
         .sound_acmd("sound_specialnblow", pikachu_sound_specialnblow, Default)
+        .expression_acmd("expression_specialnblow", pikachu_expression_specialnblow, Default)
         .game_acmd("game_specialnwait", pikachu_game_specialnwait, Default)
         .effect_acmd("effect_specialnwait", pikachu_effect_specialnwait, Default)
         .sound_acmd("sound_specialnwait", pikachu_sound_specialnwait, Default)
+        .expression_acmd("expression_specialnwait", pikachu_expression_specialnwait, Default)
         .effect_acmd("effect_specialnshootf", pikachu_effect_specialnshootf, Default)
         .sound_acmd("sound_specialnshootf", pikachu_sound_specialnshootf, Default)
+        .expression_acmd("expression_specialnshootf", pikachu_expression_specialnshootf, Default)
         .effect_acmd("effect_specialnshootb", pikachu_effect_specialnshootb, Default)
         .sound_acmd("sound_specialnshootb", pikachu_sound_specialnshootb, Default)
+        .expression_acmd("expression_specialnshootb", pikachu_expression_specialnshootb, Default)
         .game_acmd("game_specialnend", pikachu_game_specialnend, Default)
         .effect_acmd("effect_specialnend", pikachu_effect_specialnend, Default)
         .sound_acmd("sound_specialnend", pikachu_sound_specialnend, Default)
+        .expression_acmd("expression_specialnend", pikachu_expression_specialnend, Default)
         .effect_acmd("effect_specialnfailure", pikachu_effect_specialnfailure, Default)
         .sound_acmd("sound_specialnfailure", pikachu_sound_specialnfailure, Default)
+        .expression_acmd("expression_specialnfailure", pikachu_expression_specialnfailure, Default)
         .game_acmd("game_specialairnstart", pikachu_game_specialairnstart, Default)
         .effect_acmd("effect_specialairnstart", pikachu_effect_specialairnstart, Default)
         .sound_acmd("sound_specialairnstart", pikachu_sound_specialairnstart, Default)
+        .expression_acmd("expression_specialairnstart", pikachu_expression_specialairnstart, Default)
         .effect_acmd("effect_specialairnblow", pikachu_effect_specialairnblow, Default)
         .sound_acmd("sound_specialairnblow", pikachu_sound_specialairnblow, Default)
+        .expression_acmd("expression_specialairnblow", pikachu_expression_specialairnblow, Default)
         .game_acmd("game_specialairnwait", pikachu_game_specialairnwait, Default)
         .effect_acmd("effect_specialairnwait", pikachu_effect_specialairnwait, Default)
         .sound_acmd("sound_specialairnwait", pikachu_sound_specialairnwait, Default)
+        .expression_acmd("expression_specialairnwait", pikachu_expression_specialairnwait, Default)
         .effect_acmd("effect_specialairnshootf", pikachu_effect_specialairnshootf, Default)
         .sound_acmd("sound_specialairnshootf", pikachu_sound_specialairnshootf, Default)
+        .expression_acmd("expression_specialairnshootf", pikachu_expression_specialairnshootf, Default)
         .effect_acmd("effect_specialairnshootb", pikachu_effect_specialairnshootb, Default)
         .sound_acmd("sound_specialairnshootb", pikachu_sound_specialairnshootb, Default)
+        .expression_acmd("expression_specialairnshootb", pikachu_expression_specialairnshootb, Default)
         .game_acmd("game_specialairnend", pikachu_game_specialairnend, Default)
         .effect_acmd("effect_specialairnend", pikachu_effect_specialairnend, Default)
         .sound_acmd("sound_specialairnend", pikachu_sound_specialairnend, Default)
+        .expression_acmd("expression_specialairnend", pikachu_expression_specialairnend, Default)
         .effect_acmd("effect_specialairnfailure", pikachu_effect_specialairnfailure, Default)
         .sound_acmd("sound_specialairnfailure", pikachu_sound_specialairnfailure, Default)
+        .expression_acmd("expression_specialairnfailure", pikachu_expression_specialairnfailure, Default)
         .game_acmd("game_specials", pikachu_game_specials, Default)
         .effect_acmd("effect_specials", pikachu_effect_specials, Default)
         .game_acmd("game_specialshold", pikachu_game_specialshold, Default)

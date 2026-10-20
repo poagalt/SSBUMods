@@ -296,6 +296,23 @@ air dodge directional (Fox)|fox|EscapeAirSlide|escapeairslide
 forward roll (Fox)|fox|EscapeF|escapef
 "
 
+# THE FOURTH SCRIPT A MOTION NAMES. Until 2026-10-20 no expression_ script was ported, so every
+# borrowed move ran PIKACHU'S -- his rumble, his slope, his camera, and no reference joint for the
+# donor's hitboxes (deep per-move audit). tools/port-expressions.py says what it keeps and drops;
+# a donor with no expression_ for the motion gets an empty one, which is what the donor runs.
+emit_expression() {
+    local file="$1" src="$2" fname="$3" slot="$4"
+    local lf=""
+    case " $LOOP_SCRIPTS " in *" $fname "*) lf="--loop clear" ;; esac
+    case " $SOUND_LOOPS " in *" $fname "*) lf="--loop sync" ;; esac
+    echo "// ---- $slot : expression_$fname, ported by tools/port-expressions.py ----" >> "$file"
+    echo "#[allow(unused_variables)]" >> "$file"
+    echo "unsafe extern \"C\" fn pikachu_expression_$fname(agent: &mut L2CAgentBase) {" >> "$file"
+    "$PY_BIN" "$ROOT/tools/port-expressions.py" "$src" "expression_$fname" $lf --report "$EXPR_REPORT" >> "$file" 2>/dev/null
+    echo "}" >> "$file"
+    echo "" >> "$file"
+}
+
 emit_module() {
     local modname="$1" spec="$2"
     local file="$OUT/$modname/mod.rs"
@@ -347,7 +364,9 @@ emit_module() {
                 "$PY_BIN" "$ROOT/tools/port-effects.py" "$fxsrc" "effect_$fname" --report "$EFFECT_REPORT" >> "$file" 2>/dev/null
                 echo "}" >> "$file"
                 echo "" >> "$file"
+                emit_expression "$file" "$fxsrc" "$fname" "$slot"
                 installs="$installs        .effect_acmd(\"effect_$fname\", pikachu_effect_$fname, Default)
+        .expression_acmd(\"expression_$fname\", pikachu_expression_$fname, Default)
 "
                 continue
                 ;;
@@ -370,8 +389,10 @@ emit_module() {
                     -v fname="$fname" -f "$ROOT/tools/extract-sounds.awk" "$fxsrc" >> "$file" 2>> "$SOUND_REPORT"
                 echo "}" >> "$file"
                 echo "" >> "$file"
+                emit_expression "$file" "$fxsrc" "$fname" "$slot"
                 installs="$installs        .effect_acmd(\"effect_$fname\", pikachu_effect_$fname, Default)
         .sound_acmd(\"sound_$fname\", pikachu_sound_$fname, Default)
+        .expression_acmd(\"expression_$fname\", pikachu_expression_$fname, Default)
 "
                 continue
                 ;;
@@ -478,6 +499,9 @@ emit_module() {
         echo "}" >> "$file"
         echo "" >> "$file"
         installs="$installs        .sound_acmd(\"sound_$fname\", pikachu_sound_$fname, Default)\n"
+
+        emit_expression "$file" "$src" "$fname" "$slot"
+        installs="$installs        .expression_acmd(\"expression_$fname\", pikachu_expression_$fname, Default)\n"
     done <<< "$spec"
 
     {
@@ -495,6 +519,8 @@ emit_module() {
 SOUND_REPORT=$(mktemp)
 # Statements tools/port-effects.py could not port. Anything here fails the generator.
 EFFECT_REPORT=$(mktemp)
+# Statements tools/port-expressions.py could not port. Same rule.
+EXPR_REPORT=$(mktemp)
 PY_BIN=""
 for c in py python3 python; do command -v "$c" >/dev/null 2>&1 && { PY_BIN="$c"; break; }; done
 [ -n "$PY_BIN" ] || { echo "FAILED: no python on PATH for tools/port-effects.py" >&2; exit 1; }
@@ -519,6 +545,15 @@ if [ -s "$EFFECT_REPORT" ]; then
 fi
 rm -f "$EFFECT_REPORT"
 echo "  effect scripts: every statement ported by tools/port-effects.py"
+
+if [ -s "$EXPR_REPORT" ]; then
+    echo "FAILED: ported expression scripts hit statements tools/port-expressions.py does not handle:" >&2
+    sed 's/^/    /' "$EXPR_REPORT" >&2
+    rm -f "$EXPR_REPORT" "$SOUND_REPORT"
+    exit 1
+fi
+rm -f "$EXPR_REPORT"
+echo "  expression scripts: every statement ported by tools/port-expressions.py"
 
 if [ -s "$SOUND_REPORT" ]; then
     echo "FAILED: ported sound scripts use labels tools/sound-map.tsv does not map:" >&2
