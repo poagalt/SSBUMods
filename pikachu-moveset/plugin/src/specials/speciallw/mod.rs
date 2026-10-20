@@ -17,25 +17,10 @@
 //   special_lw_revenge_cancel_percent      = 36     damage taken that DESTROYS a stored boost
 // so rate = min(1 + 0.5 + 0.075 * countered_damage, 3.0), which for a 10% hit gives 2.25x.
 //
-// AND THE RULES ARE THE GAME'S OWN TOO, checked against SmashWiki's Revenge and Incineroar
-// down-special pages rather than guessed:
-//
-//   * the boost is CONSUMED when Incineroar lands an attack -- it is a next-hit buff, not a
-//     60-second aura. Playtest caught the difference: "revenge appears to have permanently stored
-//     the extra damage rather than using it up on the next move". 60 seconds is only the ceiling
-//     on an unused boost.
-//   * counters STACK. A second counter with a boost already up adds to it rather than replacing
-//     it, still capped at 3.0.
-//   * cancel_percent is a LOSS condition on the STORED boost -- take 36% while holding one and it
-//     is gone. It was previously read as a per-hit ceiling on whether the counter fires at all,
-//     which is a different rule, and it also left the window stuck open when a big hit landed.
-//   * being thrown loses the boost.
-//   * the counterattack itself does NOT consume the boost. It belongs to the Revenge move; the
-//     buff is for the attack after it.
-//
-// The one documented rule not reproduced: SmashWiki says the boost "decreases if Incineroar uses
-// attacks that miss". Whiff detection is not something a plugin frame hook can do with any
-// confidence, and getting it wrong would silently drain a boost that should still be there.
+// AND THE RULES ARE HIS CODE'S, read out of FighterSpecializer_Gaogaen on 2026-10-20 -- they were
+// SmashWiki's before that, which had them right in outline and wrong on the whip. When the boost is
+// applied, spent, charged for a whiff and lost is in the section "THE BOOST, AS
+// FighterSpecializer_Gaogaen KEEPS IT" below, with the native address of every rule.
 //
 // COUNTER WINDOW TIMING IS EXACT, and worth writing down because it looks wrong. The stance ACMD
 // opens the window on script frame 8 and closes it on 28, while Ultimate Frame Data lists the
@@ -74,7 +59,7 @@ const HIT_DAMAGE_MUL: f32 = 0.4;
 const CANCEL_PERCENT: f32 = 36.0;
 // `special_lw_revenge_time` is 60 and the label set includes `revenge_second`, so it is read as
 // seconds. This is the ceiling on an UNUSED boost; landing an attack ends it far sooner.
-const REVENGE_TIME_FRAMES: i32 = 60 * 60;
+const REVENGE_TIME_SECONDS: f32 = 60.0;
 /// Real frames the counter stays live once opened. Belt to the ACMD's braces: if the stance is
 /// interrupted before its frame-28 close_window, the window used to stay open indefinitely and a
 /// hit long afterwards would still counter.
@@ -110,11 +95,14 @@ const AIR_HIT_ACCEL_Y: f32 = 0.02;
 // the hash40 it passes to `get_param_float` against ParamLabels. It is the airborne stance own
 // downward accel, applied to the MOTION energy alongside them.
 //
-// NOT MODELLED: special_lw_revenge_shield_damage_mul special_lw_revenge_rate_correct_max
-// NOT MODELLED: special_lw_revenge_rate_max_team
-//   Revenge also builds from shield damage at 0.2x, the stored rate has a separate correction
-//   ceiling, and team battles cap it at 1.5 instead of 3.0. The shield case is real behaviour and
-//   worth adding; the team cap only matters in a mode this mod is not aimed at.
+// MODELLED NOW: special_lw_revenge_rate_correct_max special_lw_revenge_rate_max_team
+//   Both are in the counter's own formula (0xab9ed0): each counter adds (base_add + attack_mul_add
+//   * raw damage) scaled by 1 - (1 - correct_max) * (rate - 1) / (rate_max - 1), and a teammate's
+//   hit caps the rate at max_team. See RATE_CORRECT_MAX and RATE_MAX_TEAM.
+//
+// NOT MODELLED: special_lw_revenge_shield_damage_mul
+//   0.2. Nothing reads it by hash -- not his slots, not his status scripts -- so its reader takes it
+//   off the compiled param object by offset and has not been found. Not ported until it is.
 //
 // MODELLED NOW: special_lw_revenge_emmisive_scale_min special_lw_revenge_emmisive_scale_max
 //   These were listed here as not modelled because the two values were known and the MAPPING was
@@ -128,10 +116,10 @@ const AIR_HIT_ACCEL_Y: f32 = 0.02;
 // NOT MODELLED: special_lw_revenge_pitch_max_rate
 //   The voice pitch scales with the stored rate and would need his voice, which is not shipped.
 //
-// NOT MODELLED: critical_frame critical_slow_rate critical_zoom_rate critical_zoom_in_frame
-// NOT MODELLED: critical_camera_offset_x critical_camera_offset_y critical_1_on_1
-//   The KO cinematic on a Revenge-boosted finish. Pure presentation, and it belongs with the rest
-//   of the visual layer that is deferred by design.
+// MODELLED NOW: critical_frame critical_slow_rate critical_zoom_rate critical_zoom_in_frame
+// MODELLED NOW: critical_camera_offset_x critical_camera_offset_y critical_1_on_1
+//   The critical-hit zoom on a boosted smash attack or lariat, in src/critical.rs (46, 4, 4, 2, 12
+//   and 0.8, 0, 1) and src/specials/whip/hit.rs.
 
 // The counter window is opened and closed by the hand-written stance ACMD in ../acmd_speciallw,
 // at the SCRIPT frames Incineroar uses (8 and 28).
@@ -179,104 +167,348 @@ const HIT_STOP_MUL: f32 = 1.5;
 // engine, which already knows the attack that hit and computes the pause for both fighters.
 
 
-/// The stored multiplier after countering an attack that dealt `d`.
-///
-/// BOTH FORMULAS ARE THE GAME'S, TRANSCRIBED. SmashWiki's Revenge article -- kept verbatim at
-/// vendor/smashwiki/revenge.wikitext so this can be re-checked without a network -- gives them
-/// explicitly, and they are not what this file had:
-///
-///     first counter    0.075 * d + 1.5
-///     with m stored    m + (d * 0.075 + 0.5) * (1 - 0.25 * (m - 1))
-///
-/// capped at 3x, which a single attack reaches at 20% damage. `d` is the attack's FULL damage,
-/// "ignoring the 0.4x multiplier for Incineroar's damage taken".
-///
-/// The old code was `m + 0.5 + 0.075 * d` for both cases. That is right for the first counter
-/// (m starts at 1.0, giving 1.5 + 0.075d) and wrong for every one after it: the real stacking
-/// formula DAMPS each addition by how much boost is already stored, so a second counter adds less
-/// than the first. Without the damping two small counters overshot, and the article's own worked
-/// example -- three 5% attacks giving 1.875x, 2.5586x, then the 3x cap -- is the test case.
-///
-/// This also fixes a subtler thing: the minimum boost is 1.5x, always. The additive version could
-/// produce less than that if RATE had somehow been left below 1.0.
+// ---- THE BOOST, AS FighterSpecializer_Gaogaen KEEPS IT (13.0.5 main, read 2026-10-20) --------
+//
+// Until 10-20 the rules below were SmashWiki's, and the two disagreed where a playtest found it:
+// "a couple of cases where I had revenge active and the zoom didn't trigger off lariat". The log
+// had the port spending the boost on the whip's CATCH box, in SPECIAL_S, so the lariat after it
+// had none. His code does not. Natively the boost is spent only by `revenge_off` (0xab86f0), and
+// only from these places:
+//
+//   slot 36 (0xab9970, attack hit)   a hit on a fighter while boosted raises IS_ATTACK_HIT_REVENGE
+//                                    (0x200000E3). Nothing is spent here.
+//   slot 43 (0xab9140, status change) leaving a status with that flag up spends the boost, unless
+//                                    the status left is in his exempt set -- SPECIAL_S among them,
+//                                    so the catch box keeps it and the lariat spends it. Leaving
+//                                    an attack status WITHOUT a hit costs revenge_data[k].sub_sec
+//                                    seconds of timer instead. Leaving THROW always spends it.
+//                                    Entering an attack status applies the boost (0xab9800) with
+//                                    that status's revenge_data row.
+//   slot 13 (0xab8a20, per frame)    the timer runs down, outside hitstop and global slow; running
+//                                    out, or special_lw_revenge_cancel_percent of damage taken
+//                                    while boosted, spends it.
+//   slot 68 (0xab9ed0, damage)       in the stance's window a damaging hit is the counter; any other
+//                                    damage while boosted adds to the cancel total, and damage
+//                                    marked catch_absolute_ (a throw) spends it outright.
+//   slot 7  (0xab8390)               revenge_off(force) when the fighter is set up for a life.
+//
+// The port runs each in the same place: `on_attack_hit` from whip::hit's slot-36 hook,
+// `on_status_change` and `on_damage` from crate::specializer's inline hooks at the slot-43 and
+// slot-68 call sites, and the timer on the frame line. His tables key on HIS status kinds; Rat of
+// Doom's are mapped onto them in `as_gaogaen`.
 
-/// Per-category knockback ceilings, straight out of SmashWiki's Revenge table
-/// (vendor/smashwiki/revenge.wikitext):
-///
-///     Neutral attack 1.2   tilts 1.15   dash attack 1.15   smashes 1.2
-///     aerials 1.15         throws 1.1   Alolan Whip 1.2    Darkest Lariat 1.1
-///     Cross Chop 1.0       Final Smash 1.0                 item swing 1.0
-///
-/// The same table lists "storage loss (seconds)" per category for whiffing, which is the one
-/// documented rule still not reproduced -- whiff detection from a frame hook is not reliable
-/// enough to risk draining a boost that should still be there.
-///
-/// NOT AFFECTED BY REVENGE AT ALL, per the article: pummel, floor attacks, edge attack and
-/// non-battering items. They "neither use up the boost nor cause storage loss", which is why
-/// they return 1.0 and are excluded from consumption below.
-const KB_DEFAULT: f32 = 1.15;
-fn category_kb_ceiling(boma: *mut BattleObjectModuleAccessor) -> f32 {
-    unsafe {
-        let s = StatusModule::status_kind(boma);
-        if s == *FIGHTER_STATUS_KIND_ATTACK || s == *FIGHTER_STATUS_KIND_ATTACK_100 {
-            1.2
-        } else if s == *FIGHTER_STATUS_KIND_ATTACK_S4
-            || s == *FIGHTER_STATUS_KIND_ATTACK_HI4
-            || s == *FIGHTER_STATUS_KIND_ATTACK_LW4
-        {
-            1.2
-        } else if s == *FIGHTER_STATUS_KIND_THROW {
-            1.1
-        } else if s == *FIGHTER_STATUS_KIND_SPECIAL_S || s == RAT_SPECIAL_S_ANY {
-            // Alolan Whip is 1.2 and Darkest Lariat 1.1; this moveset's side-B IS Alolan Whip.
-            1.2
-        } else {
-            // Tilts, dash attack and every aerial are all 1.15, which is also the safest default
-            // for anything unlisted.
-            KB_DEFAULT
+/// fighter/gaogaen/param/vl.prc `revenge_data`, the 17 rows 0xab9800 indexes: (power_mul,
+/// reaction_mul, sub_sec). His code reads them straight off his compiled param object
+/// (FighterParamAccessor2 + 0xff8, vector at +0x150), which exists only in a match he is in.
+const REVENGE_DATA: [(f32, f32, f32); 17] = [
+    (1.0, 1.2, 2.0),  // 0  ATTACK
+    (1.0, 1.15, 4.0), // 1  ATTACK_DASH
+    (1.0, 1.15, 4.0), // 2  ATTACK_S3
+    (1.0, 1.15, 4.0), // 3  ATTACK_HI3
+    (1.0, 1.15, 4.0), // 4  ATTACK_LW3
+    (1.0, 1.2, 5.0),  // 5  ATTACK_S4
+    (1.0, 1.2, 5.0),  // 6  ATTACK_LW4
+    (1.0, 1.2, 5.0),  // 7  ATTACK_HI4
+    (1.0, 1.15, 3.0), // 8  ATTACK_AIR, LADDER_ATTACK
+    (1.0, 1.0, 0.0),  // 9  CATCH_ATTACK
+    (1.0, 1.1, 0.0),  // 10 THROW
+    (1.0, 1.0, 0.0),  // 11 ITEM_THROW, _DASH, _HEAVY
+    (1.0, 1.0, 3.0),  // 12 ITEM_SWING, _S3, _S4, _DASH
+    (1.0, 1.1, 5.0),  // 13 SPECIAL_N
+    (1.0, 1.2, 5.0),  // 14 SPECIAL_S and its follow-ups
+    (1.0, 1.0, 5.0),  // 15 SPECIAL_HI and its follow-ups
+    (1.0, 1.0, 0.5),  // 16 FINAL
+];
+/// param_special_lw, the counter's own numbers (0xab9ed0).
+const RATE_CORRECT_MAX: f32 = 0.5;
+const RATE_MAX_TEAM: f32 = 1.5;
+/// 0xab9140 multiplies sub_sec by DAT_04472e0c, which is 60.0.
+const SUB_SEC_FRAMES: f32 = 60.0;
+
+// His status kinds, as his tables name them.
+const G_SPECIAL_N: i32 = 0x1dc;
+const G_SPECIAL_S: i32 = 0x1dd;
+const G_SPECIAL_HI: i32 = 0x1de;
+const G_SPECIAL_LW: i32 = 0x1df;
+const G_FINAL: i32 = 0x1e0;
+const G_S_THROW: i32 = 0x1e1;
+const G_S_SHOULDER: i32 = 0x1e2;
+const G_S_LARIAT: i32 = 0x1e3;
+const G_S_FAILURE: i32 = 0x1e4;
+const G_S_END: i32 = 0x1e5;
+const G_HI_TURN: i32 = 0x1e6;
+const G_HI_FALL: i32 = 0x1e7;
+const G_HI_BOUND: i32 = 0x1ea;
+const G_LW_HIT: i32 = 0x1eb;
+const G_LW_TURN: i32 = 0x1ec;
+/// FINAL_DASH: a final-smash status no table row names, which is what Pikachu's own Volt Tackle
+/// statuses are to his code.
+const G_FINAL_OTHER: i32 = 0x1ed;
+/// A status none of his tests name.
+const G_NONE: i32 = 0;
+
+/// Rat of Doom's status kind as Incineroar's code would see it. Common kinds below Pikachu's own
+/// range are the same number on both. Pikachu's own customs (0x1e1..0x1ef) are NOT -- they share
+/// numbers with Incineroar's whip and Cross Chop -- so they are mapped, and only Volt Tackle's can
+/// occur. Rat of Doom's own kinds are mapped onto the move they are: the whip's follow-ups onto
+/// his, Revenge's onto his, Ptooie's sub-statuses onto SPECIAL_N, Fire's onto an up-B follow-up,
+/// the cargo throws onto THROW, and the cargo carry onto nothing.
+fn as_gaogaen(status: i32) -> i32 {
+    match status {
+        RAT_STATUS_KIND_SPECIAL_S_THROW => G_S_THROW,
+        RAT_STATUS_KIND_SPECIAL_S_SHOULDER => G_S_SHOULDER,
+        RAT_STATUS_KIND_SPECIAL_S_LARIAT => G_S_LARIAT,
+        RAT_STATUS_KIND_SPECIAL_S_FAILURE => G_S_FAILURE,
+        RAT_STATUS_KIND_SPECIAL_S_END => G_S_END,
+        RAT_STATUS_KIND_SPECIAL_LW_HIT => G_LW_HIT,
+        RAT_STATUS_KIND_SPECIAL_LW_TURN => G_LW_TURN,
+        RAT_STATUS_KIND_SPECIAL_HI_CLOSE | RAT_STATUS_KIND_SPECIAL_HI_OPEN => G_HI_TURN,
+        RAT_STATUS_KIND_SPECIAL_N_LOOP
+        | RAT_STATUS_KIND_SPECIAL_N_WAIT
+        | RAT_STATUS_KIND_SPECIAL_N_SHOOT
+        | RAT_STATUS_KIND_SPECIAL_N_END
+        | RAT_STATUS_KIND_SPECIAL_N_HIT_END
+        | RAT_STATUS_KIND_SPECIAL_N_FAILURE => G_SPECIAL_N,
+        RAT_STATUS_KIND_THROW_F_F
+        | RAT_STATUS_KIND_THROW_F_B
+        | RAT_STATUS_KIND_THROW_F_HI
+        | RAT_STATUS_KIND_THROW_F_LW => 0x40,
+        s if is_cargo_carry(s) => G_NONE,
+        0x1e1..=0x1ef => G_FINAL_OTHER,
+        s => s,
+    }
+}
+
+/// The cargo carry between the lift (THROW) and the cargo throw: DK's, with no Incineroar
+/// equivalent.
+fn is_cargo_carry(status: i32) -> bool {
+    (RAT_STATUS_KIND_SHOULDER_START..=RAT_STATUS_KIND_SHOULDER_LANDING).contains(&status)
+        || (RAT_STATUS_KIND_SHOULDER_JUMP_SQUAT..=RAT_STATUS_KIND_SHOULDER_PASS).contains(&status)
+}
+
+/// Ptooie is one move in several statuses; his SPECIAL_N is one status. A whiff is charged once,
+/// on leaving the move -- the rule his own table writes for the whip's and Cross Chop's families.
+fn is_ptooie(status: i32) -> bool {
+    status == *FIGHTER_STATUS_KIND_SPECIAL_N
+        || (RAT_STATUS_KIND_SPECIAL_N_LOOP..=RAT_STATUS_KIND_SPECIAL_N_FAILURE).contains(&status)
+}
+
+/// The row a status APPLIES on entry (jump tables 0x44ccd54 and 0x44ccf24, decoded 10-20).
+fn apply_row(g: i32) -> Option<usize> {
+    Some(match g {
+        0x27 => 0,
+        0x29 => 1,
+        0x2a => 2,
+        0x2b => 3,
+        0x2c => 4,
+        0x2f => 5,
+        0x32 => 6,
+        0x35 => 7,
+        0x36 | 0x114 => 8,
+        0x3d => 9,
+        0x40 => 10,
+        0x8f | 0x90 | 0x94 => 11,
+        0x95 | 0x96 | 0x98 | 0x9a => 12,
+        G_SPECIAL_N => 13,
+        G_SPECIAL_S | G_S_THROW..=G_S_END => 14,
+        G_SPECIAL_HI | G_HI_TURN..=G_HI_BOUND => 15,
+        G_FINAL => 16,
+        _ => return None,
+    })
+}
+
+/// The row a status CHARGES when left without a hit (jump tables 0x44ccb48 and 0x44ccd18): the
+/// same rows, less CATCH_ATTACK, THROW and SPECIAL_LW, and the whip's and Cross Chop's families
+/// charge only when the move is left for something outside them.
+fn whiff_row(g_prev: i32, g_new: i32) -> Option<usize> {
+    match g_prev {
+        0x3d | 0x40 | G_SPECIAL_LW => None,
+        G_SPECIAL_S | G_S_THROW..=G_S_END if (G_S_THROW..=G_S_END).contains(&g_new) => None,
+        G_SPECIAL_HI | G_HI_TURN..=G_HI_BOUND if (G_HI_TURN..=G_HI_BOUND).contains(&g_new) => None,
+        g => apply_row(g),
+    }
+}
+
+/// The statuses a landed hit does NOT spend the boost in (0xab92ac..0xab93e4: the masks
+/// 0x1832e00000001 from 0x1bc and 0x2000080000001 from 0x59, plus RUN, CATCH_ATTACK and
+/// GIMMICK_BARREL). HI_FALL is handled beside it, because it also marks the bound.
+fn hit_exempt(g: i32) -> bool {
+    matches!(
+        g,
+        0x4 | 0x3d | 0x59 | 0x78 | 0x8a | 0xce | 0x1bc
+            | G_SPECIAL_S | G_SPECIAL_HI | G_SPECIAL_LW
+            | G_S_THROW | G_S_FAILURE | G_S_END
+            | G_LW_HIT | G_LW_TURN
+    )
+}
+
+/// The statuses that are entered with the boost NOT applied (0xab966c..0xab96d8): RUN,
+/// CATCH_ATTACK, DOWN_STAND_ATTACK, CLIFF_ATTACK, SLIP_STAND_ATTACK, SPECIAL_HI, S_FAILURE.
+fn enters_unboosted(g: i32) -> bool {
+    matches!(g, 0x4 | 0x3d | 0x59 | 0x78 | 0x8a | G_SPECIAL_HI | G_S_FAILURE)
+}
+
+/// main 0xab9800: the boost for one row. Damage is the rate times the row's power_mul; knockback
+/// rises from 1x to the row's reaction_mul as the rate rises from 1 to its cap.
+unsafe fn apply_boost(boma: *mut BattleObjectModuleAccessor, row: usize) {
+    let e = entry_of(boma);
+    let rate = RATE[e];
+    let (power, reaction, _) = REVENGE_DATA[row];
+    AttackModule::set_power_mul_5th(boma, rate * power);
+    let room = RATE_MAX - 1.0;
+    let banked = rate - 1.0;
+    let gain = (reaction - 1.0).max(0.0);
+    let clamped = if banked >= 0.0 { banked.min(room) } else { 0.0 };
+    let t = if room > 0.0 { clamped / room } else { 1.0 };
+    AttackModule::set_reaction_mul_3rd(boma, t * gain + 1.0);
+}
+
+/// main 0xab86f0 `revenge_off(fighter, force)`: only when boosted, unless forced.
+unsafe fn revenge_off(boma: *mut BattleObjectModuleAccessor, force: bool, why: &str) {
+    let e = entry_of(boma);
+    if !REVENGE_ON[e] && !force {
+        return;
+    }
+    let was = REVENGE_ON[e];
+    let rate = RATE[e];
+    REVENGE_ON[e] = false;
+    REVENGE_HIT[e] = false;
+    HI_FALL_HIT[e] = false;
+    TIMER[e] = 0;
+    DAMAGE_SINCE_BOOST[e] = 0.0;
+    RATE[e] = 1.0;
+    ModelModule::set_emmisive_scale(boma, 1.0);
+    AttackModule::set_power_mul_5th(boma, 1.0);
+    AttackModule::set_reaction_mul_3rd(boma, 1.0);
+    aura_off(boma);
+    if was {
+        use crate::telemetry::probe;
+        probe::event(format!(
+            "[rat] REVENGE p{e} boost {rate:.2} OFF: {why}; {}",
+            probe::ctx(boma)
+        ));
+    }
+}
+
+/// Slot 36's Revenge part, for a hit our attack-hit handler just processed (`rec` = [msg+0x10]).
+pub unsafe fn on_attack_hit(boma: *mut BattleObjectModuleAccessor, rec: *const u8) {
+    let e = entry_of(boma);
+    if REVENGE_ON[e] && *rec.add(0x28) < 3 && *rec.add(0x2f) == 1 {
+        REVENGE_HIT[e] = true;
+    }
+}
+
+/// Slot 68 (0xab9ed0) for a damage message: the counter, or the cancel total and the throw loss.
+pub unsafe fn on_damage(boma: *mut BattleObjectModuleAccessor, msg: *const u8) {
+    let info = *(msg.add(0x10) as *const *const u8);
+    if info.is_null() {
+        return;
+    }
+    let e = entry_of(boma);
+    let damage = *(info.add(4) as *const f32);
+    let counter = StatusModule::status_kind(boma) == *FIGHTER_STATUS_KIND_SPECIAL_LW
+        && WINDOW_OPEN[e]
+        && *msg.add(0x18) == 0
+        && damage > 0.0;
+    if !counter {
+        if REVENGE_ON[e] {
+            DAMAGE_SINCE_BOOST[e] += damage;
+            // catch_absolute_ (DamageInfo +0x19c, named off DamageInfo__store_l2c_table).
+            if *info.add(0x19c) != 0 {
+                revenge_off(boma, false, "thrown (catch_absolute_ damage)");
+            }
+        }
+        return;
+    }
+    // damage_lr_ (+0x160) against our facing: from behind is SPECIAL_LW_TURN.
+    let behind = *(info.add(0x160) as *const f32) * PostureModule::lr(boma) < 0.0;
+    StatusModule::change_status_request(
+        boma,
+        if behind { RAT_STATUS_KIND_SPECIAL_LW_TURN } else { RAT_STATUS_KIND_SPECIAL_LW_HIT },
+        false,
+    );
+    REVENGE_ON[e] = true;
+    REVENGE_HIT[e] = false;
+    HI_FALL_HIT[e] = false;
+    TIMER[e] = (REVENGE_TIME_SECONDS * 60.0) as i32;
+    DAMAGE_SINCE_BOOST[e] = 0.0;
+    // The rate. `damage` already carries set_damage_mul_2nd(0.4); his formula divides it back out.
+    let raw = if HIT_DAMAGE_MUL > 0.0 { damage / HIT_DAMAGE_MUL } else { damage };
+    let rate = RATE[e];
+    let add = (1.0 - (1.0 - RATE_CORRECT_MAX) * ((rate - 1.0) / (RATE_MAX - 1.0)))
+        * (RATE_BASE_ADD + RATE_ATTACK_MUL_ADD * raw);
+    // A teammate's hit caps at the team rate (TeamModule vtable +0x48 against DamageInfo +0x4e).
+    let team_module = *((boma as *const u8).add(0xd8) as *const *const usize);
+    let vtable = *(team_module as *const *const usize);
+    let team_of: extern "C" fn(*const usize) -> *const i32 = std::mem::transmute(*vtable.add(0x48 / 8));
+    let same_team = *team_of(team_module) == *(info.add(0x4e) as *const i8) as i32;
+    RATE[e] = if same_team {
+        if rate < RATE_MAX_TEAM { (rate + add).min(RATE_MAX_TEAM) } else { rate }
+    } else {
+        (rate + add).min(RATE_MAX)
+    };
+    ModelModule::set_emmisive_scale(boma, revenge_emissive(boma, RATE[e]));
+    WINDOW_OPEN[e] = false;
+    PHASE[e] = PHASE_COUNTER;
+    use crate::telemetry::probe;
+    probe::event(format!(
+        "[rat] REVENGE p{e} COUNTERED raw {raw:.1}% (took {damage:.1}% after the 0.4x) -> rate {rate:.2} -> {:.2}{}{}; {}",
+        RATE[e],
+        if behind { ", from behind" } else { "" },
+        if same_team { ", team cap" } else { "" },
+        probe::ctx(boma)
+    ));
+}
+
+/// Slot 43 (0xab9140), on a status change, with the new status current.
+pub unsafe fn on_status_change(boma: *mut BattleObjectModuleAccessor) {
+    let e = entry_of(boma);
+    if !REVENGE_ON[e] {
+        return;
+    }
+    let new_raw = StatusModule::status_kind(boma);
+    let prev_raw = StatusModule::prev_status_kind(boma, 0);
+    let new = as_gaogaen(new_raw);
+    let prev = as_gaogaen(prev_raw);
+    use crate::telemetry::probe;
+    if REVENGE_HIT[e] {
+        if prev == G_HI_FALL {
+            HI_FALL_HIT[e] = true;
+        } else if !hit_exempt(prev) {
+            revenge_off(boma, false, &format!("spent by the hit landed in {}", probe::st(prev_raw)));
+            return;
+        }
+    } else {
+        let charged = if is_ptooie(prev_raw) && is_ptooie(new_raw) { None } else { whiff_row(prev, new) };
+        if let Some(row) = charged {
+            let frames = (REVENGE_DATA[row].2 * SUB_SEC_FRAMES) as i32;
+            if frames > 0 {
+                TIMER[e] -= frames;
+                probe::event(format!(
+                    "[rat] REVENGE p{e} whiffed {}: timer -{frames}f (revenge_data[{row}]) -> {}f; {}",
+                    probe::st(prev_raw),
+                    TIMER[e],
+                    probe::ctx(boma)
+                ));
+            }
         }
     }
-}
-
-/// Sentinel so the side-B follow-up statuses count as Alolan Whip without listing all five.
-const RAT_SPECIAL_S_ANY: i32 = -999;
-
-/// Attacks Revenge does not touch: they neither consume the boost nor get it.
-fn revenge_exempt(boma: *mut BattleObjectModuleAccessor) -> bool {
-    unsafe {
-        let s = StatusModule::status_kind(boma);
-        s == *FIGHTER_STATUS_KIND_CATCH_ATTACK
-            || s == *FIGHTER_STATUS_KIND_DOWN_STAND_ATTACK
-            || s == *FIGHTER_STATUS_KIND_CLIFF_ATTACK
-            || s == *FIGHTER_STATUS_KIND_SLIP_STAND_ATTACK
+    if prev == G_HI_BOUND {
+        if HI_FALL_HIT[e] {
+            revenge_off(boma, false, "Cross Chop's bound after a hit in its fall");
+            return;
+        }
+    } else if prev == 0x40 && !is_cargo_carry(new_raw) {
+        // The cargo lift is a THROW that goes on into the carry; the cargo throw spends it.
+        revenge_off(boma, false, &format!("spent by {}", probe::st(prev_raw)));
+        return;
+    } else if enters_unboosted(new) {
+        AttackModule::set_power_mul_5th(boma, 1.0);
+        AttackModule::set_reaction_mul_3rd(boma, 1.0);
+    } else if let Some(row) = apply_row(new) {
+        apply_boost(boma, row);
     }
-}
-
-fn next_rate(current: f32, d: f32) -> f32 {
-    let m = current.max(1.0);
-    let raw = if m <= 1.0 {
-        RATE_ATTACK_MUL_ADD * d + 1.5
-    } else {
-        m + (d * RATE_ATTACK_MUL_ADD + RATE_BASE_ADD) * (1.0 - 0.25 * (m - 1.0))
-    };
-    raw.clamp(1.5, RATE_MAX)
-}
-
-/// Knockback multiplier for a stored damage multiplier of `m`, given this move category's ceiling.
-///
-/// REVENGE'S DAMAGE BOOST IS NOT ITS KNOCKBACK BOOST, and this file applied the damage multiplier
-/// to both. SmashWiki: "Revenge's damage boost is ignored entirely by affected attacks. Instead,
-/// when Revenge is active, each kind of attack uses its own knockback multiplier, which scales
-/// from 1x to the specified amount, proportionally to how close the damage multiplier is to the
-/// maximum of 3x."
-///
-/// So a 3x damage boost on a smash is only 1.2x knockback, and `set_reaction_mul(3.0)` -- which
-/// is what this did -- was roughly fifteen times too strong. The scaling is linear in (m-1)/2,
-/// which the article's worked example confirms: at m=2, a 1.15x move gives 1.075x and a 1.2x move
-/// gives 1.1x.
-fn knockback_mul(m: f32, ceiling: f32) -> f32 {
-    let t = ((m - 1.0) / (RATE_MAX - 1.0)).clamp(0.0, 1.0);
-    1.0 + (ceiling - 1.0) * t
+    REVENGE_HIT[e] = false;
 }
 
 pub unsafe fn open_window(boma: *mut BattleObjectModuleAccessor) {
@@ -284,9 +516,7 @@ pub unsafe fn open_window(boma: *mut BattleObjectModuleAccessor) {
     WINDOW_OPEN[e] = true;
     // Reset alongside the window, so the probe reports once per stance rather than once ever.
     CANCEL_LOGGED[e] = false;
-    FROM_BEHIND[e] = false;
     WINDOW_LEFT[e] = WINDOW_FRAMES;
-    LAST_DAMAGE[e] = DamageModule::damage(boma, 0);
 
     // THESE THREE CALLS ARE INCINEROAR'S, TRANSCRIBED FROM HIS OWN DECOMPILED STATUS SCRIPT.
     //
@@ -405,14 +635,16 @@ pub static mut PHASE: [i32; 8] = [PHASE_STANCE; 8];
 static mut CANCEL_LOGGED: [bool; 8] = [false; 8];
 pub static mut WINDOW_OPEN: [bool; 8] = [false; 8];
 static mut WINDOW_LEFT: [i32; 8] = [0; 8];
-pub static mut LAST_DAMAGE: [f32; 8] = [0.0; 8];
+/// His instance work, per entry: REVENGE (flag 0x200000E8), IS_ATTACK_HIT_REVENGE (0x200000E3),
+/// the Cross Chop fall's hit (0x200000E4), the rate (float 0x4E), the timer in frames (int
+/// 0x100000BE) and the damage taken while boosted (float 0x4D). Statics rather than work ids
+/// because his ids mean other things on Pikachu (see the header).
+static mut REVENGE_ON: [bool; 8] = [false; 8];
+static mut REVENGE_HIT: [bool; 8] = [false; 8];
+static mut HI_FALL_HIT: [bool; 8] = [false; 8];
 pub static mut RATE: [f32; 8] = [1.0; 8];
 pub static mut TIMER: [i32; 8] = [0; 8];
-pub static mut COUNTERED: [f32; 8] = [0.0; 8];
-/// Damage taken since the boost was banked, weighed against CANCEL_PERCENT.
 static mut DAMAGE_SINCE_BOOST: [f32; 8] = [0.0; 8];
-/// Did the hit that opened the retaliation come from behind? Written by `revenge_check_damage`.
-static mut FROM_BEHIND: [bool; 8] = [false; 8];
 /// Has `revenge_check_damage` ever run for this entry? Reported once, and never reset -- the
 /// question is whether the line is installed at all, which does not change during a boot.
 static mut CHECK_DMG_RAN: [bool; 8] = [false; 8];
@@ -426,50 +658,11 @@ static mut CHECK_DMG_RAN: [bool; 8] = [false; 8];
 /// `watch_absorb_leak`.
 static mut ABSORB_ARMED: [bool; 8] = [false; 8];
 
-/// The last Revenge multipliers actually written to the engine, per entry.
-///
-/// WHY THIS CACHE EXISTS. The pair below used to be written on EVERY frame the boost was live,
-/// re-sending a value the engine already held. That is the shape of defect that caused the
-/// air-damage crash on 2026-10-17 -- `retarget_forward_throw` writing `globalTable[0x45..0x48]`
-/// every frame in every status -- and while these two are far safer (they are per-fighter slots
-/// behind a Pikachu guard, not a shared L2C table), re-telling the engine something it already
-/// knows is not how the game does it. `FighterSpecializer_Gaogaen` sets these at the transitions
-/// and resets them in `revenge_off` (`main 0xab86f0`); it does not poll.
-///
-/// NaN is the "nothing written yet" marker rather than 1.0, because 1.0 is a REAL value here --
-/// the identity the counter-attack frames write -- and seeding the cache with it would swallow
-/// the first genuine write of it.
-static mut LAST_POWER_MUL: [f32; 8] = [f32::NAN; 8];
-static mut LAST_REACTION_MUL: [f32; 8] = [f32::NAN; 8];
-
-/// Write the Revenge multipliers only when they actually change.
-unsafe fn set_revenge_muls(
-    boma: *mut BattleObjectModuleAccessor,
-    entry: usize,
-    power: f32,
-    reaction: f32,
-) {
-    if LAST_POWER_MUL[entry].to_bits() != power.to_bits() {
-        LAST_POWER_MUL[entry] = power;
-        AttackModule::set_power_mul_5th(boma, power);
-    }
-    if LAST_REACTION_MUL[entry].to_bits() != reaction.to_bits() {
-        LAST_REACTION_MUL[entry] = reaction;
-        AttackModule::set_reaction_mul_3rd(boma, reaction);
-    }
-}
-
-/// Is a Revenge boost stored? Incineroar's own code asks the same question of his instance flag
-/// 0x200000E8 (raised by his counter callback, lowered when the boost is spent or lost); this port
-/// keeps the boost in TIMER instead. `whip::hit` asks, for the critical-hit zoom a boosted lariat
-/// or smash attack gets.
+/// Is a Revenge boost stored? His REVENGE flag. `whip::hit` asks, for the critical-hit zoom a
+/// boosted lariat or smash attack gets.
 pub unsafe fn boost_active(entry: usize) -> bool {
-    entry < 8 && TIMER[entry] > 0
+    entry < 8 && REVENGE_ON[entry]
 }
-/// Last frame's `AttackModule::is_attack_occur`, so the consumption can be charged on the rising
-/// edge. The flag is sticky for the whole move, which is why reading it directly spent a boost on
-/// the counter's own fire -- see the consumption test.
-static mut ATTACK_SEEN: [bool; 8] = [false; 8];
 static mut AURA_ON: [bool; 8] = [false; 8];
 
 unsafe fn entry_of(boma: *mut BattleObjectModuleAccessor) -> usize {
@@ -586,22 +779,21 @@ unsafe fn aura_on(fighter: &mut L2CFighterCommon) {
     }
 }
 
-unsafe fn aura_off(fighter: &mut L2CFighterCommon) {
-    let boma = fighter.module_accessor;
+unsafe fn aura_off(boma: *mut BattleObjectModuleAccessor) {
     let e = entry_of(boma);
     if !AURA_ON[e] {
         return;
     }
     AURA_ON[e] = false;
     AURA_HANDLE[e] = [0; 7];
-    // `effect_speciallwrevengeend`, the whole of it.
-    macros::EFFECT_OFF_KIND(&mut **fighter, Hash40::new("gaogaen_revenge_aura"), false, false);
-    // And the tint, which is ours.
-    macros::COL_NORMAL(&mut **fighter);
+    // `effect_speciallwrevengeend`, the whole of it (EFFECT_OFF_KIND).
+    EffectModule::kill_kind(boma, Hash40::new("gaogaen_revenge_aura"), false, false);
+    // And the tint, which is ours (COL_NORMAL).
+    ColorBlendModule::cancel_main_color(boma, 0);
     AURA_CLOCK[e] = 0;
     // `FighterSpecializer_Gaogaen::revenge_off` (`main 0xab86f0`) ends its visual teardown with
     // `ModelModule::set_emmisive_scale(1.0)` alongside resetting `set_power_mul_5th` and
-    // `set_reaction_mul_3rd` -- both of which this function already mirrors in `clear_boost`. 1.0
+    // `set_reaction_mul_3rd` -- both of which `revenge_off` resets beside this call. 1.0
     // is therefore the inactive value, read off the game rather than chosen.
     ModelModule::set_emmisive_scale(boma, 1.0);
 }
@@ -659,24 +851,6 @@ unsafe fn aura_tick(fighter: &mut L2CFighterCommon) {
         let alpha = TINT_MIN + (peak - TINT_MIN) * (0.5 - 0.5 * phase.cos());
         macros::FLASH(&mut **fighter, 1.0, 0.42, 0.05, alpha);
     }
-}
-
-/// Drop a stored boost and everything that goes with it.
-unsafe fn clear_boost(fighter: &mut L2CFighterCommon) {
-    let boma = fighter.module_accessor;
-    let e = entry_of(boma);
-    TIMER[e] = 0;
-    RATE[e] = 1.0;
-    COUNTERED[e] = 0.0;
-    DAMAGE_SINCE_BOOST[e] = 0.0;
-    // UNCONDITIONAL, and the cache is invalidated first. Teardown has to reach the engine even if
-    // the cache thinks 1.0 is already there -- a stale cache across a death or a re-entry would
-    // otherwise leave the boost applied with nothing tracking it.
-    LAST_POWER_MUL[e] = f32::NAN;
-    LAST_REACTION_MUL[e] = f32::NAN;
-    AttackModule::set_power_mul_5th(boma, 1.0);
-    AttackModule::set_reaction_mul_3rd(boma, 1.0);
-    aura_off(fighter);
 }
 
 unsafe extern "C" fn pikachu_speciallw_pre(fighter: &mut L2CFighterCommon) -> L2CValue {
@@ -1157,16 +1331,13 @@ unsafe extern "C" fn revenge_check_damage(
         ));
     }
     if WINDOW_OPEN[entry] {
-        // `damage_info["damage_add_"] > 0.0`, the engine's own guard at 0xab9f40 -- a zero-damage
-        // connection is not a counter.
+        // The counter itself is `on_damage`, at slot 68's call site, as his is; this only reports
+        // what the status line saw.
         let add = damage_info[DAMAGE_ADD].get_f32();
         if add > 0.0 {
             let lr = damage_info[DAMAGE_LR].get_f32() * PostureModule::lr(boma);
-            FROM_BEHIND[entry] = lr < 0.0;
             crate::telemetry::sink::diag(format!(
-                "[rat] REVENGE p{entry} check_damage: damage_add_={add:.2} \
-                 damage_lr_*lr={lr:.2} -> from_behind={}",
-                FROM_BEHIND[entry]
+                "[rat] REVENGE p{entry} check_damage: damage_add_={add:.2} damage_lr_*lr={lr:.2}"
             ));
         }
     }
@@ -1280,82 +1451,12 @@ unsafe fn watch_absorb_leak(boma: *mut BattleObjectModuleAccessor, entry: usize,
     revert_absorb(boma);
 }
 
+/// The frame line: the window's own count, slot 13's timer (0xab8a20) and the visuals while boosted.
 pub unsafe extern "C" fn pikachu_revenge_frame(fighter: &mut L2CFighterCommon) {
     let boma = fighter.module_accessor;
     let entry = entry_of(boma);
-    watch_absorb_leak(boma, entry, StatusModule::status_kind(boma));
-    let damage = DamageModule::damage(boma, 0);
-    let taken = damage - LAST_DAMAGE[entry];
-
-    // A hit landed while the window was open.
-    if WINDOW_OPEN[entry] && WINDOW_LEFT[entry] > 0 && taken > 0.0 {
-        // HE KEEPS 40% OF THE DAMAGE. THIS REFUNDED ALL OF IT.
-        //
-        // `special_lw_hit_damage_mul` is 0.4 and this file read it as "the retaliation's damage
-        // scales with what it ate". It does not. SmashWiki, quoted in
-        // vendor/smashwiki/revenge.wikitext: "When initially triggered, Incineroar receives 0.4x
-        // of the incoming attack's damage". The param is what the COUNTERER TAKES.
-        //
-        // So the refund is 60%, not 100%. Countering a 15% attack should leave Incineroar 6%
-        // worse off, and this was leaving him untouched -- which also made Revenge strictly
-        // better than the real move rather than a trade.
-        // NO REFUND. `set_damage_mul_2nd(0.4)` in open_window already made the engine scale the
-        // incoming damage, so `taken` IS the reduced figure and subtracting anything would
-        // double-apply it. What the boost formula needs is the attack's RAW damage -- SmashWiki:
-        // "ignoring the 0.4x multiplier" -- so it is recovered by dividing back out.
-        let raw = if HIT_DAMAGE_MUL > 0.0 { taken / HIT_DAMAGE_MUL } else { taken };
-        COUNTERED[entry] = taken;
-        RATE[entry] = next_rate(RATE[entry], raw);
-        TIMER[entry] = REVENGE_TIME_FRAMES;
-        DAMAGE_SINCE_BOOST[entry] = 0.0;
-        WINDOW_OPEN[entry] = false;
-        PHASE[entry] = PHASE_COUNTER;
-        LAST_DAMAGE[entry] = DamageModule::damage(boma, 0);
-
-        // THE FREEZE IS THE ENGINE'S NOW, AND SO THE DEFERRED TRANSITION IS GONE.
-        //
-        // `set_hit_stop_mul(1.5, 3, 0.0)` was armed when the window opened, so the hit that just
-        // landed is ALREADY producing 1.5x its normal hitlag, on both fighters, computed by the
-        // game from that attack's own properties. Round 3 rebuilt Ultimate's hitlag formula in
-        // Rust, applied SlowModule by hand, and held the status change back by the result. All
-        // three of those go away: the pause happens before this frame's transition is acted on,
-        // which is exactly the native order.
-        //
-        // Incineroar changes status here and lets the engine's hitlag hold the frame. So do we.
-        let attacker_entry =
-            WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_SUCCEED_ATTACKER_ENTRY_ID);
-        crate::telemetry::probe::event(format!(
-            "[rat] REVENGE p{entry} COUNTERED raw {raw:.1}% (took {taken:.1}% after the 0.4x) \
-             -> rate {:.2}; engine hitlag x{HIT_STOP_MUL} holds the pause (attacker entry \
-             {attacker_entry}); {}",
-            RATE[entry],
-            crate::telemetry::probe::ctx(boma)
-        ));
-        // A DEDICATED STATUS, BECAUSE REQUESTING THE ONE YOU ARE ALREADY IN IS A NO-OP.
-        //
-        // This asked for FIGHTER_STATUS_KIND_SPECIAL_LW from inside SPECIAL_LW. The engine drops
-        // a transition to the current status, so `main` never ran again, the motion stayed on
-        // the stance, and `game_speciallw`s fire hitbox never existed -- "Revenge does not seem
-        // to cause the fire counter damage on hit". PHASE_COUNTER was set correctly and had
-        // nothing to act on it.
-        //
-        // Incineroar has SpecialLwHit as a real status for exactly this. So do we now.
-        //
-        // AND SpecialLwTurn WHEN THE HIT CAME FROM BEHIND, which is the engine's own branch --
-        // `damage_info["damage_lr_"] * PostureModule::lr < 0` at 0xab9f70, quoted in full above
-        // RAT_STATUS_KIND_SPECIAL_LW_TURN. The sign was captured by `revenge_check_damage` at the
-        // moment the damage was applied rather than recomputed here, because `lr` can already have
-        // changed by the time the delta is noticed.
-        let behind = FROM_BEHIND[entry];
-        FROM_BEHIND[entry] = false;
-        StatusModule::change_status_request_from_script(
-            boma,
-            if behind { RAT_STATUS_KIND_SPECIAL_LW_TURN } else { RAT_STATUS_KIND_SPECIAL_LW_HIT },
-            false,
-        );
-        return;
-    }
-
+    let status = StatusModule::status_kind(boma);
+    watch_absorb_leak(boma, entry, status);
 
     if WINDOW_OPEN[entry] {
         WINDOW_LEFT[entry] -= 1;
@@ -1364,136 +1465,31 @@ pub unsafe extern "C" fn pikachu_revenge_frame(fighter: &mut L2CFighterCommon) {
         }
     }
 
-    if TIMER[entry] > 0 {
-        let status = StatusModule::status_kind(boma);
-        // THE AIRBORNE COUNTER PLAYS `special_air_lw`, AND THIS ONLY MATCHED `special_lw`.
-        //
-        // That is the bug behind "it appears to use the revenge damage boost on the counter fire
-        // hit instead of the next hit after that". With the test false, `mul` below took the
-        // STORED RATE instead of the retaliation multiplier, so the fire hitbox was scaled by the
-        // whole banked boost -- and `is_attack_occur` then consumed it, because consuming is
-        // gated on the same flag. Both halves of the reported symptom, from one missing name.
-        //
-        // Driven off the STATUS now rather than the motion. PHASE_COUNTER plus being in
-        // SPECIAL_LW is what "this is the retaliation" means; which of the two motions is playing
-        // is a detail of whether Incineroar happened to be in the air, and every time this has
-        // been keyed on a motion name it has missed a variant.
-        let in_counter_attack = PHASE[entry] == PHASE_COUNTER && is_revenge_status(status);
+    // SLOT 7's revenge_off(force), which his code makes when the fighter is set up for a new life.
+    // The port has no hook there; a stock ending is the same moment for the boost.
+    if REVENGE_ON[entry] && status == *FIGHTER_STATUS_KIND_DEAD {
+        revenge_off(boma, true, "KO'd");
+    }
 
-        // LOSS CONDITIONS, both Incineroar's own: taking cancel_percent in total while holding a
-        // boost destroys it, and so does being thrown.
-        if taken > 0.0 {
-            DAMAGE_SINCE_BOOST[entry] += taken;
+    // SLOT 13: nothing runs down in hitstop or in a global slow (the critical zoom is one).
+    if !crate::critical::global_slow() && !StopModule::is_stop(boma) {
+        if TIMER[entry] < 1 {
+            revenge_off(boma, false, "timer ran out");
         }
-        if DAMAGE_SINCE_BOOST[entry] >= CANCEL_PERCENT
-            || status == *FIGHTER_STATUS_KIND_THROWN
-            || status == *FIGHTER_STATUS_KIND_CAPTURE_PULLED
-            || status == *FIGHTER_STATUS_KIND_CAPTURE_WAIT
-        {
-            // A `crate::cues::revenge_impact(fighter, RATE[entry])` used to sit here, commented
-            // "the boosted hit landed" -- INSIDE THE LOSS BRANCH, so it fired when the boost was
-            // destroyed by damage or a throw, which is the opposite moment. It is gone with the
-            // rest of that file's invented effects; see src/cues/mod.rs for what the visual
-            // actually is.
-            clear_boost(fighter);
-            LAST_DAMAGE[entry] = damage;
-            return;
+        if CANCEL_PERCENT <= DAMAGE_SINCE_BOOST[entry] {
+            revenge_off(boma, false, &format!("{:.1}% taken while boosted", DAMAGE_SINCE_BOOST[entry]));
         }
-
-        // THE COUNTER FIRE IS NOT BOOSTED AT ALL. This scaled it by something either way.
-        //
-        // SmashWiki: Revenge "produces a minor burst of flame that deals minimal damage with set
-        // knockback. However, this ALSO applies a damage boost to the NEXT attack Incineroar
-        // lands". Minimal and set -- the 2.4 in the ACMD is the whole of it, and the boost belongs
-        // to the attack after. Playtest, exactly: "it appears to use the revenge damage boost on
-        // the counter fire hit instead of the next hit after that."
-        //
-        // `retaliation_damage_mul` was invented to explain `special_lw_hit_damage_mul`, and that
-        // param turns out to mean something else entirely -- the 0.4x damage INCINEROAR TAKES.
-        // So the function is gone and the retaliation gets no multiplier of any kind.
-        // THE SLOTS ARE INCINEROAR'S OWN, AND THEY WERE NOT BEFORE. This wrote `set_power_up` and
-        // `set_reaction_mul`, which are the GENERIC multiplier slots -- the ones rage, items,
-        // handicap and every other system also write. Decompiling the native teardown settles it:
-        //
-        //     app::FighterSpecializer_Gaogaen::revenge_off   main 0xab86f0
-        //         [boma+0xa0] vtable[0x270] (1.0f)    = AttackModule::set_power_mul_5th
-        //         [boma+0xa0] vtable[0x2b8] (1.0f)    = AttackModule::set_reaction_mul_3rd
-        //
-        // Revenge lives in power slot 5 and reaction slot 3, and resets both to 1.0 -- so those
-        // are the slots, and 1.0 is the identity. Writing the generic slot instead meant this
-        // moveset's Revenge and anything else that touched the same slot would overwrite each
-        // other in whichever order they ran, with the loser silently losing its multiplier.
-        //
-        // See also `work/ghidra/main-ab86f.annotated.c`, which is also where the rest of the
-        // native teardown is legible: three instance flags cleared, two instance ints and two
-        // unexported instance floats reset, one `VisibilityModule::set` model-variant swap (the
-        // red colouring, recorded in docs/the-weapons.md as unported), and one effect killed.
-        if in_counter_attack {
-            set_revenge_muls(boma, entry, 1.0, 1.0);
-        } else {
-            // AND KNOCKBACK IS NOT THE DAMAGE MULTIPLIER. This set both to the stored rate, so a
-            // 3x boost meant 3x knockback -- roughly fifteen times too strong.
-            //
-            // SmashWiki: "Revenge's damage boost is ignored entirely by affected attacks.
-            // Instead ... each kind of attack uses its own knockback multiplier, which scales
-            // from 1x to the specified amount, proportionally to how close the damage multiplier
-            // is to the maximum of 3x." The per-category ceilings are in the article's table and
-            // in KB_* below; 1.2x is the most any move gets.
-            set_revenge_muls(
-                boma,
-                entry,
-                RATE[entry],
-                knockback_mul(RATE[entry], category_kb_ceiling(boma)),
-            );
-        }
-        aura_on(fighter);
-        aura_tick(fighter);
-        use crate::telemetry::probe;
-        // CONSUMED BY THE NEXT LANDED ATTACK, which is the whole point of the move.
-        //
-        // Three things are exempt, and all three are the game's rules rather than convenience.
-        // The counterattack itself, because the boost is explicitly for the attack AFTER it.
-        // And pummel, floor attacks and the edge attack, which SmashWiki lists as "not affected
-        // by Revenge, and neither use up the boost nor cause storage loss" -- so landing one must
-        // not spend a boost the player is holding for something else.
-        // THE EDGE, NOT THE FLAG. `is_attack_occur` is STICKY: it stays true for the rest of the
-        // move once anything of ours connects. The log shows exactly what that cost:
-        //
-        //   REVENGE retaliation status entered, motion 'special_air_lw'; st=513(=0x201) f=0.0/67
-        //   REVENGE p0 boost 2.16 CONSUMED by a landed attack in 513(=0x201); f=67.0/67
-        //
-        // Consumed in the retaliation's own status, on the retaliation's LAST frame. The status
-        // test was right and `in_counter_attack` was true for sixty-six of those frames -- but
-        // `pikachu_speciallw_main_loop` resets PHASE to PHASE_STANCE at `is_end`, so on frame 67
-        // it went false while the fire's own `is_attack_occur` was still latched. Playtest:
-        // "revenge still seems to use bonus damage on fire counter".
-        //
-        // Two changes, because either alone leaves a hole. PHASE is out of the test -- being in
-        // SPECIAL_LW or SPECIAL_LW_HIT at all means any attack occurring belongs to Revenge,
-        // since the stance has no hitbox and the retaliation's fire is the only one either status
-        // produces. And the consumption is charged on the RISING EDGE, so a latched flag from a
-        // previous move can never spend a boost banked after it.
-        let occur = AttackModule::is_attack_occur(boma);
-        let attack_edge = occur && !ATTACK_SEEN[entry];
-        ATTACK_SEEN[entry] = occur;
-        if !is_revenge_status(status) && !revenge_exempt(boma) && attack_edge {
-            probe::event(format!(
-                "[rat] REVENGE p{entry} boost {:.2} CONSUMED by a landed attack in {}; {}",
-                RATE[entry],
-                probe::st(status),
-                probe::ctx(boma)
-            ));
-            clear_boost(fighter);
-            LAST_DAMAGE[entry] = damage;
-            return;
-        }
-
-        TIMER[entry] -= 1;
-        if TIMER[entry] == 0 {
-            clear_boost(fighter);
+        if TIMER[entry] > 0 {
+            TIMER[entry] -= 1;
         }
     }
-    LAST_DAMAGE[entry] = damage;
+
+    if REVENGE_ON[entry] {
+        aura_on(fighter);
+        aura_tick(fighter);
+    } else {
+        aura_off(boma);
+    }
 }
 
 // How much extra the retaliation itself does, scaled by what it absorbed. Used by the ACMD

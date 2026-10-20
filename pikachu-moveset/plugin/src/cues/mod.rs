@@ -15,32 +15,25 @@
 //     message (DamageInfo at [msg+0x10], its damage at +4). A hit that does damage while his
 //     no-reaction mode is perfect, or that `DamageModule::check_no_reaction` passes, raises
 //     FLAG_NO_REACTION_HIT (his instance flag 0x200000EC). In a smash attack it also runs his
-//     sound script 0x1aceca0059, which plays vc_littlemac_damage02 -- NOT PORTED: Rat of Doom
-//     keeps Pikachu's voice (tools/sound-map.tsv), and which label of his is the equivalent grunt
-//     has not been checked.
+//     sound script 0x1aceca0059: PLAY_SE(vc_littlemac_damage02), SET_PLAY_INHIVIT(.., 5). Rat of
+//     Doom keeps Pikachu's voice (tools/sound-map.tsv), so the grunt is Pikachu's own
+//     vc_pikachu_damage02 -- the same number of the same set; Pikachu has damage01 and 02.
 //   * slot 43, main 0xc45f80, from 0x62e490 on a status change: lowers the flag.
 //   * slot 36, main 0xc456a0, from the attack-hit handler 0x627880: a smash attack (ATTACK_S4,
 //     _LW4, _HI4) that connects for damage on a fighter (record +0x2f == 1) with the flag up calls
 //     main 0x696720(boma, record, FIGHTER_KIND_LITTLEMAC, param_attack4, 1, 0, 0, 0, 0).
 //
+// HIS SMASH ATTACKS ARE ALL THREE, RAT OF DOOM'S F-SMASH ONLY. The up and down smashes here are
+// Fox's and Game & Watch's, whose own code has none of this, so the smash-attack test is
+// ATTACK_S4 alone.
+//
 // The flag lives here, per entry, not on Pikachu's instance work (0x200000EC is in his own id
-// space), and holds the status it was raised in: a status change lowers it by no longer matching,
-// and the frame line lowers it outright so a later return to the same status finds it down.
-use {
-    smash::{
-        lua2cpp::*,
-        app::{lua_bind::*, *},
-        lib::lua_const::*,
-    },
-    smashline::{*, Priority::*},
-    skyline::hooks::InlineCtx,
+// space). Slots 68 and 43 run from src/specializer.rs's hooks at their call sites, as his do; the
+// flag also holds the status it was raised in, so a hit can never read one raised elsewhere.
+use smash::{
+    app::{lua_bind::*, *},
+    lib::lua_const::*,
 };
-
-/// Slot 68's call site in the damage handler, where the fighter is in x22 and the message in x24.
-const DAMAGE_SLOT: usize = 0x633f3c;
-/// 13.0.5's words there: mov w8, #0xf700 / ldr x0, [x22, x8] / cbz x0, +0x18 / ldr x8, [x0] /
-/// ldr x8, [x8, #0x220].
-const SITE: [u32; 5] = [0x529ee008, 0xf8686ac0, 0xb40000c0, 0xf9400008, 0xf9411108];
 
 const DOWN: i32 = -1;
 /// FLAG_NO_REACTION_HIT: the status it was raised in, or DOWN.
@@ -51,27 +44,16 @@ unsafe fn entry_of(boma: *mut BattleObjectModuleAccessor) -> usize {
     if e >= 8 { 0 } else { e }
 }
 
+/// His smash attack on Rat of Doom: the f-smash.
 unsafe fn is_smash_attack(status: i32) -> bool {
     status == *FIGHTER_STATUS_KIND_ATTACK_S4
-        || status == *FIGHTER_STATUS_KIND_ATTACK_LW4
-        || status == *FIGHTER_STATUS_KIND_ATTACK_HI4
 }
 
-/// Slot 68's flag, at the point in the damage handler his slot runs.
-#[skyline::hook(offset = DAMAGE_SLOT, inline)]
-unsafe fn damage_slot(ctx: &mut InlineCtx) {
-    let fighter = ctx.registers[22].x() as *const u8;
-    let msg = ctx.registers[24].x() as *const u8;
-    if fighter.is_null() || msg.is_null() {
-        return;
-    }
-    let boma = *(fighter.add(0x20) as *const *mut BattleObjectModuleAccessor);
-    if boma.is_null()
-        || utility::get_kind(&mut *boma) != *FIGHTER_KIND_PIKACHU
-        || !crate::charaslot::is_rat_costume(boma)
-    {
-        return;
-    }
+/// vc_pikachu_damage02, for his vc_littlemac_damage02.
+const ARMOR_VOICE: u64 = 0x13_db1c_ec3b;
+
+/// Slot 68 (0xc45d70), for a damage message.
+pub unsafe fn on_damage(boma: *mut BattleObjectModuleAccessor, msg: *const u8) {
     let info = *(msg.add(0x10) as *const *const u8);
     if info.is_null() {
         return;
@@ -88,10 +70,22 @@ unsafe fn damage_slot(ctx: &mut InlineCtx) {
     let entry = entry_of(boma);
     let status = StatusModule::status_kind(boma);
     NO_REACTION_HIT[entry] = status;
+    if is_smash_attack(status) {
+        // His sound script, as sv_animcmd::PLAY_SE and SET_PLAY_INHIVIT make the calls
+        // (SoundModule vtable +0xa8 with 1, 0, 0, 0, 0; +0x258 with 5).
+        let voice = smash::phx::Hash40 { hash: ARMOR_VOICE };
+        SoundModule::play_se(boma, voice, true, false, false, false, smash::app::enSEType(0));
+        SoundModule::set_play_inhivit(boma, voice, 5);
+    }
     crate::telemetry::sink::diag(format!(
         "[rat] CUE p{entry} took {damage:.1}% with no reaction in {status:#x} -- FLAG_NO_REACTION_HIT{}",
         if is_smash_attack(status) { ", in a smash attack" } else { "" }
     ));
+}
+
+/// Slot 43 (0xc45f80): the flag is lowered on every status change.
+pub unsafe fn on_status_change(boma: *mut BattleObjectModuleAccessor) {
+    NO_REACTION_HIT[entry_of(boma)] = DOWN;
 }
 
 /// Slot 36's smash-attack branch. `damage` is the message's own (+0xc); his slot is handed it after
@@ -108,34 +102,4 @@ pub unsafe fn armored_smash_hit(boma: *mut BattleObjectModuleAccessor, msg: *con
         return;
     }
     crate::critical::request(boma, rec, &crate::critical::LITTLEMAC_ATTACK4, "armored smash attack");
-}
-
-/// Slot 43's half: down once the status it was raised in is over.
-unsafe extern "C" fn pikachu_cue_frame(fighter: &mut L2CFighterCommon) {
-    let boma = fighter.module_accessor;
-    let entry = entry_of(boma);
-    if NO_REACTION_HIT[entry] != DOWN && NO_REACTION_HIT[entry] != StatusModule::status_kind(boma) {
-        NO_REACTION_HIT[entry] = DOWN;
-    }
-}
-
-pub fn install() {
-    crate::charaslot::agent("pikachu")
-        .on_line(Main, pikachu_cue_frame)
-        .install();
-    unsafe {
-        let text = skyline::hooks::getRegionAddress(skyline::hooks::Region::Text) as usize;
-        let code = (text + DAMAGE_SLOT) as *const u32;
-        let got: Vec<u32> = (0..SITE.len()).map(|i| *code.add(i)).collect();
-        if got.as_slice() != SITE {
-            crate::telemetry::sink::diag(format!(
-                "[rat] CUE armor flag not armed: main+{DAMAGE_SLOT:#x} is {got:08x?}, 13.0.5 has {SITE:08x?}"
-            ));
-            return;
-        }
-        skyline::install_hook!(damage_slot);
-        crate::telemetry::sink::diag(format!(
-            "[rat] CUE armor flag armed at main+{DAMAGE_SLOT:#x}: Little Mac's slot-68 test"
-        ));
-    }
 }

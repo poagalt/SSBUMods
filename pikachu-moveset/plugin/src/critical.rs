@@ -93,14 +93,33 @@ static mut OK: bool = false;
 /// The addresses of the two singletons' `instance_`.
 static mut PARAMS: usize = 0;
 static mut CUT_IN: usize = 0;
+static mut SLOW: usize = 0;
 static mut ORIGINALS_LOGGED: bool = false;
+
+/// Is a global slow running -- the critical zoom's own slow motion among them? Incineroar's frame
+/// slot (0xab8a20) stops Revenge's timer for it: `BattleObjectSlow::instance_` byte +8 set and
+/// word +0 non-zero.
+pub unsafe fn global_slow() -> bool {
+    if SLOW == 0 {
+        return false;
+    }
+    let slow = *(SLOW as *const usize);
+    slow != 0 && *((slow + 8) as *const u8) != 0 && *(slow as *const u32) != 0
+}
 
 unsafe fn entry_of(boma: *mut BattleObjectModuleAccessor) -> usize {
     WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_ENTRY_ID) as usize
 }
 
+/// TWO loads, as 0x695f20 makes them (`ldr x8, [x28, #0x850]; ldr x8, [x8]`): `instance_` (in
+/// .bss) holds a wrapper whose first word is the manager. One load read the wrapper's +0xbc, a
+/// constant 1.15f, and the 10-19 build reported every request as not taken.
 unsafe fn cut_in_type() -> i32 {
-    let manager = *(CUT_IN as *const usize);
+    let wrapper = *(CUT_IN as *const usize);
+    if wrapper == 0 {
+        return -1;
+    }
+    let manager = *(wrapper as *const usize);
     if manager == 0 {
         return -1;
     }
@@ -180,6 +199,7 @@ pub fn install() {
         }
         PARAMS = symbol("_ZN3lib9SingletonIN3app21FighterParamAccessor2EE9instance_E\0");
         CUT_IN = symbol("_ZN3lib9SingletonIN3app19FighterCutInManagerEE9instance_E\0");
+        SLOW = symbol("_ZN3lib9SingletonIN3app16BattleObjectSlowEE9instance_E\0");
         if PARAMS == 0 || CUT_IN == 0 {
             crate::telemetry::sink::diag(format!(
                 "[rat] CRITICAL not armed: FighterParamAccessor2 at {PARAMS:#x}, FighterCutInManager at {CUT_IN:#x}"
