@@ -44,6 +44,12 @@ unsafe extern "C" fn pikachu_game_speciallwstart(agent: &mut L2CAgentBase) {
         super::speciallw::close_window(agent.module_accessor);
     }
     macros::FT_MOTION_RATE(agent, 0.5);
+    frame(agent.lua_state_agent, 32.0);
+    if macros::is_excute(agent) {
+        // Incineroar: the stance's ledge check goes to ALWAYS here, in both stances -- the status
+        // starts with NONE (`revenge_pre`). Missing until 2026-10-20 (deep specials audit).
+        notify_event_msc_cmd!(agent, Hash40::new_raw(0x2127e37c07), *GROUND_CLIFF_CHECK_KIND_ALWAYS);
+    }
     frame(agent.lua_state_agent, 46.0);
     macros::FT_MOTION_RATE(agent, 1.0);
 }

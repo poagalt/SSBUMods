@@ -908,6 +908,14 @@ unsafe fn revenge_pre(fighter: &mut L2CFighterCommon, trigger_on: bool) -> L2CVa
     0.into()
 }
 
+/// PIKACHU'S OWN INIT LINE, SILENCED. SPECIAL_LW is one of his vanilla status kinds, so a line the
+/// port does not register is not absent -- it is HIS, and it runs: Thunder's init (lua2cpp_pikachu SpecialLw/init.c) on every Revenge entry. Incineroar's
+/// SpecialLw has no init line, so the line that matches the source is one that does nothing
+/// (2026-10-20, deep audit; enforced by tools/check-statuslines.sh).
+unsafe extern "C" fn pikachu_speciallw_init(_fighter: &mut L2CFighterCommon) -> L2CValue {
+    0.into()
+}
+
 unsafe extern "C" fn pikachu_speciallw_main(fighter: &mut L2CFighterCommon) -> L2CValue {
     let boma = fighter.module_accessor;
     let entry = entry_of(boma);
@@ -1502,6 +1510,7 @@ pub unsafe extern "C" fn pikachu_revenge_frame(fighter: &mut L2CFighterCommon) {
 pub fn install() {
     crate::charaslot::agent("pikachu")
         .status(Pre,  *FIGHTER_STATUS_KIND_SPECIAL_LW, pikachu_speciallw_pre)
+        .status(Init, *FIGHTER_STATUS_KIND_SPECIAL_LW, pikachu_speciallw_init)
         .status(Main, *FIGHTER_STATUS_KIND_SPECIAL_LW, pikachu_speciallw_main)
         .status(End,  *FIGHTER_STATUS_KIND_SPECIAL_LW, pikachu_speciallw_end)
         // `Exit` AND NOT `End` ON THE TWO NEW ONES, WHICH WAS A DEAD REGISTRATION AND A LATENT BUG.

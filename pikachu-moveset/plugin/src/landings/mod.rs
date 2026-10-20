@@ -70,8 +70,53 @@ unsafe extern "C" fn pikachu_game_landingairhi(_agent: &mut L2CAgentBase) {}
 // ---- landing lw (Pyra has none) : empty override of game_landingairlw ----
 unsafe extern "C" fn pikachu_game_landingairlw(_agent: &mut L2CAgentBase) {}
 
-// ---- landing lw (Pyra has none) : sound_landingairlw -> Pikachu's own se_pikachu_landing02 ----
+// ---- landing f (Wolf) : effect_landingairf and sound_landingairf only (no game script) ----
+unsafe extern "C" fn pikachu_effect_landingairf(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        macros::LANDING_EFFECT(agent, Hash40::new("sys_down_smoke"), Hash40::new("top"), 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, false);
+    }
+}
+unsafe extern "C" fn pikachu_sound_landingairf(agent: &mut L2CAgentBase) {
+    frame(agent.lua_state_agent, 5.0);
+    if macros::is_excute(agent) {
+        macros::PLAY_LANDING_SE(agent, Hash40::new("se_pikachu_landing02"));
+    }
+}
+
+// ---- landing b (Cloud) : effect_landingairb and sound_landingairb only (no game script) ----
+unsafe extern "C" fn pikachu_effect_landingairb(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        macros::LANDING_EFFECT(agent, Hash40::new("sys_down_smoke"), Hash40::new("top"), 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, false);
+    }
+}
+unsafe extern "C" fn pikachu_sound_landingairb(agent: &mut L2CAgentBase) {
+    frame(agent.lua_state_agent, 2.0);
+    if macros::is_excute(agent) {
+        macros::PLAY_LANDING_SE(agent, Hash40::new("se_pikachu_landing02"));
+    }
+}
+
+// ---- landing hi (Corrin) : effect_landingairhi and sound_landingairhi only (no game script) ----
+unsafe extern "C" fn pikachu_effect_landingairhi(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        macros::LANDING_EFFECT(agent, Hash40::new("sys_v_smoke_a"), Hash40::new("top"), 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, false);
+    }
+}
+unsafe extern "C" fn pikachu_sound_landingairhi(agent: &mut L2CAgentBase) {
+    frame(agent.lua_state_agent, 2.0);
+    if macros::is_excute(agent) {
+        macros::PLAY_LANDING_SE(agent, Hash40::new("se_pikachu_landing02"));
+    }
+}
+
+// ---- landing lw (Pyra) : effect_landingairlw and sound_landingairlw only (no game script) ----
+unsafe extern "C" fn pikachu_effect_landingairlw(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        macros::LANDING_EFFECT(agent, Hash40::new("sys_down_smoke"), Hash40::new("top"), 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, false);
+    }
+}
 unsafe extern "C" fn pikachu_sound_landingairlw(agent: &mut L2CAgentBase) {
+    frame(agent.lua_state_agent, 2.0);
     if macros::is_excute(agent) {
         macros::PLAY_LANDING_SE(agent, Hash40::new("se_pikachu_landing02"));
     }
@@ -86,6 +131,13 @@ pub fn install() {
         .game_acmd("game_landingairb", pikachu_game_landingairb, Default)
         .game_acmd("game_landingairhi", pikachu_game_landingairhi, Default)
         .game_acmd("game_landingairlw", pikachu_game_landingairlw, Default)
+        .effect_acmd("effect_landingairf", pikachu_effect_landingairf, Default)
+        .sound_acmd("sound_landingairf", pikachu_sound_landingairf, Default)
+        .effect_acmd("effect_landingairb", pikachu_effect_landingairb, Default)
+        .sound_acmd("sound_landingairb", pikachu_sound_landingairb, Default)
+        .effect_acmd("effect_landingairhi", pikachu_effect_landingairhi, Default)
+        .sound_acmd("sound_landingairhi", pikachu_sound_landingairhi, Default)
+        .effect_acmd("effect_landingairlw", pikachu_effect_landingairlw, Default)
         .sound_acmd("sound_landingairlw", pikachu_sound_landingairlw, Default)
         .install();
 }

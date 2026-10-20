@@ -530,6 +530,20 @@ unsafe extern "C" fn special_n_pre(fighter: &mut L2CFighterCommon) -> L2CValue {
     0.into()
 }
 
+/// PIKACHU'S OWN EXEC LINE, SILENCED. SPECIAL_N is one of his vanilla status kinds, so a line the
+/// port does not register is not absent -- it is HIS, and it runs: Thunder Jolt's exec (lua2cpp_pikachu SpecialN/exec.c), every frame of the windup. Piranha Plant's
+/// SpecialN has an exec line that returns 0 and does nothing else (SpecialN/exec.c), so the line that matches the source is one that does nothing
+/// (2026-10-20, deep audit; enforced by tools/check-statuslines.sh).
+unsafe extern "C" fn special_n_exec(_fighter: &mut L2CFighterCommon) -> L2CValue {
+    0.into()
+}
+
+/// His SpecialN EXIT, which is also a bare `return 0` (SpecialN/exit.c). Pikachu has none, so this
+/// changes nothing on the card; it is registered because the source has the line.
+unsafe extern "C" fn special_n_exit(_fighter: &mut L2CFighterCommon) -> L2CValue {
+    0.into()
+}
+
 unsafe extern "C" fn special_n_init(fighter: &mut L2CFighterCommon) -> L2CValue {
     init_kinetics(fighter);
     0.into()
@@ -890,6 +904,8 @@ pub fn install() {
     crate::charaslot::agent("pikachu")
         .status(Pre, *FIGHTER_STATUS_KIND_SPECIAL_N, special_n_pre)
         .status(Init, *FIGHTER_STATUS_KIND_SPECIAL_N, special_n_init)
+        .status(Exec, *FIGHTER_STATUS_KIND_SPECIAL_N, special_n_exec)
+        .status(Exit, *FIGHTER_STATUS_KIND_SPECIAL_N, special_n_exit)
         .status(Main, *FIGHTER_STATUS_KIND_SPECIAL_N, special_n_main)
         .status(End, *FIGHTER_STATUS_KIND_SPECIAL_N, special_n_end)
         .status(Pre, RAT_STATUS_KIND_SPECIAL_N_LOOP, loop_pre)

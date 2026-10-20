@@ -60,9 +60,9 @@ eflame:landing_air_lw
 plizardon:catch
 plizardon:catch_dash
 plizardon:catch_turn
-palutena:catch_wait
-palutena:catch_pull
-palutena:catch_cut
+plizardon:catch_wait
+plizardon:catch_pull
+plizardon:catch_cut
 demon:catch_attack
 donkey:throw_f
 ness:throw_b

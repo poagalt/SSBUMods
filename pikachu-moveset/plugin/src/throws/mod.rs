@@ -425,6 +425,117 @@ unsafe extern "C" fn pikachu_sound_throwflw(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- cargo carry wait (Donkey Kong) : effect_shoulderwait and sound_shoulderwait only (no game script) ----
+unsafe extern "C" fn pikachu_effect_shoulderwait(agent: &mut L2CAgentBase) {
+
+}
+unsafe extern "C" fn pikachu_sound_shoulderwait(agent: &mut L2CAgentBase) {
+    frame(agent.lua_state_agent, 1.0);
+    if macros::is_excute(agent) {
+        macros::PLAY_SE(agent, Hash40::new("se_pikachu_squat"));
+    }
+    frame(agent.lua_state_agent, 4.0);
+    if macros::is_excute(agent) {
+        macros::PLAY_SE(agent, Hash40::new("se_pikachu_rise"));
+    }
+}
+
+// ---- cargo carry turn (Donkey Kong) : effect_shoulderturn and sound_shoulderturn only (no game script) ----
+unsafe extern "C" fn pikachu_effect_shoulderturn(agent: &mut L2CAgentBase) {
+
+}
+unsafe extern "C" fn pikachu_sound_shoulderturn(agent: &mut L2CAgentBase) {
+    frame(agent.lua_state_agent, 6.0);
+    if macros::is_excute(agent) {
+        macros::PLAY_STEP(agent, Hash40::new("se_pikachu_step_right_m"));
+    }
+    frame(agent.lua_state_agent, 11.0);
+    if macros::is_excute(agent) {
+        macros::PLAY_STEP(agent, Hash40::new("se_pikachu_step_left_m"));
+    }
+}
+
+// ---- cargo carry walk slow (Donkey Kong) : effect_shoulderwalkslow and sound_shoulderwalkslow only (no game script) ----
+unsafe extern "C" fn pikachu_effect_shoulderwalkslow(agent: &mut L2CAgentBase) {
+
+}
+unsafe extern "C" fn pikachu_sound_shoulderwalkslow(agent: &mut L2CAgentBase) {
+    loop {
+    frame(agent.lua_state_agent, 2.0);
+    if macros::is_excute(agent) {
+        macros::PLAY_STEP(agent, Hash40::new("se_pikachu_step_left_s"));
+    }
+    frame(agent.lua_state_agent, 16.0);
+    if macros::is_excute(agent) {
+        macros::PLAY_STEP(agent, Hash40::new("se_pikachu_step_right_s"));
+    }
+    agent.clear_lua_stack();
+    smash::app::sv_animcmd::wait_loop_sync_mot(agent.lua_state_agent);
+    }
+}
+
+// ---- cargo carry walk middle (Donkey Kong) : effect_shoulderwalkmiddle and sound_shoulderwalkmiddle only (no game script) ----
+unsafe extern "C" fn pikachu_effect_shoulderwalkmiddle(agent: &mut L2CAgentBase) {
+
+}
+unsafe extern "C" fn pikachu_sound_shoulderwalkmiddle(agent: &mut L2CAgentBase) {
+    loop {
+    frame(agent.lua_state_agent, 13.0);
+    if macros::is_excute(agent) {
+        macros::PLAY_STEP(agent, Hash40::new("se_pikachu_step_left_m"));
+    }
+    frame(agent.lua_state_agent, 27.0);
+    if macros::is_excute(agent) {
+        macros::PLAY_STEP(agent, Hash40::new("se_pikachu_step_right_m"));
+    }
+    agent.clear_lua_stack();
+    smash::app::sv_animcmd::wait_loop_sync_mot(agent.lua_state_agent);
+    }
+}
+
+// ---- cargo carry walk fast (Donkey Kong) : effect_shoulderwalkfast and sound_shoulderwalkfast only (no game script) ----
+unsafe extern "C" fn pikachu_effect_shoulderwalkfast(agent: &mut L2CAgentBase) {
+
+}
+unsafe extern "C" fn pikachu_sound_shoulderwalkfast(agent: &mut L2CAgentBase) {
+    loop {
+    frame(agent.lua_state_agent, 1.0);
+    if macros::is_excute(agent) {
+        macros::PLAY_STEP(agent, Hash40::new("se_pikachu_step_left_m"));
+    }
+    frame(agent.lua_state_agent, 15.0);
+    if macros::is_excute(agent) {
+        macros::PLAY_STEP(agent, Hash40::new("se_pikachu_step_right_m"));
+    }
+    agent.clear_lua_stack();
+    smash::app::sv_animcmd::wait_loop_sync_mot(agent.lua_state_agent);
+    }
+}
+
+// ---- cargo carry jump (Donkey Kong) : effect_shoulderjump and sound_shoulderjump only (no game script) ----
+unsafe extern "C" fn pikachu_effect_shoulderjump(agent: &mut L2CAgentBase) {
+
+}
+unsafe extern "C" fn pikachu_sound_shoulderjump(agent: &mut L2CAgentBase) {
+    frame(agent.lua_state_agent, 3.0);
+    if macros::is_excute(agent) {
+        macros::PLAY_SE(agent, Hash40::new("se_pikachu_jump01"));
+    }
+}
+
+// ---- cargo carry landing (Donkey Kong) : effect_shoulderlanding and sound_shoulderlanding only (no game script) ----
+unsafe extern "C" fn pikachu_effect_shoulderlanding(agent: &mut L2CAgentBase) {
+    if macros::is_excute(agent) {
+        macros::LANDING_EFFECT(agent, Hash40::new("sys_landing_smoke"), Hash40::new("top"), 0, 0, 0, 0, 0, 0, 1.2, 0, 0, 0, 0, 0, 0, true);
+    }
+}
+unsafe extern "C" fn pikachu_sound_shoulderlanding(agent: &mut L2CAgentBase) {
+    frame(agent.lua_state_agent, 6.0);
+    if macros::is_excute(agent) {
+        macros::PLAY_LANDING_SE(agent, Hash40::new("se_pikachu_landing02"));
+    }
+}
+
 // ---- b-throw (Ness) : game_throwb ----
 unsafe extern "C" fn pikachu_game_throwb(agent: &mut L2CAgentBase) {
     if macros::is_excute(agent) {
@@ -638,6 +749,20 @@ pub fn install() {
         .game_acmd("game_throwflw", pikachu_game_throwflw, Default)
         .effect_acmd("effect_throwflw", pikachu_effect_throwflw, Default)
         .sound_acmd("sound_throwflw", pikachu_sound_throwflw, Default)
+        .effect_acmd("effect_shoulderwait", pikachu_effect_shoulderwait, Default)
+        .sound_acmd("sound_shoulderwait", pikachu_sound_shoulderwait, Default)
+        .effect_acmd("effect_shoulderturn", pikachu_effect_shoulderturn, Default)
+        .sound_acmd("sound_shoulderturn", pikachu_sound_shoulderturn, Default)
+        .effect_acmd("effect_shoulderwalkslow", pikachu_effect_shoulderwalkslow, Default)
+        .sound_acmd("sound_shoulderwalkslow", pikachu_sound_shoulderwalkslow, Default)
+        .effect_acmd("effect_shoulderwalkmiddle", pikachu_effect_shoulderwalkmiddle, Default)
+        .sound_acmd("sound_shoulderwalkmiddle", pikachu_sound_shoulderwalkmiddle, Default)
+        .effect_acmd("effect_shoulderwalkfast", pikachu_effect_shoulderwalkfast, Default)
+        .sound_acmd("sound_shoulderwalkfast", pikachu_sound_shoulderwalkfast, Default)
+        .effect_acmd("effect_shoulderjump", pikachu_effect_shoulderjump, Default)
+        .sound_acmd("sound_shoulderjump", pikachu_sound_shoulderjump, Default)
+        .effect_acmd("effect_shoulderlanding", pikachu_effect_shoulderlanding, Default)
+        .sound_acmd("sound_shoulderlanding", pikachu_sound_shoulderlanding, Default)
         .game_acmd("game_throwb", pikachu_game_throwb, Default)
         .effect_acmd("effect_throwb", pikachu_effect_throwb, Default)
         .sound_acmd("sound_throwb", pikachu_sound_throwb, Default)

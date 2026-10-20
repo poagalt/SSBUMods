@@ -138,13 +138,18 @@ def port(lines, want):
             break
         body.append(ln.rstrip("\n"))
     out, problems = [], []
-    # Block stack: each entry is (emit_close, keep_children).
+    # Block stack: each entry is (emit_close, keep_children). `kinds` runs beside it, one entry
+    # per block: "exe" for an is_excute test, "lr" for the facing test, "other" for the rest.
     stack = []
+    kinds = []
+    # Closing braces the dump still owes for a block this port already closed (see `else {`).
+    owed = 0
 
     def live():
         return all(k for _, k in stack)
 
     last_closed = None
+    last_kind = None
     for raw in body:
         s = raw.strip()
         if not s:
@@ -152,59 +157,103 @@ def port(lines, want):
         # `}` and `else {` on separate lines, the way the dump prints them: the block that just
         # closed is re-opened as its else-arm. Rust accepts the newline, so an emitted branch
         # prints `else {` on its own line too.
+        # AN ELSE AFTER AN is_excute BLOCK BELONGS TO THE IF AROUND IT. Compiled ACMD never gives
+        # is_excute an else-arm, but the dump prints the facing test's else straight after the
+        # is_excute block inside its then-arm, and then closes the facing test one brace later:
+        #
+        #     if LR < 0 { if is_excute { A } else { if is_excute { B } } }     <- the dump
+        #     if LR < 0 { if is_excute { A } } else { if is_excute { B } }     <- the binary
+        #
+        # Little Mac's effect_attacks4lw (lua2cpp_littlemac 0x7100063a70) is the case: copied as
+        # dumped, its arc never played facing right (2026-10-20, deep smash audit). So the facing
+        # test is closed here, the else opened as ITS arm, and the dump's extra closer swallowed.
+        if s == "else {" and last_kind == "exe" and kinds and kinds[-1] == "lr":
+            emit, keep = stack.pop()
+            kinds.pop()
+            if emit and live():
+                out.append("    " * (len([1 for e, _ in stack if e]) + 1) + "}")
+            last_closed = None
+            last_kind = None
+            if live():
+                out.append("    " * (len([1 for e, _ in stack if e]) + 1) + "else {")
+            stack.append((True, True))
+            kinds.append("reparented")
+            owed += 1
+            continue
         if s == "else {":
             if last_closed is None:
                 problems.append("UNKNOWN statement: else { with no if before it")
                 stack.append((False, False))
+                kinds.append("other")
                 continue
             emit, keep = last_closed
             last_closed = None
+            last_kind = None
             if emit:
                 if live():
                     out.append("    " * (len([1 for e, _ in stack if e]) + 1) + "else {")
                 stack.append((True, True))
             else:
                 stack.append((False, not keep))
+            kinds.append("other")
             continue
         if s != "}":
             last_closed = None
+            last_kind = None
         depth = "    " * (len([1 for e, _ in stack if e]) + 1)
         m = COLOR_IF.match(s)
         if m:
             op, n = m.group(1), int(m.group(2))
             stack.append((False, (n == 0) if op == "==" else (n != 0)))
+            kinds.append("other")
             continue
         if s == "} else {":
             emit, keep = stack.pop()
+            kinds.pop()
             if emit:
                 if live():
                     out.append("    " * (len([1 for e, _ in stack if e]) + 1) + "} else {")
                 stack.append((True, keep))
             else:
                 stack.append((False, not keep))
+            kinds.append("other")
             continue
         if s.startswith("if ") and s.endswith("{"):
             if s == "if macros::is_excute(agent) {" or s.startswith("if get_value_float(agent.lua_state_agent, *SO_VAR_FLOAT_LR)"):
                 if live():
                     out.append(depth + s)
                 stack.append((True, True))
+                kinds.append("exe" if s == "if macros::is_excute(agent) {" else "lr")
                 continue
             problems.append("UNKNOWN condition: " + s)
             stack.append((False, False))
+            kinds.append("other")
             continue
         if s.startswith("for _ in ") and s.endswith("{"):
             if live():
                 out.append(depth + s)
             stack.append((True, True))
+            kinds.append("other")
             continue
         if s == "}":
             if not stack:
+                if owed:
+                    owed -= 1
+                    continue
                 problems.append("UNBALANCED brace")
                 continue
+            # The dump's closer for a facing test this port closed early: it arrives right after
+            # the re-parented else-arm closes, which is the only time `owed` is set.
+            if owed and last_kind == "else-arm":
+                owed -= 1
+                last_kind = None
+                continue
             emit, keep = stack.pop()
+            kind = kinds.pop()
             if emit and live():
                 out.append("    " * (len([1 for e, _ in stack if e]) + 1) + "}")
             last_closed = (emit, keep)
+            last_kind = "else-arm" if (owed and kind == "reparented") else kind
             continue
         if not live():
             continue
@@ -220,11 +269,24 @@ def port(lines, want):
             if err:
                 problems.append(err)
                 continue
+            # THE GUARD THE DUMP DROPS. The dump prints a script's LAST block without its
+            # `if is_excute` -- Little Mac's effect_attack100 has four is_excute calls per cycle in
+            # the binary (lua2cpp_littlemac 0x7100068f80) and three in the dump, the fourth effect
+            # left bare. An unguarded effect also fires while the engine skips through a script's
+            # frames with is_excute false, so a call outside every is_excute block is put back
+            # inside one (2026-10-20, deep normals audit).
+            if "exe" not in kinds:
+                out.append(depth + "if macros::is_excute(agent) {")
+                out.append(depth + "    " + line)
+                out.append(depth + "}")
+                continue
             out.append(depth + line)
             continue
         problems.append("UNKNOWN statement: " + s)
     if stack:
         problems.append("UNBALANCED: %d block(s) left open" % len(stack))
+    if owed:
+        problems.append("UNBALANCED: %d re-parented else closer(s) never arrived" % owed)
     return out, problems
 
 
@@ -235,8 +297,18 @@ def main():
         i = args.index("--report")
         report = args[i + 1]
         del args[i:i + 2]
+    # --loop: the script is a do/while(true) in the binary, which the dump flattens to one pass.
+    # Little Mac's effect_attack100 (lua2cpp_littlemac 0x7100068f80) is the case: its four blocks
+    # repeat every 11 frames with nothing at the end of the cycle -- no wait_loop_clear, no
+    # wait_loop_sync_mot -- so the body goes inside a bare `loop`, in the dump's order, which the
+    # binary confirms is not rotated (2026-10-20, deep normals audit).
+    loop = "--loop" in args
+    if loop:
+        args.remove("--loop")
     src, want = args
     out, problems = port(open(src, encoding="utf-8").read().split("\n"), want)
+    if loop:
+        out = ["    loop {"] + ["    " + ln for ln in out] + ["    }"]
     print("\n".join(out))
     if problems:
         for p in problems:

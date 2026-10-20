@@ -95,10 +95,46 @@ while IFS='|' read -r kind f dir; do
     done
 done <<< "$MAP"
 
+# THE VANILLA KINDS, CHECKED BOTH WAYS. The table above is the port's own new statuses, which have
+# no host code: a line nobody registers simply does not exist. The four specials reuse Pikachu's
+# own status kinds, and there a line nobody registers is not absent -- it is PIKACHU'S, and it
+# runs. Until 2026-10-20 none of the four was in any table, and three of his lines were running
+# under a donor's move (deep audit): Skull Bash's init on every whip, Thunder's init on every
+# Revenge, Thunder Jolt's exec on every Ptooie windup. So for these a line must be registered if
+# the DONOR has it (so his runs) or if PIKACHU has it (so it is silenced, with an empty body when
+# the donor's is empty or absent).
+VANILLA="
+FIGHTER_STATUS_KIND_SPECIAL_S|gaogaen|SpecialS
+FIGHTER_STATUS_KIND_SPECIAL_N|packun|SpecialN
+FIGHTER_STATUS_KIND_SPECIAL_LW|gaogaen|SpecialLw
+FIGHTER_STATUS_KIND_SPECIAL_HI|gamewatch|SpecialHi
+"
+while IFS='|' read -r kind f dir; do
+    case "${kind:-}" in '' | \#*) continue ;; esac
+    src="$D/lua2cpp_$f.nro/$f/$f/status/$dir"
+    host="$D/lua2cpp_pikachu.nro/pikachu/pikachu/status/$dir"
+    if [ ! -d "$src" ] || [ ! -d "$host" ]; then
+        echo "  FAIL no decomp for $f $dir or pikachu $dir -- cannot verify $kind"
+        rc=1; continue
+    fi
+    for line in init:Init exec:Exec exit:Exit; do
+        file=${line%%:*}; want=${line##*:}
+        [ -f "$src/$file.c" ] || [ -f "$host/$file.c" ] || continue
+        checked=$((checked+1))
+        if ! grep -rqsE "\.status\($want,[[:space:]]*\*$kind," pikachu-moveset/plugin/src/; then
+            who="$f $dir/$file.c"
+            [ -f "$src/$file.c" ] || who="pikachu $dir/$file.c, which would run under $f's move"
+            missing="$missing
+       $want on $kind  ($who)"
+            rc=1
+        fi
+    done
+done <<< "$VANILLA"
+
 if [ -n "$missing" ]; then
     echo "  FAIL the source has these status lines and the port registers none of them:$missing"
 else
-    echo "  ok  every Init/Exec/Exit the source has is registered ($checked line(s) checked)"
+    echo "  ok  every Init/Exec/Exit the source has is registered, and none of Pikachu's own runs under a donor's special ($checked line(s) checked)"
 fi
 
 # AND EVERY NEW STATUS THAT REGISTERS `End` MUST REGISTER `Exit` TOO, BECAUSE `End` NEVER ARRIVES.

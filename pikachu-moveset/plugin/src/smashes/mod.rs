@@ -168,11 +168,11 @@ unsafe extern "C" fn pikachu_effect_attacks4lw(agent: &mut L2CAgentBase) {
             macros::EFFECT_FOLLOW(agent, Hash40::new("littlemac_attack_arc"), Hash40::new("top"), 0, 7.2, -3, -160, -136, 156, 0.8, false);
             macros::LAST_EFFECT_SET_RATE(agent, 1.4);
         }
-        else {
-            if macros::is_excute(agent) {
-                macros::EFFECT_FOLLOW(agent, Hash40::new("littlemac_attack_arc"), Hash40::new("top"), 0, 7, -1, -150, -136, 165, 0.8, false);
-                macros::LAST_EFFECT_SET_RATE(agent, 1.4);
-            }
+    }
+    else {
+        if macros::is_excute(agent) {
+            macros::EFFECT_FOLLOW(agent, Hash40::new("littlemac_attack_arc"), Hash40::new("top"), 0, 7, -1, -150, -136, 165, 0.8, false);
+            macros::LAST_EFFECT_SET_RATE(agent, 1.4);
         }
     }
     frame(agent.lua_state_agent, 15.0);
@@ -318,6 +318,65 @@ unsafe extern "C" fn pikachu_sound_attacklw4(agent: &mut L2CAgentBase) {
     }
 }
 
+// ---- f-smash charge (Little Mac) : effect_attacks4charge and sound_attacks4charge only (no game script) ----
+unsafe extern "C" fn pikachu_effect_attacks4charge(agent: &mut L2CAgentBase) {
+    frame(agent.lua_state_agent, 5.0);
+    if macros::is_excute(agent) {
+        macros::FOOT_EFFECT(agent, Hash40::new("sys_run_smoke"), Hash40::new("top"), 0, 0, 0, 0, 0, 0, 1, 12, 0, 4, 0, 0, 0, false);
+    }
+    wait(agent.lua_state_agent, 5.0);
+    if macros::is_excute(agent) {
+        macros::EFFECT(agent, Hash40::new("sys_smash_flash_s"), Hash40::new("haver"), -2, 0, 4, 0, 0, 0, 1, 4, 4, 4, 0, 0, 0, false);
+    }
+}
+unsafe extern "C" fn pikachu_sound_attacks4charge(agent: &mut L2CAgentBase) {
+    frame(agent.lua_state_agent, 2.0);
+    if macros::is_excute(agent) {
+        macros::PLAY_SE(agent, Hash40::new("se_common_smash_start"));
+    }
+}
+
+// ---- u-smash charge (Fox) : effect_attackhi4charge and sound_attackhi4charge only (no game script) ----
+unsafe extern "C" fn pikachu_effect_attackhi4charge(agent: &mut L2CAgentBase) {
+    frame(agent.lua_state_agent, 5.0);
+    if macros::is_excute(agent) {
+        macros::FOOT_EFFECT(agent, Hash40::new("sys_run_smoke"), Hash40::new("top"), 2, 0, 0, 0, 0, 0, 1, 12, 0, 4, 0, 0, 0, false);
+    }
+    wait(agent.lua_state_agent, 5.0);
+    if macros::is_excute(agent) {
+        macros::EFFECT(agent, Hash40::new("sys_smash_flash_s"), Hash40::new("toer"), 0, 0, 0, 0, 0, 0, 1, 2, 2, 2, 0, 0, 0, false);
+    }
+}
+unsafe extern "C" fn pikachu_sound_attackhi4charge(agent: &mut L2CAgentBase) {
+    frame(agent.lua_state_agent, 2.0);
+    if macros::is_excute(agent) {
+        macros::PLAY_SE(agent, Hash40::new("se_common_smash_start"));
+    }
+}
+
+// ---- d-smash charge (Game & Watch) : effect_attacklw4charge and sound_attacklw4charge only (no game script) ----
+unsafe extern "C" fn pikachu_effect_attacklw4charge(agent: &mut L2CAgentBase) {
+    frame(agent.lua_state_agent, 5.0);
+    if macros::is_excute(agent) {
+        macros::FOOT_EFFECT(agent, Hash40::new("sys_run_smoke"), Hash40::new("top"), -2, 0, 0, 0, 0, 0, 1, 6, 0, 4, 0, 0, 0, false);
+    }
+    wait(agent.lua_state_agent, 5.0);
+    if macros::is_excute(agent) {
+        macros::EFFECT(agent, Hash40::new("sys_smash_flash_s"), Hash40::new("havel"), 0, 6, 0, 0, 0, 0, 1, 5, 5, 5, 0, 0, 0, true);
+        macros::EFFECT(agent, Hash40::new("sys_smash_flash_s"), Hash40::new("haver"), 0, 6, 0, 0, 0, 0, 1, 5, 5, 5, 0, 0, 0, true);
+        macros::EFFECT(agent, Hash40::new("sys_run_smoke"), Hash40::new("top"), 2, 0, 0, 0, 180, 0, 1, 6, 0, 4, 0, 0, 0, false);
+    }
+    wait(agent.lua_state_agent, 5.0);
+    if macros::is_excute(agent) {
+        macros::EFFECT(agent, Hash40::new("sys_smash_flash_s"), Hash40::new("havel"), 0, 6, 0, 0, 0, 0, 1, 4, 4, 4, 0, 0, 0, true);
+    }
+    if macros::is_excute(agent) {
+        macros::EFFECT(agent, Hash40::new("sys_smash_flash_s"), Hash40::new("haver"), 0, 6, 0, 0, 0, 0, 1, 4, 4, 4, 0, 0, 0, true);
+    }
+}
+unsafe extern "C" fn pikachu_sound_attacklw4charge(agent: &mut L2CAgentBase) {
+}
+
 pub fn install() {
     crate::charaslot::agent("pikachu")
         .game_acmd("game_attacks4", pikachu_game_attacks4, Default)
@@ -335,5 +394,11 @@ pub fn install() {
         .game_acmd("game_attacklw4", pikachu_game_attacklw4, Default)
         .effect_acmd("effect_attacklw4", pikachu_effect_attacklw4, Default)
         .sound_acmd("sound_attacklw4", pikachu_sound_attacklw4, Default)
+        .effect_acmd("effect_attacks4charge", pikachu_effect_attacks4charge, Default)
+        .sound_acmd("sound_attacks4charge", pikachu_sound_attacks4charge, Default)
+        .effect_acmd("effect_attackhi4charge", pikachu_effect_attackhi4charge, Default)
+        .sound_acmd("sound_attackhi4charge", pikachu_sound_attackhi4charge, Default)
+        .effect_acmd("effect_attacklw4charge", pikachu_effect_attacklw4charge, Default)
+        .sound_acmd("sound_attacklw4charge", pikachu_sound_attacklw4charge, Default)
         .install();
 }

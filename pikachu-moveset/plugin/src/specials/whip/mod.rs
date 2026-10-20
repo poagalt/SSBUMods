@@ -114,8 +114,8 @@ mod hit;
 //   NOT MODELLED: special_s_through_target_return_motion_frame_fix
 //
 // THE ONCE-PER-AIRTIME LOCKOUT. `state::invalid_special_air_s` is the flag this frame count feeds,
-// and nothing in the NRO reads the param -- the engine enforces it. `src/specials/lockout.rs`
-// already owns the port's version of this rule.
+// and nothing in the NRO reads the param -- the engine enforces it, in a per-kind case Pikachu
+// never reaches. `special_s_main` and `air_whip_refresh` are the port's version of the rule.
 //   NOT MODELLED: special_s_invalid_capture_frame
 //
 // REVENGE'S CRITICAL-HIT ZOOM, not the Final Smash camera as this line used to say. A Revenge-boosted
@@ -571,8 +571,14 @@ unsafe fn whip_release_teardown(fighter: &mut L2CFighterCommon) {
     let id = state::swing_thrown_fighter(entry);
     if let Some(vboma) = crate::victim::boma(id) {
         let st = StatusModule::status_kind(vboma);
+        // ALL SEVEN, 0x176..0x17c, which is the range his victim's handler for 0x1465ed7a5c tests
+        // (rope audit, section 1d). ATTACH_ROPE and RETURN were missing, so a Pikachu knocked out
+        // of THROW while the victim was on the ropes left them there: ATTACH_ROPE (common
+        // 0x710028e970) has no exit of its own (2026-10-20, deep whip audit, D14).
         if st == *FIGHTER_STATUS_KIND_SWING_GAOGAEN_CATCHED
             || st == *FIGHTER_STATUS_KIND_SWING_GAOGAEN_THROWN
+            || st == *FIGHTER_STATUS_KIND_SWING_GAOGAEN_ATTACH_ROPE
+            || st == *FIGHTER_STATUS_KIND_SWING_GAOGAEN_RETURN
             || st == *FIGHTER_STATUS_KIND_SWING_GAOGAEN_LARIAT
             || st == *FIGHTER_STATUS_KIND_SWING_GAOGAEN_SHOULDER
             || st == *FIGHTER_STATUS_KIND_SWING_GAOGAEN_FAILURE
@@ -712,6 +718,14 @@ unsafe extern "C" fn special_s_pre(fighter: &mut L2CFighterCommon) -> L2CValue {
 /// `select_cliff_hangdata` takes a GAOGAEN cliff-hang-data id, which is the same class of
 /// per-fighter constant, so it is not called: Pikachu keeps whatever ledge data his own status
 /// left, and the observable is how the whip behaves at a ledge.
+/// PIKACHU'S OWN INIT LINE, SILENCED. SPECIAL_S is one of his vanilla status kinds, so a line the
+/// port does not register is not absent -- it is HIS, and it runs: Skull Bash's init (lua2cpp_pikachu 0x7100009d20) resets and disables kinetic energies on every whip entry. Incineroar's
+/// SpecialS has no init line at all, so the line that matches the source is one that does nothing
+/// (2026-10-20, deep audit; enforced by tools/check-statuslines.sh).
+unsafe extern "C" fn special_s_init(_fighter: &mut L2CFighterCommon) -> L2CValue {
+    0.into()
+}
+
 unsafe extern "C" fn special_s_main(fighter: &mut L2CFighterCommon) -> L2CValue {
     let boma = fighter.module_accessor;
     let entry = entry_of(boma);
@@ -719,6 +733,13 @@ unsafe extern "C" fn special_s_main(fighter: &mut L2CFighterCommon) -> L2CValue 
     state::reset(entry);
     state::set_swing_thrown_fighter(entry, *BATTLE_OBJECT_ID_INVALID as u32);
     state::set_invalid_special_air_s(entry, true);
+    // AND THE FLAG NOW LIMITS SOMETHING. His is read by the engine's per-kind switch (main
+    // 0x351630, the same function that reads Steve's up-B flag), whose Incineroar case Pikachu
+    // never reaches -- so until 2026-10-20 the air whip could be used again and again before
+    // landing (deep whip audit). The lock is the engine's kind-independent one, as for the up-B:
+    // the side-special input term goes into the forbid set, which status changes do not reset,
+    // and `air_whip_refresh` lifts it when his slot 10 would clear the flag.
+    WorkModule::enable_transition_term_forbid(boma, *FIGHTER_STATUS_TRANSITION_TERM_ID_CONT_SPECIAL_S);
     // THE ROPE HAS TO EXIST BEFORE THE CATCH, NOT BEFORE THE THROW.
     //
     // `whip_update_areas` sets this too, but it only runs from the THROW status's loop -- and the
@@ -1269,6 +1290,42 @@ unsafe fn place_rope(abm: *mut BattleObjectModuleAccessor, x: f32, y: f32) {
     KineticModule::clear_speed_all(abm);
     let z = PostureModule::pos_z(abm);
     PostureModule::set_pos(abm, &Vector3f { x, y, z });
+}
+
+/// HIS SLOT 10 (main 0xab88e0), the only place his flag clears in play. Each frame, the flag goes
+/// off when he is on the ground, on a ledge, or in situation 3, or when his status is CATCH_CUT,
+/// CATCH_JUMP, CAPTURE_CUT, CAPTURE_JUMP or any of the five DAMAGE statuses -- the set
+/// `status - 0x3e < 0xe` under mask 0x3ec3. His slot 7 (0xab8390) clears it at a restart too,
+/// which is REBIRTH here. Lifting the forbid is the port's half of the same act.
+unsafe extern "C" fn air_whip_refresh(fighter: &mut L2CFighterCommon) {
+    let boma = fighter.module_accessor;
+    let entry = entry_of(boma);
+    if entry >= 8 || !state::invalid_special_air_s(entry) {
+        return;
+    }
+    let situation = StatusModule::situation_kind(boma);
+    let st = StatusModule::status_kind(boma);
+    let cleared = situation == *SITUATION_KIND_GROUND
+        || situation == *SITUATION_KIND_CLIFF
+        || situation == 3
+        || st == *FIGHTER_STATUS_KIND_CATCH_CUT
+        || st == *FIGHTER_STATUS_KIND_CATCH_JUMP
+        || st == *FIGHTER_STATUS_KIND_CAPTURE_CUT
+        || st == *FIGHTER_STATUS_KIND_CAPTURE_JUMP
+        || st == *FIGHTER_STATUS_KIND_DAMAGE
+        || st == *FIGHTER_STATUS_KIND_DAMAGE_AIR
+        || st == *FIGHTER_STATUS_KIND_DAMAGE_FLY
+        || st == *FIGHTER_STATUS_KIND_DAMAGE_FLY_ROLL
+        || st == *FIGHTER_STATUS_KIND_DAMAGE_FLY_METEOR
+        || st == *FIGHTER_STATUS_KIND_REBIRTH;
+    if !cleared {
+        return;
+    }
+    state::set_invalid_special_air_s(entry, false);
+    WorkModule::unable_transition_term_forbid(boma, *FIGHTER_STATUS_TRANSITION_TERM_ID_CONT_SPECIAL_S);
+    crate::telemetry::sink::log(format!(
+        "[rat] WHIP p{entry} air whip usable again (status {st:#x}, situation {situation})"
+    ));
 }
 
 unsafe extern "C" fn rope_watch(fighter: &mut L2CFighterCommon) {
@@ -2562,6 +2619,7 @@ const WHIP_CLIFF_HANGDATA_INDEX: u32 = 1;
 pub fn install() {
     crate::charaslot::agent("pikachu")
         .status(Pre, *FIGHTER_STATUS_KIND_SPECIAL_S, special_s_pre)
+        .status(Init, *FIGHTER_STATUS_KIND_SPECIAL_S, special_s_init)
         .status(Main, *FIGHTER_STATUS_KIND_SPECIAL_S, special_s_main)
         .status(End, *FIGHTER_STATUS_KIND_SPECIAL_S, special_s_end)
         .status(Pre, RAT_STATUS_KIND_SPECIAL_S_THROW, special_s_throw_pre)
@@ -2584,6 +2642,7 @@ pub fn install() {
         .status(Main, RAT_STATUS_KIND_SPECIAL_S_END, end_main)
         .status(End, RAT_STATUS_KIND_SPECIAL_S_END, end_end)
         .on_line(Main, rope_watch)
+        .on_line(Main, air_whip_refresh)
         .install();
     areas::install();
     catch::install();

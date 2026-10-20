@@ -53,6 +53,10 @@ se_master_attackair_n03	-
 se_master_attackair_n04	-
 se_master_attackair_n05	-
 se_master_landing02	se_pikachu_landing02
+se_wolf_landing02	se_pikachu_landing02
+se_cloud_landing02	se_pikachu_landing02
+se_kamui_landing02	se_pikachu_landing02
+se_eflame_landing02	se_pikachu_landing02
 se_wolf_attackair_f01	se_pikachu_attackair_f01
 se_cloud_attackair_b01	se_pikachu_attackair_l01
 se_kamui_attackair_h01	se_pikachu_attackair_l02
@@ -128,3 +132,15 @@ se_packun_special_n03	se_pikachu_special_n02
 se_packun_special_n02	-
 se_packun_special_n05	-
 se_packun_special_n06	-
+# ---- the cargo carry (Donkey Kong), 2026-10-20 ----
+# All movement: his feet, his squat and rise, his jump and landing. Pikachu's own jump plays no
+# voice line (lua2cpp_pikachu JumpFront/JumpBack), so DK's carry-jump grunt has nothing to become.
+se_donkey_squat	se_pikachu_squat
+se_donkey_rise	se_pikachu_rise
+se_donkey_step_left_s	se_pikachu_step_left_s
+se_donkey_step_right_s	se_pikachu_step_right_s
+se_donkey_step_left_m	se_pikachu_step_left_m
+se_donkey_step_right_m	se_pikachu_step_right_m
+se_donkey_jump01	se_pikachu_jump01
+se_donkey_landing02	se_pikachu_landing02
+vc_donkey_jump01	-
