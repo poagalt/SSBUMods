@@ -158,6 +158,20 @@ if ! curl -s "${CURL_AUTH[@]}" --connect-timeout 5 --max-time 10 -l "$B/" >/dev/
     exit 1
 fi
 
+# ARCROPOLIS'S OWN CONFLICT LIST, read on every deploy (2026-10-20). Two mods shipping one path is an
+# ARCropolis error screen at boot, and only one copy loads. The first announcer build shipped
+# vc_narration_characall.nus3audio, which Kermit over Ryu also ships; his copy loaded, both new
+# calls were silent, and nothing here noticed. ARCropolis rewrites conflicts.json at each boot, so
+# this reports the LAST boot's conflicts: a warning, not a refusal, since this deploy may be the fix.
+conflicts=$(curl -s "${CURL_AUTH[@]}" --max-time 15 "$B/ultimate/arcropolis/conflicts.json" 2>/dev/null | tr -d '\r')
+if printf '%s' "$conflicts" | grep -q "Rat of Doom"; then
+    echo "  WARNING: at the last boot ARCropolis found a conflict involving Rat of Doom"
+    echo "  (only one mod's copy loads; fold the other mod's file in, then move it aside):"
+    printf '%s\n' "$conflicts" | sed 's/^/    /'
+else
+    echo "  ok  no ARCropolis conflict involving Rat of Doom at the last boot"
+fi
+
 # A GUARD THAT REFUSED TO DEPLOY WHILE THE GAME RAN WAS HERE, AND IT WAS WRONG. Removed
 # 2026-09-19, same day it was added.
 #

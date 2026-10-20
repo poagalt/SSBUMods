@@ -25,6 +25,9 @@ group and priority. THE AUDIO is encoded by tools/dspadpcm.py to the same 48 kHz
 own calls use, and loudness-matched to Pikachu's call: the source clips sit about 10 dB under and
 10 dB over it, and the victory clip clips. Set MATCH_LOUDNESS = False to ship them as they are.
 
+One more input: the copies of this .nus3audio that other card mods ship (MERGED below), whose
+changed calls are carried in so that this file can replace theirs without silencing them.
+
 Reads the vanilla bank from work/sound/arc/sound/bank/narration (pulled with tools/arc-fetch.sh and
 tools/arc-pull/paths-sound.txt); writes ship/sound/bank/narration/vc_narration_characall.*.
 """
@@ -47,6 +50,17 @@ CALLS = [
 ]
 MATCH_LOUDNESS = True
 PEAK_LIMIT = 32000
+
+# OTHER MODS ON THE CARD THAT REPLACE THIS SAME .nus3audio, folded in (2026-10-20). ARCropolis
+# serves ONE file per path: a second mod shipping vc_narration_characall.nus3audio is a conflict
+# (its error screen at boot, conflicts.json), and only one copy loads. The first build lost to
+# Kermit over Ryu's 112-call copy, so tones 112 and 113 had no audio and both calls were silent.
+# So every such mod's changed calls are carried into this file, and its own copy moves to
+# /ultimate/disabled/narration-in-rat-of-doom/<mod>/ (work/skins-in/ops_narration_2026-10-20.py).
+# Only the calls that differ from vanilla are taken, and their tone records stay vanilla's: those
+# mods ship no .nus3bank, so this plays exactly what they played. Their copies are pulled into
+# work/narr/card-<mod>/. If one of them is removed from the card, drop its row here.
+MERGED = ["Kermit over Ryu"]
 
 
 def load(name):
@@ -118,6 +132,23 @@ target = rms(t_pcm)
 records = [t[1] for t in tones]
 out = list(entries)
 report = []
+for mod in MERGED:
+    path = os.path.join(ROOT, "work", "narr", "card-" + mod, BANK + ".nus3audio")
+    if not os.path.isfile(path):
+        die("%s is missing -- pull %s's copy from /ultimate/disabled/narration-in-rat-of-doom/%s/sound/bank/narration/"
+            % (path, mod, mod))
+    theirs = nus3.parse(open(path, "rb").read())
+    if [e["name"] for e in theirs] != names:
+        die("%s's %s.nus3audio does not hold the vanilla calls in the vanilla order" % (mod, BANK))
+    changed = [i for i in range(len(entries)) if theirs[i]["data"] != entries[i]["data"]]
+    if not changed:
+        die("%s's %s.nus3audio changes nothing; drop it from MERGED" % (mod, BANK))
+    for i in changed:
+        if out[i]["data"] != entries[i]["data"]:
+            die("two merged mods both change %s" % names[i])
+        key = entries[i]["key"]
+        out[i] = dict(entries[i], data=theirs[i]["data"], key=(key[0], key[1], "new", i))
+    report.append("carried from %s: %s" % (mod, ", ".join(names[i][len(BANK) + 1:] for i in changed)))
 for label, clip, what in CALLS:
     if label in names:
         die("%s is already in the bank" % label)
@@ -143,8 +174,11 @@ back = blib.tones(new_bank)
 if [x[0] for x in back] != names:
     die("the grown bank does not reparse to its own tones")
 audio = nus3.build(out)
-if [e["name"] for e in nus3.parse(audio)] != names:
+back_audio = nus3.parse(audio)
+if [e["name"] for e in back_audio] != names:
     die("the grown audio does not reparse to its own entries")
+if [e["data"] for e in back_audio] != [e["data"] for e in out]:
+    die("the grown audio does not hold the audio it was built from")
 label_file = blib.tonelabel(names)
 if blib.read_tonelabel(label_file) != {zlib.crc32(n.lower().encode()): i for i, n in enumerate(names)}:
     die("the grown .tonelabel does not index its own tones")
@@ -152,6 +186,7 @@ os.makedirs(SHIP, exist_ok=True)
 for ext, data in (("nus3audio", audio), ("nus3bank", new_bank), ("tonelabel", label_file)):
     with open(os.path.join(SHIP, "%s.%s" % (BANK, ext)), "wb") as fh:
         fh.write(data)
-print("  %s: %d calls plus Rat of Doom's two, %d in all" % (BANK, len(entries), len(names)))
+print("  %s: %d calls plus Rat of Doom's two, %d in all; %d other mod(s)' copy folded in"
+      % (BANK, len(entries), len(names), len(MERGED)))
 for r in report:
     print("    " + r)
