@@ -56,7 +56,9 @@ for f in $(grep -rhoE 'unsafe extern "C" fn pikachu_game_[a-z0-9]+' pikachu-move
            | sed 's/.*pikachu_game_//' | sort -u); do
     # Only the ones that actually anchor a hitbox to `top`.
     awk -v f="pikachu_game_$f" '
-        index($0, "fn " f "(") { inside = 1 }
+        # A one-line empty override (`fn x(..) {}`) closes on its own line. Without this the scan
+        # ran on into the NEXT function -- since 2026-10-20 a ported landing effect on `top`.
+        index($0, "fn " f "(") { inside = 1; if ($0 ~ /[{][}][ 	]*$/) { inside = 0 } }
         inside && /Hash40::new\("top"\)/ { found = 1 }
         inside && /^}/ { inside = 0 }
         END { exit !found }
