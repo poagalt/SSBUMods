@@ -44,6 +44,8 @@ mod phxvec;
 
 #[skyline::main(name = "rat_of_doom")]
 pub fn main() {
+    // The card writer first, so no line from any install below is written on the game's thread.
+    telemetry::sink::install();
     // ---- BISECT, 2026-10-17 -------------------------------------------------------------------
     //
     // Moving `librat_of_doom.nro` out of `plugins/` stopped the air-damage crash dead, with every
@@ -121,6 +123,6 @@ pub fn main() {
     charaslot::install();
 
     crate::telemetry::sink::diag(format!(
-        "[rat] BISECT moves={MOVES} specials={SPECIALS} weapons={WEAPONS} params={PARAMS}          cues={CUES} telemetry_frame={TELEMETRY_FRAME} memserve={MEMSERVE}"
+        "[rat] BISECT moves={MOVES} specials={SPECIALS} weapons={WEAPONS} params={PARAMS} cues={CUES} telemetry_frame={TELEMETRY_FRAME} memserve={MEMSERVE}"
     ));
 }

@@ -603,7 +603,7 @@ unsafe fn whip_release_teardown(fighter: &mut L2CFighterCommon) {
         // What is left on OUR side, since nothing here touches it: a leaked catch or
         // ignore_catching would show up as the next grab failing, and this line names it first.
         crate::telemetry::sink::diag(format!(
-            "[rat] WHIP p{entry} released an engine-made capture: link teardown only, as Incineroar's              (ours: is_catch={} ignore_catching={} is_link={} is_linked={})",
+            "[rat] WHIP p{entry} released an engine-made capture: link teardown only, as Incineroar's (ours: is_catch={} ignore_catching={} is_link={} is_linked={})",
             CatchModule::is_catch(boma),
             CaptureModule::is_ignore_catching(boma),
             LinkModule::is_link(boma, *LINK_NO_CAPTURE),
@@ -1559,8 +1559,45 @@ unsafe fn victim_pos_x(boma: *mut BattleObjectModuleAccessor) -> Option<f32> {
 /// function into the next. The two entries in `work/whip-source.txt` that share the addresses
 /// 0x7100004614 and 0x7100004768 are the same function body seen twice, and transcribing the end
 /// from that reading would have put a whole status setup where there is a bare return.
-unsafe extern "C" fn special_s_end(_fighter: &mut L2CFighterCommon) -> L2CValue {
+unsafe extern "C" fn special_s_end(fighter: &mut L2CFighterCommon) -> L2CValue {
+    caught_but_not_thrown(fighter);
     false.into()
+}
+
+/// THE ONE FRAME THIS PORT ADDS, AND WHAT CLOSES IT.
+///
+/// His capture answer requests SPECIAL_S_THROW in the same breath as it accepts the victim, so a
+/// catch the engine has made is always let go by THROW's end -- `0x1465ed7a5c` to the victim,
+/// both unlinks. This port makes that request a frame later, from `try_catch`, once the victim
+/// reads CATCHED (see `catch::accept_capture` for why). A hit landing on Pikachu in that frame
+/// ends SPECIAL_S instead, and SPECIAL_S's end is his bare return -- so nothing released them.
+/// "an opponent hits pikachu at the same time as the grab, resulting in the enemy getting stuck
+/// at pikachu's feet" (2026-10-20): stuck in CATCHED, bound to our throw bone, until their
+/// clatter ran out.
+///
+/// So when SPECIAL_S ends with a victim taken and the next status is not part of the move, this
+/// runs THROW's release -- the end Incineroar would have reached, from the status he would already
+/// have been in.
+unsafe fn caught_but_not_thrown(fighter: &mut L2CFighterCommon) {
+    let boma = fighter.module_accessor;
+    let entry = entry_of(boma);
+    if entry >= 8 || state::swing_thrown_fighter(entry) == *BATTLE_OBJECT_ID_INVALID as u32 {
+        return;
+    }
+    let next = fighter.global_table[0xb].get_i32();
+    if next == RAT_STATUS_KIND_SPECIAL_S_THROW
+        || next == RAT_STATUS_KIND_SPECIAL_S_SHOULDER
+        || next == RAT_STATUS_KIND_SPECIAL_S_LARIAT
+        || next == RAT_STATUS_KIND_SPECIAL_S_FAILURE
+        || next == RAT_STATUS_KIND_SPECIAL_S_END
+    {
+        return;
+    }
+    crate::telemetry::sink::diag(format!(
+        "[rat] WHIP p{entry} left SPECIAL_S for {next:#x} with {:#x} taken and THROW not yet entered -- releasing them as THROW's end would",
+        state::swing_thrown_fighter(entry)
+    ));
+    whip_release_teardown(fighter);
 }
 
 /// SPECIAL_S_THROW `status_end`, gaogaen `0x7100004ba0`.

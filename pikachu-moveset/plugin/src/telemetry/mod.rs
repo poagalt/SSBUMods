@@ -79,6 +79,15 @@ static mut START_X: [f32; 8] = [0.0; 8];
 // aerial against a short hop without one.
 static mut START_Y: [f32; 8] = [0.0; 8];
 static mut PEAK_Y: [f32; 8] = [0.0; 8];
+/// THE INTANGIBILITY THE ENGINE ACTUALLY APPLIED, per motion: the first and last motion frame on
+/// which `HitModule::get_total_status` was not normal, and the last such value. Logged on the
+/// motion's "ended after" line as `xlu=a-b (s)`, so a window can be read against the source's
+/// `xlu_start`/`xlu_end` -- which `mlparity` proves the motion list carries, but not that the
+/// engine honours on Pikachu. "make sure that moves like g&w up b have the appropriate
+/// invincibility frames" (2026-10-20): this is the measurement.
+static mut XLU_FIRST: [f32; 8] = [-1.0; 8];
+static mut XLU_LAST: [f32; 8] = [-1.0; 8];
+static mut XLU_KIND: [u64; 8] = [0; 8];
 
 static mut DUMPED_PARAMS: [bool; 8] = [false; 8];
 /// The victim a SOURCE fighter is holding, latched -- see `trace_source_victim`.
@@ -239,12 +248,19 @@ unsafe extern "C" fn pikachu_telemetry(fighter: &mut L2CFighterCommon) {
         // the height the motion started at, so a short hop's apex is directly comparable with
         // and without an aerial attack.
         if LAST_MOTION[entry] != 0 {
+            let xlu = if XLU_FIRST[entry] < 0.0 {
+                "none".to_string()
+            } else {
+                format!("{:.0}-{:.0} ({})", XLU_FIRST[entry], XLU_LAST[entry], XLU_KIND[entry])
+            };
             rat!(
-                "[rat] {}{} motion {:#012x} ended after {:.0}f, moved x {:+.2} y {:+.2} peak {:+.2}",
+                "[rat] {}{} motion {:#012x} ended after {:.0}f, moved x {:+.2} y {:+.2} peak {:+.2} xlu={}",
                 who, entry, LAST_MOTION[entry], MOTION_START[entry],
-                pos_x - START_X[entry], pos_y - START_Y[entry], PEAK_Y[entry] - START_Y[entry]
+                pos_x - START_X[entry], pos_y - START_Y[entry], PEAK_Y[entry] - START_Y[entry], xlu
             );
         }
+        XLU_FIRST[entry] = -1.0;
+        XLU_LAST[entry] = -1.0;
         rat!(
             "[rat] {}{} motion {:#012x} start  end={:.0}  status={}  y={:.2}",
             who, entry, motion, end, status, pos_y
@@ -259,6 +275,14 @@ unsafe extern "C" fn pikachu_telemetry(fighter: &mut L2CFighterCommon) {
         if pos_y > PEAK_Y[entry] {
             PEAK_Y[entry] = pos_y;
         }
+    }
+    let hit = HitModule::get_total_status(boma, 0);
+    if hit != 0 {
+        if XLU_FIRST[entry] < 0.0 {
+            XLU_FIRST[entry] = frame;
+        }
+        XLU_LAST[entry] = frame;
+        XLU_KIND[entry] = hit;
     }
 
     // Status changes carry the motion frame they happened on. Leaving an attack status is the

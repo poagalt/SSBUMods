@@ -650,7 +650,7 @@ unsafe fn requested_throw(fighter: &mut L2CFighterCommon) -> Option<i32> {
     // it because they are the numbers the turn is decided against, and a param read back wrong has
     // already cost this file one round of work.
     if CARRY_PROBE { crate::telemetry::probe::event(format!(
-        "[rat] SHOULDER carry-probe st={} f={:.0} cat1={:#x} btn={btn:#x} cat2={cat2:#x} lr={:+.0}          stick=({:+.3},{:+.3}) x_lr={:+.3} turn<={:.3} walk>={:.3} turn_frame={:.1}/{:.1}          TURN_FLAG={} f/b/hi/lw={}/{}/{}/{}",
+        "[rat] SHOULDER carry-probe st={} f={:.0} cat1={:#x} btn={btn:#x} cat2={cat2:#x} lr={:+.0} stick=({:+.3},{:+.3}) x_lr={:+.3} turn<={:.3} walk>={:.3} turn_frame={:.1}/{:.1}          TURN_FLAG={} f/b/hi/lw={}/{}/{}/{}",
         StatusModule::status_kind(boma),
         MotionModule::frame(boma),
         // RAW cat1, not the masked `btn`. The mask was the thing under suspicion, and printing
@@ -2733,7 +2733,7 @@ pub unsafe fn log_throw_destinations(fighter: &mut L2CFighterCommon) {
     }
     DEST_LOGGED[entry] = true;
     crate::telemetry::sink::diag(format!(
-        "[rat] CATCHDEST p{entry} throw destinations: f=[0x45]={:#x} b=[0x46]={:#x}          hi=[0x47]={:#x} lw=[0x48]={:#x}  (THROW={:#x}, SHOULDER_START={:#x}; a ZERO is a          change_status(0) straight to WAIT, which is the dropped grab)",
+        "[rat] CATCHDEST p{entry} throw destinations: f=[0x45]={:#x} b=[0x46]={:#x} hi=[0x47]={:#x} lw=[0x48]={:#x}  (THROW={:#x}, SHOULDER_START={:#x}; a ZERO is a          change_status(0) straight to WAIT, which is the dropped grab)",
         fighter.global_table[0x45].get_i32(),
         fighter.global_table[0x46].get_i32(),
         fighter.global_table[0x47].get_i32(),

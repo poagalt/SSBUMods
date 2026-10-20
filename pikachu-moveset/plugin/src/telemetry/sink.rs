@@ -14,73 +14,131 @@
 // file, which is the worst outcome for a diagnostic.
 //
 // Buffered, because a file write per frame at 60fps would be its own performance bug. Events
-// accumulate in memory and flush on a timer or when the buffer fills, whichever comes first.
+// accumulate in memory and a writer thread puts them on the card.
+//
+// THE GAME THREAD NEVER TOUCHES THE CARD. That was the intent above, and until 2026-10-20 it was
+// not what happened: `diag` and `crumb` opened, appended and closed the file on the calling
+// thread, per line, and the whip calls `diag` every frame -- its area line every second frame, the
+// rope's position for twelve, the rope carry and the Lariat every frame they run. This card does
+// about 300 KB/s through Skyline's fs layer, shared with the game's own streaming (see
+// `exedump`), so each of those lines was a wait on the SD queue inside the frame. "Alolan whip
+// lags the game a lot sometimes when used": the sometimes is the card's own latency.
+//
+// So the queue and the card are separate locks now. `log`, `diag` and `crumb` take only the
+// queue, for a push; the writer thread takes the card, swaps the queue out, and does the I/O.
+// Skyline's own `println` is already this shape -- a copy into a queue its thread sends every
+// 100 ms (skyline-dev/skyline src/skyline/logger/Logger.cpp) -- so the TCP side costs nothing.
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 
 /// Candidate mount prefixes, tried in order on the first flush.
 const CANDIDATES: &[&str] = &["sd:/", "sdmc:/", ""];
 /// Where the log lands once a prefix works.
 const NAME: &str = "rat-telemetry.log";
-/// Flush at least this often, in frames.
+/// How often the writer thread empties the queue onto the card.
 ///
-/// IT WAS 120, AND A CRASH THEREFORE LOST THE MOVE THAT CAUSED IT. The session that crashed on
-/// the Alolan Whip's rope throw left a 365-byte log: the install lines and nothing else. Two
-/// seconds of buffer is two seconds of exactly the frames worth reading, and the crash reports
-/// had to carry the whole diagnosis alone.
-///
-/// Eight frames is an eighth of a second. A few hundred bytes appended eight times a second is
-/// nothing next to what the game is already doing, and it bounds what a crash can destroy to
-/// something smaller than a single move.
+/// 133 ms IS THE OLD EIGHT FRAMES. It was 120 frames once, and a crash therefore lost the move
+/// that caused it -- the session that crashed on the Alolan Whip's rope throw left a 365-byte log,
+/// the install lines and nothing else. Eight frames bounds what a crash can destroy to something
+/// smaller than a single move, and the writer keeps that bound without the game waiting for it.
+const FLUSH_MS: u64 = 133;
+/// Only if the writer thread could not start: flush from `tick` every this many calls, on the
+/// calling thread, which is what every flush did before the writer existed.
 const FLUSH_FRAMES: u32 = 8;
-/// Hard cap so a long session cannot grow the buffer without bound between flushes.
-const MAX_LINES: usize = 2048;
+/// Hard cap so a stalled card cannot grow the queue without bound. Lines past it are counted and
+/// the count is written, so a gap in the log is never silent.
+const MAX_LINES: usize = 4096;
+/// Whether `crumb` waits for its line to reach the card.
+///
+/// OFF, BECAUSE A CRUMB ON THE GAME THREAD IS A FRAME SPENT WAITING ON THE CARD. A whip takes and
+/// releases a victim and forces their status two or three times, each one a crumb, so this was a
+/// hitch per grab. With the writer thread the most a crash can lose is one 133 ms batch, and the
+/// crash report names the engine function. Turn it back on for a crash whose LAST line is the
+/// question -- the crumb before a call that does not return.
+const SYNC_CRUMBS: bool = false;
 
-struct Sink {
+/// The lines waiting for the writer. Game threads hold this lock for a push and nothing else.
+struct Queue {
+    lines: Vec<String>,
+    /// Lines refused because the queue was at MAX_LINES, reported on the next write.
+    dropped: u32,
+    /// `tick` calls since the last flush, for the no-writer fallback only.
+    since_flush: u32,
+}
+
+/// The file. Held across the I/O, by the writer thread -- and by a game thread only when there
+/// is no writer, or for a crumb with SYNC_CRUMBS on.
+struct Card {
     /// None until a prefix has been proven to work; Some("") means every candidate failed and we
     /// have stopped trying.
     path: Option<String>,
     probed: bool,
-    lines: Vec<String>,
-    since_flush: u32,
     /// Bytes written this session, reported so a silently-empty log is distinguishable from a
     /// silently-failing one.
     written: u64,
 }
 
-static SINK: Mutex<Sink> = Mutex::new(Sink {
+static QUEUE: Mutex<Queue> = Mutex::new(Queue {
+    lines: Vec::new(),
+    dropped: 0,
+    since_flush: 0,
+});
+
+static CARD: Mutex<Card> = Mutex::new(Card {
     path: None,
     probed: false,
-    lines: Vec::new(),
-    since_flush: 0,
     written: 0,
 });
 
-/// Queue one line. Cheap: a String push under a short lock, no I/O.
-pub fn log(line: String) {
-    let Ok(mut s) = SINK.lock() else { return };
-    if s.lines.len() < MAX_LINES {
-        s.lines.push(line);
+/// The writer thread is running, so nothing else needs to flush.
+static WRITER: AtomicBool = AtomicBool::new(false);
+
+/// Start the writer thread. Call first thing in `main`: until it runs, `diag` and `crumb` write
+/// on the calling thread, as they always did.
+pub fn install() {
+    let spawned = std::thread::Builder::new().spawn(|| loop {
+        std::thread::sleep(std::time::Duration::from_millis(FLUSH_MS));
+        flush();
+    });
+    match spawned {
+        Ok(_) => WRITER.store(true, Ordering::Release),
+        Err(e) => println!("[rat] telemetry sink: writer thread did not start ({e}), flushing per frame"),
     }
 }
 
-/// Queue one line AND write it out immediately.
-///
-/// FOR DIAGNOSING A CRASH, which the buffered path cannot do. Anything that kills the game before
-/// the next 120-frame flush is lost, and the crashes worth diagnosing here all happen during
-/// fighter load -- before a single frame of telemetry ever flushes. The TCP log is no help either,
-/// because it needs a listener attached at the moment it happens.
-///
-/// So this pays a file open per line, deliberately. It is for install-time and load-time markers,
-/// where there are a handful of lines total and the cost is irrelevant, and it means the file on
-/// the card tells you how far the plugin got before it died.
-pub fn diag(line: String) {
-    println!("{line}");
-    let Ok(mut s) = SINK.lock() else { return };
-    s.lines.push(line);
-    flush_locked(&mut s);
+fn push(line: String) {
+    let Ok(mut q) = QUEUE.lock() else { return };
+    if q.lines.len() < MAX_LINES {
+        q.lines.push(line);
+    } else {
+        q.dropped += 1;
+    }
 }
 
-/// A breadcrumb: written to the card BEFORE a call that might not return.
+fn writer_running() -> bool {
+    WRITER.load(Ordering::Acquire)
+}
+
+/// Queue one line. Cheap: a String push under a short lock, no I/O.
+pub fn log(line: String) {
+    push(line);
+}
+
+/// Queue one line, and send it to the TCP log as well.
+///
+/// THIS USED TO WRITE THE FILE BEFORE RETURNING, for install-time and load-time markers, where
+/// there are a handful of lines and the cost is irrelevant -- and it was then called from the
+/// whip's per-frame code, where the cost was the lag. The writer thread puts it on the card within
+/// FLUSH_MS; before the writer has started it still writes immediately.
+pub fn diag(line: String) {
+    println!("{line}");
+    push(line);
+    if !writer_running() {
+        flush();
+    }
+}
+
+/// A breadcrumb before a call that might not return.
 ///
 /// WHY THIS IS NOT JUST ANOTHER LOG LINE. Three of the crashes this project has diagnosed were
 /// the same shape -- we handed a victim, or ourselves, to engine code written for a different
@@ -89,31 +147,51 @@ pub fn diag(line: String) {
 /// for Incineroar's ROPE article, unguarded, and there is no rope, so it reads through null.
 ///
 /// Every one of those was found from the Atmosphere crash report, which names the engine
-/// function but not WHICH OF OUR CALLS reached it or with what arguments. A crumb written
-/// immediately before the call closes that gap: if the game dies, the last line in the log is
-/// the thing we were about to do and to whom.
-///
-/// Deliberately unbuffered and deliberately not on the TCP log -- the point is the bytes being
-/// on the card before control leaves our code.
+/// function but not WHICH OF OUR CALLS reached it or with what arguments. A crumb closes that gap.
+/// With SYNC_CRUMBS on, the bytes are on the card before control leaves our code; with it off --
+/// the default, see the constant -- they are on it within FLUSH_MS. Not on the TCP log either way.
 pub fn crumb(line: String) {
-    let Ok(mut s) = SINK.lock() else { return };
-    s.lines.push(line);
-    flush_locked(&mut s);
+    push(line);
+    if SYNC_CRUMBS || !writer_running() {
+        flush();
+    }
 }
 
-/// Call once per frame. Flushes on the timer or when the buffer is full.
+/// Call once per frame. Does nothing while the writer thread runs; without one, flushes every
+/// FLUSH_FRAMES calls or when the queue is full.
 pub fn tick() {
-    let Ok(mut s) = SINK.lock() else { return };
-    s.since_flush += 1;
-    if s.since_flush < FLUSH_FRAMES && s.lines.len() < MAX_LINES {
+    if writer_running() {
         return;
     }
-    s.since_flush = 0;
-    flush_locked(&mut s);
+    {
+        let Ok(mut q) = QUEUE.lock() else { return };
+        q.since_flush += 1;
+        if q.since_flush < FLUSH_FRAMES && q.lines.len() < MAX_LINES {
+            return;
+        }
+        q.since_flush = 0;
+    }
+    flush();
 }
 
-fn flush_locked(s: &mut Sink) {
-    if s.lines.is_empty() {
+/// Swap the queue out and write it. The card lock is taken FIRST and held across the swap, so two
+/// flushers -- the writer and a SYNC_CRUMBS crumb -- cannot write their batches out of order.
+fn flush() {
+    let Ok(mut card) = CARD.lock() else { return };
+    let (mut lines, dropped) = {
+        let Ok(mut q) = QUEUE.lock() else { return };
+        let dropped = q.dropped;
+        q.dropped = 0;
+        (std::mem::take(&mut q.lines), dropped)
+    };
+    if dropped > 0 {
+        lines.push(format!("[rat] telemetry sink: {dropped} line(s) dropped, queue full at {MAX_LINES}"));
+    }
+    flush_locked(&mut card, lines);
+}
+
+fn flush_locked(s: &mut Card, lines: Vec<String>) {
+    if lines.is_empty() {
         return;
     }
 
@@ -171,12 +249,10 @@ fn flush_locked(s: &mut Sink) {
 
     let Some(path) = s.path.clone() else {
         // Nowhere to put them. Drop rather than accumulate, since the TCP log already has them.
-        s.lines.clear();
         return;
     };
 
-    let body: String = s.lines.join("\n") + "\n";
-    s.lines.clear();
+    let body: String = lines.join("\n") + "\n";
 
     // Append. Opened per flush rather than held open: a handle kept across a crash or a stage
     // reload is a handle that can be left dangling, and two flushes a second do not need one.
@@ -198,7 +274,7 @@ fn flush_locked(s: &mut Sink) {
 /// or worse, guessed differently -- by a second writer. Returns an empty string before the first
 /// flush, which callers should treat as "not ready yet" rather than as the current directory.
 pub fn prefix() -> String {
-    let Ok(s) = SINK.lock() else { return String::new() };
+    let Ok(s) = CARD.lock() else { return String::new() };
     match &s.path {
         Some(p) => p.trim_end_matches(NAME).to_string(),
         None => String::new(),
