@@ -154,7 +154,7 @@ fi
 
 echo
 if ! curl -s "${CURL_AUTH[@]}" --connect-timeout 5 --max-time 10 -l "$B/" >/dev/null 2>&1; then
-    echo "FTP unreachable on $HOST:$PORT (sys-ftpd should answer regardless of what is running)."
+    echo "FTP unreachable on $HOST:$FTP_PORT (sys-ftpd should answer regardless of what is running)."
     exit 1
 fi
 
