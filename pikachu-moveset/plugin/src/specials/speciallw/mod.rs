@@ -459,16 +459,6 @@ unsafe fn set_revenge_muls(
     }
 }
 
-/// Is the counter window's `DAMAGE_NO_REACTION_MODE_ALWAYS` currently armed?
-///
-/// `crate::cues` asks, because its armored-hit detector is "damage rose with no reaction status" --
-/// and that is exactly what Revenge's stance does on purpose for its whole window. Absorbing there
-/// is the move working, and it already has its own aura and its own counter cue, so it must not
-/// also fire the armor cue.
-pub unsafe fn absorb_armed(entry: usize) -> bool {
-    entry < 8 && ABSORB_ARMED[entry]
-}
-
 /// Is a Revenge boost stored? Incineroar's own code asks the same question of his instance flag
 /// 0x200000E8 (raised by his counter callback, lowered when the boost is spent or lost); this port
 /// keeps the boost in TIMER instead. `whip::hit` asks, for the critical-hit zoom a boosted lariat

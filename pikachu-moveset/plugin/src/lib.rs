@@ -31,6 +31,8 @@ mod telemetry;
 mod specials;
 mod sword;
 mod cues;
+/// The critical-hit zoom, through the game's own helper with the donors' numbers.
+mod critical;
 mod articles;
 mod victim;
 // Answers the engine when it asks our Pikachu for one of Incineroar's params -- see params/mod.rs.
@@ -81,6 +83,9 @@ pub fn main() {
     // feature. Every smashline weapon clone -- ours or another mod's -- loads its donor's module
     // through the path whose dropped load hung the second fight load. See moduleflag.rs.
     moduleflag::install();
+    // No hooks: a head check and two symbol lookups, which Revenge (SPECIALS) and the armor cue
+    // (CUES) both call through.
+    critical::install();
     if WEAPONS {
         sword::install();
         articles::install();

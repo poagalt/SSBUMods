@@ -80,7 +80,6 @@ VAN="$ROOT/extracted/fighter/pikachu/param/vl.prc"
 OUT="$ROOT/pikachu-moveset/mod/fighter/pikachu/param/vl.prc"
 VLMERGE="$ROOT/tools/prc-tool/target/release/vlmerge.exe"
 VLAPPEND="$ROOT/tools/prc-tool/target/release/vlappend.exe"
-VLKEYCOPY="$ROOT/tools/prc-tool/target/release/vlkeycopy.exe"
 WHIP_SRC="$ROOT/pikachu-moveset/plugin/src/specials/whip/mod.rs"
 SHIP_WHIP_CLIFF_HANG=0
 grep -q '^pub const WHIP_CLIFF_HANGDATA: bool = true;' "$WHIP_SRC" && SHIP_WHIP_CLIFF_HANG=1
@@ -120,20 +119,12 @@ if [ "$SHIP_SPIKEBALL_ARMED" = "1" ]; then
     grep -q 'host_name: "spikeball".*enabled: true' "$ART_SRC" && SHIP_SPIKEBALL=1
 fi
 
-# REVENGE'S CRITICAL-HIT ZOOM READS ITS NUMBERS OFF THE FIGHTER'S OWN PARAM TABLE, NOT get_param.
-#
-# Incineroar's attack-hit callback (main 0xab9970, slot 36 of his specializer table) calls main
-# 0x696720 for a Revenge-boosted lariat (`param_special_s`) or smash attack (`param_special_lw`),
-# and its body (0x695f20) reads critical_frame, _slow_rate, _zoom_rate, _zoom_in_frame,
-# _camera_offset_x/_y and _1_on_1 out of FighterParamAccessor2's table for the kind it is handed.
-# That is a direct table read, so src/params cannot answer it. src/specials/whip/hit.rs makes the
-# same call for a Rat of Doom with Pikachu's kind, so his own two objects carry Incineroar's seven
-# keys. ONLY the keys are added (vlkeycopy), never the objects replaced -- replacing
-# param_special_s is the fighter-load crash described below. Pikachu's own param_special_s and
-# param_special_lw have no critical_* keys, so nothing of his is overwritten.
-SHIP_REVENGE_CRITICAL=1
-CRITICAL_KEYS="critical_frame critical_slow_rate critical_zoom_rate critical_zoom_in_frame critical_camera_offset_x critical_camera_offset_y critical_1_on_1"
-if [ "$SHIP_PARAM_SPECIAL_S" = "0" ] && [ "$SHIP_WHIP_CLIFF_HANG" = "0" ] && [ "$SHIP_SPIKEBALL" = "0" ] && [ "$SHIP_REVENGE_CRITICAL" = "0" ]; then
+# A KEY OUTSIDE PIKACHU'S OWN SCHEMA NEVER REACHES NATIVE CODE. The engine's own reads of a
+# fighter's params go through FighterParamAccessor2's per-kind object, which is compiled against
+# that fighter's schema: a key his schema lacks reads as 0 however it is spelled in this file.
+# (Paid for on 10-19: Incineroar's critical_* keys were copied into Pikachu's param_special_s and
+# _lw, and Revenge's critical zoom still read zeros. src/critical.rs supplies those numbers.)
+if [ "$SHIP_PARAM_SPECIAL_S" = "0" ] && [ "$SHIP_WHIP_CLIFF_HANG" = "0" ] && [ "$SHIP_SPIKEBALL" = "0" ]; then
     rm -f "$OUT"
     echo "  param_special_s override DISABLED -- Pikachu keeps his vanilla vl.prc"
     echo "  (it null-dereferenced in smashline's load_fighter_effects on fighter load)"
@@ -161,12 +152,5 @@ fi
 if [ "$SHIP_SPIKEBALL" = "1" ]; then
     # ADDED, not replaced: Pikachu has no param_spikeball of his own.
     "$VLMERGE" "$TMP" "$ROOT/extracted/fighter/packun/param/vl.prc" param_spikeball "$TMP" | sed 's/^/  /'
-fi
-if [ "$SHIP_REVENGE_CRITICAL" = "1" ]; then
-    for obj in param_special_s param_special_lw; do
-        # shellcheck disable=SC2086
-        "$VLKEYCOPY" "$TMP" "$ROOT/extracted/fighter/gaogaen/param/vl.prc" "$obj" "$TMP" $CRITICAL_KEYS \
-          | grep -v 'already has' | sed 's/^/  /'
-    done
 fi
 mv "$TMP" "$OUT"
