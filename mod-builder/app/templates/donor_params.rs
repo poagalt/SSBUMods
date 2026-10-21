@@ -1,0 +1,159 @@
+//! THE DONOR'S PARAM OBJECT, MADE BY THE GAME'S OWN CODE (2026-10-21).
+//!
+//! A cloned weapon can read its donor fighter's `FighterParamAccessor2` entry, which exists only
+//! while that fighter is in the match. Mii Gunner's forward-air bullet reads entry 74 in its spawn
+//! callback (main 0xd75440: `param_attack_airf`, shoot_x/shoot_y/shoot_speed) and crashed Article
+//! Test's first shot (crash report 01792617348). So this character makes the entry the way
+//! `fighter_initialize_object_data` (main 0x6079d0) does for a fighter that loads:
+//!
+//! 1. take a reference on the donor's `fighter/<donor>/param/vl.prc` (main 0x353da30, which queues
+//!    the load if it is not in memory, so the request goes in at the start of the match);
+//! 2. lock the accessor's recursive mutex (+0x1988) and, if the entry's refcount (+0x60) is 0,
+//!    call the per-kind creator (main 0x70c580), which parses the file into the object (0x3720ec0):
+//!    every value is the donor's own;
+//! 3. take a reference (refcount 1) and keep it. The accessor wipes its entries per battle scene
+//!    (main 0x70c340), so this runs again each match. A real donor in the same match finds the
+//!    entry made and only adds its own reference, exactly as a second fighter of a kind does.
+//!
+//! The creator fails (returns false) while the file is not resident yet. Then the half-made object
+//! is released again (main 0x720e90) and the next call retries.
+//!
+//! AND A GUARD ON EACH SPAWN CALLBACK THAT READS THE ENTRY: if it is null it is made first, and if
+//! it still cannot be, the spawn declines (the callback's `false` is the engine's own "not
+//! created"). No projectile that once, instead of a crash. A real donor's own spawns pass straight
+//! through, because their entry is never null.
+//!
+//! The addresses are 13.0.5's, as everything in this project is (research notes in
+//! mod-builder/ANY-MOVE.md, "Articles").
+use skyline::hooks::{getRegionAddress, Region};
+use smash::lua2cpp::L2CFighterCommon;
+
+pub struct Donor {
+    pub kind: i32,
+    pub name: &'static str,
+    /// hash40("fighter/<name>/param/vl.prc")
+    pub vl: u64,
+}
+
+include!("donor_params_table.rs");
+
+const LOOKUP: usize = 0x353da30;
+const CREATE: usize = 0x70c580;
+const RELEASE: usize = 0x720e90;
+const LOCK: usize = 0x39c1a40;
+const UNLOCK: usize = 0x39c1a50;
+/// Entry K: refcount at +0x60, the vl.prc object at +0x70 (+ K * 0x38).
+const REFCOUNT: usize = 0x60;
+const OBJECT: usize = 0x70;
+const STRIDE: usize = 0x38;
+const MUTEX: usize = 0x1988;
+const NO_FILE: u32 = 0xff_ffff;
+
+static mut FILE_IDS: [u32; 16] = [NO_FILE; 16];
+static mut MADE: [bool; 16] = [false; 16];
+static mut DECLINED: [bool; 16] = [false; 16];
+static mut INSTANCE: usize = 0;
+
+unsafe fn text() -> usize {
+    getRegionAddress(Region::Text) as usize
+}
+
+/// FighterParamAccessor2's instance, or 0 before the game made it.
+unsafe fn accessor() -> usize {
+    if INSTANCE == 0 {
+        let mut out: usize = 0;
+        let name = "_ZN3lib9SingletonIN3app21FighterParamAccessor2EE9instance_E\0";
+        if skyline::nn::ro::LookupSymbol(&mut out as *mut usize, name.as_ptr()) != 0 || out == 0 {
+            return 0;
+        }
+        INSTANCE = out;
+    }
+    *(INSTANCE as *const usize)
+}
+
+/// The donor's param object, 0 while it does not exist.
+pub unsafe fn object(i: usize) -> usize {
+    let inst = accessor();
+    if inst == 0 {
+        return 0;
+    }
+    *((inst + OBJECT + DONORS[i].kind as usize * STRIDE) as *const usize)
+}
+
+/// Make donor `i`'s entry if it is missing. True when it exists afterwards.
+pub unsafe fn ensure(i: usize) -> bool {
+    let d = &DONORS[i];
+    let inst = accessor();
+    if inst == 0 || d.kind < 0 {
+        return false;
+    }
+    if FILE_IDS[i] == NO_FILE {
+        let lookup: unsafe extern "C" fn(*mut u32, u64) = std::mem::transmute(text() + LOOKUP);
+        lookup(&mut FILE_IDS[i], d.vl);
+        log(format!("{}'s vl.prc: file {:#x}", d.name, FILE_IDS[i]));
+        if FILE_IDS[i] == NO_FILE {
+            return false;
+        }
+    }
+    let lock: unsafe extern "C" fn(usize) = std::mem::transmute(text() + LOCK);
+    let unlock: unsafe extern "C" fn(usize) = std::mem::transmute(text() + UNLOCK);
+    let create: unsafe extern "C" fn(usize, i32, *const u32) -> bool = std::mem::transmute(text() + CREATE);
+    let release: unsafe extern "C" fn(usize, i32) = std::mem::transmute(text() + RELEASE);
+    lock(inst + MUTEX);
+    let refcount = (inst + REFCOUNT + d.kind as usize * STRIDE) as *mut i32;
+    if *refcount == 0 {
+        let parsed = create(inst, d.kind, &FILE_IDS[i]);
+        *refcount = 1;
+        if parsed {
+            if !MADE[i] {
+                MADE[i] = true;
+                log(format!("{}'s param object made from its vl.prc (kind {})", d.name, d.kind));
+            }
+        } else {
+            // Not resident yet: the object is empty, so it must not stay.
+            release(inst, d.kind);
+        }
+    }
+    let ok = *((inst + OBJECT + d.kind as usize * STRIDE) as *const usize) != 0 && *refcount > 0;
+    unlock(inst + MUTEX);
+    ok
+}
+
+/// Called by each generated guard before the donor's spawn callback runs.
+pub unsafe fn ready(i: usize) -> bool {
+    if object(i) != 0 || ensure(i) {
+        return true;
+    }
+    if !DECLINED[i] {
+        DECLINED[i] = true;
+        log(format!("{}'s param object is not made yet (vl.prc not resident): a spawn declined", DONORS[i].name));
+    }
+    false
+}
+
+unsafe extern "C" fn on_start(_fighter: &mut L2CFighterCommon) {
+    for i in 0..DONORS.len() {
+        ensure(i);
+    }
+}
+
+/// One line per event, to LOG_PATH on the card (donor_params_table.rs), as native.rs logs. Events
+/// are rare -- a file reference taken, an object made, a first decline -- never per frame.
+fn log(line: String) {
+    let _ = std::fs::create_dir_all("sd:/ultimate/mod-builder");
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(LOG_PATH) {
+        use std::io::Write;
+        let _ = writeln!(f, "donor params: {}", line);
+    }
+}
+
+pub fn install() {
+    if DONORS.is_empty() {
+        return;
+    }
+    install_guards();
+    smashline::Agent::new(crate::articles::HOST)
+        .set_costume(crate::COSTUMES.to_vec())
+        .on_start(on_start)
+        .install();
+}

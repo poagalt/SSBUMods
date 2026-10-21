@@ -245,12 +245,16 @@ def validate(spec, db):
                                                                    if src.startswith("mii") else "not a playable fighter"))
             continue
         m = moves[src][slot]
+        o = spec.get("options") or {}
         if m["klass"] == 3:
-            warnings.append("%s: %s's is a status machine (class 3); the host keeps its own" % (
-                catalog.SLOT_BY_ID[slot][1], fighters[src]["name"]))
+            warnings.append("%s: %s's is a status machine (class 3); %s" % (
+                catalog.SLOT_BY_ID[slot][1], fighters[src]["name"],
+                "it runs natively if it qualifies (the build report says), or the host keeps its own"
+                if o.get("native_specials") else "the host keeps its own"))
         if m["articles"]:
-            warnings.append("%s: %s's uses %s, which is stripped" % (
-                catalog.SLOT_BY_ID[slot][1], fighters[src]["name"], ", ".join(a.split("_ARTICLE_")[-1].lower() for a in m["articles"])))
+            warnings.append("%s: %s's uses %s, %s" % (
+                catalog.SLOT_BY_ID[slot][1], fighters[src]["name"], ", ".join(a.split("_ARTICLE_")[-1].lower() for a in m["articles"]),
+                "cloned if its audit allows (the build report says), or stripped" if o.get("clone_articles") else "which is stripped"))
     opts = spec.get("options") or {}
     for k, lo, hi in (("damage_mul", 0.1, 5.0), ("kbg_mul", 0.1, 5.0)):
         v = opts.get(k, 1.0)
@@ -708,8 +712,15 @@ def macro_arity(name):
     return _ARITY.get(name)
 
 
+# A macro whose body is only `clear_lua_stack(); lua_args!(...); sv_animcmd::X(agent.lua_state_agent);
+# clear_lua_stack();` -> X, for raw_macro_call. Generic parameters' bounds: {macro: {letter: bound}}.
+_MACRO_RAW, _MACRO_GENERIC = {}, {}
+PURE_MACRO_BODY = re.compile(r"^\s*agent\.clear_lua_stack\(\);\s*lua_args!\(agent,[^;]*\);\s*sv_animcmd::([A-Za-z0-9_]+)"
+                             r"\(agent\.lua_state_agent\);\s*agent\.clear_lua_stack\(\);\s*$", re.S)
+
+
 def _read_arity(text):
-    for m in re.finditer(r"pub (?:unsafe )?fn ([A-Za-z0-9_]+)\s*(?:<[^>]*>)?\s*\(", text):
+    for m in re.finditer(r"pub (?:unsafe )?fn ([A-Za-z0-9_]+)\s*(<[^>]*>)?\s*\(", text):
         i, depth = m.end(), 1
         while i < len(text) and depth:
             depth += {"(": 1, ")": -1}.get(text[i], 0)
@@ -718,6 +729,18 @@ def _read_arity(text):
         if params and "L2CAgentBase" in params[0]:
             _ARITY.setdefault(m.group(1), len(params) - 1)
             _MACRO_TYPES.setdefault(m.group(1), [x.split(":", 1)[1].strip() if ":" in x else "" for x in params[1:]])
+            if m.group(2):
+                _MACRO_GENERIC.setdefault(m.group(1), dict(
+                    (g.split(":", 1)[0].strip(), g.split(":", 1)[1].strip()) for g in m.group(2)[1:-1].split(",") if ":" in g))
+            b = text.find("{", i)
+            if b >= 0:
+                j, depth = b + 1, 1
+                while j < len(text) and depth:
+                    depth += {"{": 1, "}": -1}.get(text[j], 0)
+                    j += 1
+                pure = PURE_MACRO_BODY.match(text[b + 1:j - 1])
+                if pure:
+                    _MACRO_RAW.setdefault(m.group(1), pure.group(1))
 
 
 def known_macros():
@@ -965,6 +988,14 @@ def fit_macro_types(line):
     if not types:
         return line
     args = split_args(m.group(3) or "")
+    generic = _MACRO_GENERIC.get(m.group(2), {})
+    numeric = [(types[k] if k < len(types) else "") == "f32" or generic.get(types[k] if k < len(types) else "") == "ToF32"
+               for k in range(len(args))]
+    # A BOOL WHERE THE MACRO TYPES A NUMBER: the dump shows what the game's compiled script pushed
+    # (Wolf's up-smash EFFECT_ALPHA passes `true` where smash_script names an f32 "unk8"), so the call
+    # is written as the macro's own body with the dump's values pushed as they are.
+    if any(n and a.strip() in ("true", "false") for n, a in zip(numeric, args)) and m.group(2) in _MACRO_RAW:
+        return line[:m.start()] + raw_macro_call(m.group(2), args, numeric) + m.group(4)[2:]
     fixed = []
     for k, a in enumerate(args):
         t = types[k] if k < len(types) else ""
@@ -977,6 +1008,21 @@ def fit_macro_types(line):
     if fixed == args:
         return line
     return line[:m.start()] + m.group(1) + ", ".join(fixed) + m.group(4)
+
+
+def raw_macro_call(name, args, numeric):
+    """`macros::NAME(agent, args)` as its body: the lua stack pushed by hand, then the sv_animcmd call.
+    A number literal where the macro takes a number is pushed as f32, as its `.to_f32()` would."""
+    pushes = []
+    for a, n in zip(args, numeric):
+        a = a.strip()
+        if n and re.fullmatch(r"-?\d+(\.\d+)?", a):
+            a = (a if "." in a else a + ".0") + "f32"
+        elif n and a not in ("true", "false"):
+            a = "(%s) as f32" % a
+        pushes.append("agent.push_lua_stack(&mut (%s).into());" % a)
+    return "{ agent.clear_lua_stack(); %s smash::app::sv_animcmd::%s(agent.lua_state_agent); agent.clear_lua_stack(); }" % (
+        " ".join(pushes), _MACRO_RAW[name])
 
 
 def raw_hash40(text):
@@ -1256,6 +1302,14 @@ def generate(spec, db=None, progress=None):
                 need = needs.analyse(src, slot_id, smove)
                 plan = needs.native_plan(src, slot_id, host, need, clone_articles=bool(opts.get("clone_articles")))
                 clash = needs.collisions(host, dict(native_needs, **{slot_id: (src, need)}))
+                if not plan["problems"] and clash and opts.get("remap_statuses"):
+                    # STAGE 3: install the colliding statuses at free numbers (templates/native.rs, REMAP).
+                    plan = remap_statuses(host, slot_id, need, plan, native_ports, native_needs)
+                    rep.warn(slot_id, "%s's own status(es) %s would land on %s's; installed at %s instead, and its code "
+                             "sees its own numbers (experimental: status remapping)" % (
+                                 fighters[src]["name"], ", ".join("0x%x" % a for a, _b in plan["remap"]), hf["name"],
+                                 ", ".join("0x%x" % b for _a, b in plan["remap"])))
+                    clash = []
                 if plan["problems"]:
                     why = "; ".join(plan["problems"])
                 elif clash:
@@ -1272,7 +1326,7 @@ def generate(spec, db=None, progress=None):
                         if key not in clone_index:
                             clone_index[key] = len(clones)
                             clones.append({"src": src, "weapon": ap["weapon"], "art": ap["art"], "files": ap["files"],
-                                           "name": "%s_%s" % (name_id, ap["art"])})
+                                           "name": "%s_%s" % (name_id, ap["art"]), "donor_params": ap.get("donor_params")})
                         native_article_map.append((value, clone_index[key], src, ap["art"]))
             if native is None:
                 rep.slot(slot_id, status="kept-host", label=label, source=src, scaffold=sc,
@@ -1294,10 +1348,14 @@ def generate(spec, db=None, progress=None):
                 if key not in clone_index:
                     clone_index[key] = len(clones)
                     clones.append({"src": src, "weapon": plan["weapon"], "art": plan["art"], "files": plan["files"],
-                                   "name": "%s_%s" % (name_id, plan["art"])})
+                                   "name": "%s_%s" % (name_id, plan["art"]), "donor_params": plan.get("donor_params")})
                 art_map[a] = clone_index[key]
-                rep.warn(slot_id, "article %s cloned from %s (audit: clean); %s" % (
-                    plan["art"], fighters[src]["name"], "its model ships" if any("/model/" in f for f in plan["files"])
+                rep.warn(slot_id, "article %s cloned from %s (%s); %s" % (
+                    plan["art"], fighters[src]["name"],
+                    "its spawn code reads %s's params, so the character makes %s's param object at the start of "
+                    "each match, through the game's own creator" % (fighters[src]["name"], fighters[src]["name"])
+                    if plan.get("donor_params") else "audit: clean",
+                    "its model ships" if any("/model/" in f for f in plan["files"])
                     else "it has no model: what shows of it is effects"))
         say("%s: %s from %s (size ratio %.3f)" % (label, ", ".join(smove["motions"]), fighters[src]["name"], ratio))
         motions_done = []
@@ -1449,6 +1507,9 @@ def generate(spec, db=None, progress=None):
                 fh.write('    Clone { donor: "%s", weapon: 0x%x, name: "%s", index: AtomicI32::new(-1) }, // %s\'s %s\n'
                          % (cl["src"], cl["weapon"], cl["name"], cl["src"], cl["art"]))
             fh.write("];\n")
+        shutil.copyfile(os.path.join(HERE, "templates", "donor_params.rs"), os.path.join(plugin, "src", "donor_params.rs"))
+        with open(os.path.join(plugin, "src", "donor_params_table.rs"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(donor_params_table(clones, spec["id"]))
     native_fns, native_regs = [], []
     if native_ports:
         shutil.copyfile(os.path.join(HERE, "templates", "native.rs"), os.path.join(plugin, "src", "native.rs"))
@@ -1478,6 +1539,9 @@ def generate(spec, db=None, progress=None):
                   else "pub fn clone_id(_n: usize) -> i32 { -1 }"),
                  "/// The status kinds that run a source's code here: the article guard acts inside them.",
                  "pub static NATIVE_KINDS: &[i32] = &[%s];" % ", ".join("0x%x" % k for k in sorted({k for p in native_ports for k in p["kinds"]})),
+                 "/// (source, its status number, the number it is installed at here): status remapping.",
+                 "pub static REMAP: &[(usize, i32, i32)] = &[%s];" % ", ".join(
+                     "(%d, 0x%x, 0x%x)" % (sources.index(p["source"]), a, b) for p in native_ports for a, b in p.get("remap", [])),
                  "/// Not spawned (cosmetic: no hitbox in any script): %s" % (", ".join(
                      "%s's %s" % (p["source"], a) for p in native_ports for a in p["suppressed"]) or "none"),
                  "/// (param object, key, the source's value): %s" % ", ".join(sorted({q[3].split(".")[0] for p in native_ports for q in p["params"]})),
@@ -1505,9 +1569,13 @@ def generate(spec, db=None, progress=None):
                     "// %s's own %s line of status 0x%x, at +0x%x in lua2cpp_%s.nro\n"
                     "unsafe extern \"C\" fn %s(fighter: &mut L2CFighterCommon) -> L2CValue {\n"
                     "    match crate::native::function(%d, 0x%x) {\n"
-                    "        Some(f) => f(fighter),\n"
-                    "        None => smashline::original_status(%s, fighter, 0x%x)(fighter),\n"
-                    "    }\n}\n" % (p["source"], line, kind, offset, p["source"], name, si, offset, marker, kind))
+                    "        Some(f) => crate::native::run(fighter, %d, f),\n"
+                    "        None => %s,\n"
+                    "    }\n}\n" % (p["source"], line, kind, offset, p["source"], name, si, offset, si,
+                                   # A remapped status exists only here: with no module there is no
+                                   # host line to fall back on (and nothing enters it but the source).
+                                   "crate::native::blank(fighter)" if kind in {b for _a, b in p.get("remap", [])}
+                                   else "smashline::original_status(%s, fighter, 0x%x)(fighter)" % (marker, kind)))
                 native_regs.append("        .status(%s, 0x%x, %s)" % (marker, kind, name))
             for kind, line in p["blank"]:
                 native_regs.append("        .status(%s, 0x%x, crate::native::blank) // not a line of %s's status" % (needs.LINE_RUST[line], kind, p["source"]))
@@ -1773,9 +1841,21 @@ def article_plan(src, const):
         out["why"] = "%s has not been audited (run the donor-param audit)" % art
         return out
     if not v["clean"]:
-        out["why"] = "%s's own code reads %s's param entry unguarded (%d function(s)): it would crash without %s in the match" % (
-            art, src, v["unguarded_fns"], src)
-        return out
+        # DIRTY ONLY IN ITS SPAWN CALLBACK: the character makes the donor's param object itself, at
+        # the start of the match and through the game's own creator, and guards the callback
+        # (templates/donor_params.rs). A dirty vtable slot runs where no guard reaches (the rope's
+        # slot 3 ran at match load), so those stay refused.
+        callbacks = v.get("dirty_callbacks") or []
+        vl = "fighter/%s/param/vl.prc" % src
+        kind = needs.consts().get("FIGHTER_KIND_%s" % src.upper())
+        if (not v.get("dirty_slots") and callbacks and all(c.startswith("on_init ") for c in callbacks)
+                and kind is not None and vl in set(arc_list())):
+            out["donor_params"] = {"donor": src, "kind": kind, "vl": h40(vl),
+                                   "guards": sorted(int(c.split()[1], 16) for c in callbacks)}
+        else:
+            out["why"] = "%s's own code reads %s's param entry unguarded (%d function(s)%s): it would crash without %s in the match" % (
+                art, src, v["unguarded_fns"], ", in its class" if v.get("dirty_slots") else "", src)
+            return out
     pat = re.compile(r"^fighter/%s/(model|motion)/%s/c00/" % (re.escape(src), re.escape(art)))
     out["files"] = [x for x in arc_list() if pat.match(x)]
     if not out["files"]:
@@ -1788,6 +1868,70 @@ def article_plan(src, const):
         return out
     out["ok"] = True
     return out
+
+
+def remap_statuses(host, slot_id, need, plan, native_ports, native_needs):
+    """The plan with every own status that collides moved to a free number: above the host's status
+    count, its own kinds, and every number another native port here already took. A collision is
+    what needs.collisions finds: a host status whose slot is not being ported natively, or another
+    port's status. plan["remap"] = [(the source's number, the number here)]; the lines register at
+    the new numbers, and the host keeps its own status at the old one, so no line of it is blanked."""
+    c = needs.consts()
+    hk = needs.host_kinds(host)
+    replaced = set(native_needs) | {slot_id}
+    in_use = {v for v, (_name, slot) in hk.items() if slot not in replaced}
+    taken = {k for p in native_ports for k in p["kinds"]}
+    own = sorted({st["value"] for st in need.get("statuses", []) if st.get("own") and st.get("value") is not None})
+    top = max([c.get("FIGHTER_%s_STATUS_KIND_NUM" % host.upper(), 0)] + list(hk) + list(taken) + own +
+              [h for p in native_ports for _s, h in p.get("remap", [])]) + 1
+    remap = []
+    for v in own:
+        if v in in_use or v in taken:
+            remap.append((v, top))
+            top += 1
+    moved = dict(remap)
+    out = dict(plan)
+    out["remap"] = remap
+    out["lines"] = [(moved.get(k, k), line, off) for k, line, off in plan["lines"]]
+    out["blank"] = [(k, line) for k, line in plan["blank"] if k not in moved]
+    out["kinds"] = sorted({moved.get(k, k) for k in plan["kinds"]})
+    return out
+
+
+def donor_params_table(clones, char_id):
+    """donor_params_table.rs: the donors whose param objects this character makes, and one guard per
+    spawn callback that reads them (templates/donor_params.rs). Empty when no clone needs it."""
+    donors, guards = [], []
+    for cl in clones:
+        dp = cl.get("donor_params")
+        if not dp:
+            continue
+        if dp["donor"] not in [d["donor"] for d in donors]:
+            donors.append(dp)
+        i = [d["donor"] for d in donors].index(dp["donor"])
+        for off in dp["guards"]:
+            if off not in [g for g, _ in guards]:
+                guards.append((off, i))
+    if len(donors) > 16:
+        raise ValueError("more than 16 donor param objects")
+    lines = ["// @generated by mod-builder/app/generate.py: whose param objects this character makes.",
+             'pub const LOG_PATH: &str = "sd:/ultimate/mod-builder/custom_%s-articles.log";' % char_id,
+             "pub static DONORS: &[Donor] = &[%s];" % ", ".join(
+                 'Donor { kind: 0x%x, name: "%s", vl: 0x%x }' % (d["kind"], d["donor"], d["vl"]) for d in donors), ""]
+    for n, (off, i) in enumerate(guards):
+        lines += ["/// %s's spawn callback, main 0x%x: (generator, owner) -> created." % (donors[i]["donor"], off),
+                  "#[skyline::hook(offset = 0x%x)]" % off,
+                  "unsafe fn guard_%d(a: u64, b: u64, c: u64, d: u64) -> bool {" % n,
+                  "    if !ready(%d) {" % i,
+                  "        return false;",
+                  "    }",
+                  "    original!()(a, b, c, d)",
+                  "}", ""]
+    lines += ["fn install_guards() {"]
+    if guards:
+        lines.append("    skyline::install_hooks!(%s);" % ", ".join("guard_%d" % n for n in range(len(guards))))
+    lines += ["}", ""]
+    return "\n".join(lines)
 
 
 def host_article_count(host):

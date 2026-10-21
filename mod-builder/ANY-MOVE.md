@@ -100,11 +100,26 @@ Each stage is proven on hardware before the next widens the set.
    side table, by hooking the WorkModule get/set family for this character. That frees the moves
    refused only for instance work. The source's fighter-level callbacks (for example a flag reset on
    landing) have to come along, and the status map does not list them yet.
-3. **Status-kind remapping.** Install source statuses at free numbers above the host's count
-   (smashline already raises `globalTable[0xC]` to the highest kind installed) and translate at the
-   boundaries: `change_status` requests, and `StatusModule::status_kind`/`prev_status_kind` while
-   a ported status runs. The open question is the status code's own inline reads of
-   `globalTable[STATUS_KIND]`, which no hook sees. Measure how often they occur before committing.
+3. **Status-kind remapping** (built 2026-10-21, the `remap_statuses` option; awaiting its hardware
+   test, "Remap Test": Fox with Captain Falcon's side special, Marth's down special and Meta
+   Knight's up special, all three collision-blocked before). A colliding status is installed at a
+   free number above the host's count and every number in use (`generate.remap_statuses`), and
+   while the source's code runs it sees its own numbering (`templates/native.rs`, `REMAP`, per
+   source):
+   * Requests. `fighter.change_status` (6,302 call sites in the fighter modules) calls whatever sits
+     in `globalTable[0x10]`. That is common's `change_status_common`, which calls
+     `StatusModule::change_status_request_from_script`. That, `change_status_request`/`_force`
+     (59 direct sites) and `set_status_kind_interrupt` (265) are hooked: source numbers to here.
+   * Reads. `status_kind`, `prev_status_kind`, `status_kind_next` and `_interrupt` (240 sites) are
+     hooked: here to source numbers.
+   * Inline reads. 701 of the 15,063 fighter status functions read `globalTable[0xb]` (the status
+     kind; inside an end line, the next one) or `[0xa]` (the previous) inline, and 409 of them
+     compare it with their own kinds. Each source call swaps both slots to the source's numbering
+     and restores them after, writing only the engine's 16 bytes.
+   * Only inside the source's own functions. The host's per-frame code asking `status_kind` during
+     a remapped status must see the real number. A host status equal to one of the source's moved
+     numbers is shown to the source as 0x4000 + its number.
+   On Fox this unlocks 40 self-contained specials that were blocked only by collisions.
 4. **Articles.** `smashline::clone_weapon` from the donor, with article ids translated in
    `ArticleModule` calls. Rat of Doom's article work applies (docs/the-article-path.md): audit each
    weapon's vtable for donor-param reads (`tools/check-article-donor-params.sh`), attach with
@@ -114,7 +129,15 @@ Each stage is proven on hardware before the next widens the set.
    `on_init` (main 0xd75440) reads Mii Gunner's entry unguarded. 154 of the 195 audited weapons are
    clean. The four found by the new scan are all bullets: Mii Gunner's forward-air and rapid-shot
    bullets, the enemy Mii Gunner's forward-air bullet, and Bayonetta's neutral special bullet.
-   Cloning them needs the donor's FighterParamAccessor2 entry present in the match (open).
+   They clone now (2026-10-21, awaiting the hardware test on Article Test). The character makes
+   the donor's param object itself, the way `fighter_initialize_object_data` (main 0x6079d0) does
+   for a fighter that loads (`templates/donor_params.rs`):
+   * at match start it references the donor's `vl.prc` (main 0x353da30, which queues the load);
+   * under the accessor's mutex (+0x1988), when the entry's refcount (+0x60) is 0, it calls the
+     per-kind creator (main 0x70c580), which parses the file into the object, and keeps a reference;
+   * a guard on the spawn callback makes the object first, or declines the spawn while it cannot be
+     made.
+   The 36 weapons dirty in their class code stay refused: that code can run where no guard reaches.
 5. **Fighter systems and grabs.** Per fighter: specializer functions answered or emulated, meters
    carried. Grabs need the victim's side (handbook/grabs-and-victims.md) and stay last.
 6. **Mii sources.** Allow their normals (fixed sets); specials by variant.

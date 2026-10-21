@@ -298,8 +298,161 @@ pub unsafe fn script(source: usize, offset: usize, agent: &mut smash::lua2cpp::L
     let f = std::mem::transmute::<usize, unsafe extern "C" fn(&mut smash::lua2cpp::L2CAgentBase, *mut u64)>(b as usize + offset);
     // lib::utility::Variadic with no format: the wrapper skips its argument push and runs the body.
     let mut variadic = [0u64; 8];
+    let outer = (INSIDE, SOURCE);
+    INSIDE = agent.module_accessor as usize;
+    SOURCE = source;
     f(agent, variadic.as_mut_ptr());
+    (INSIDE, SOURCE) = outer;
     true
+}
+
+/// Source `source`'s status function, called with its own status numbering in view (`REMAP`).
+pub unsafe fn run(fighter: &mut L2CFighterCommon, source: usize, f: unsafe extern "C" fn(&mut L2CFighterCommon) -> L2CValue) -> L2CValue {
+    let outer = (INSIDE, SOURCE);
+    INSIDE = fighter.module_accessor as usize;
+    SOURCE = source;
+    let swapped = if REMAP.is_empty() { None } else { Some(present_source(fighter)) };
+    let r = f(fighter);
+    if let Some(saved) = swapped {
+        restore(fighter, saved);
+    }
+    (INSIDE, SOURCE) = outer;
+    r
+}
+
+// ---- status numbering: the source's own, while its code runs (REMAP) ---------------------------
+//
+// STATUS KINDS ARE NUMBERED PER FIGHTER FROM THE SAME BASE, so a source's own status can land on one
+// the host still uses (Incineroar's side-B 0x1E1 is Fox's up-B). The generator then installs it at a
+// free number instead (`REMAP`: (the source's number, the number here)), and while the source's
+// code runs it sees its own numbering at every boundary it uses:
+//   * requests: `fighter.change_status` reaches StatusModule::change_status_request_from_script
+//     through common's change_status_common (6,302 call sites in the fighter modules), and
+//     change_status_request / _force / set_status_kind_interrupt directly;
+//   * reads: StatusModule::status_kind / prev_status_kind / status_kind_next / _interrupt;
+//   * the inline reads of globalTable[0xb] (the status kind, the NEXT one inside an end line) and
+//     [0xa] (the previous), which no hook sees: 409 fighter status functions compare those with
+//     their own kinds. They are swapped for the call and put back after.
+// Only inside the source's own functions (INSIDE): the host's per-frame code asking status_kind
+// during a remapped status must see the real number, or a colliding number would read as its own.
+// A host status whose number equals one of the source's remapped ones is shown to the source as
+// ALIAS + number, so its comparisons cannot mistake it for its own.
+
+/// The fighter whose source code is running, or 0, and which source (an index into SOURCES): REMAP is
+/// per source, because two sources can number their own statuses alike.
+static mut INSIDE: usize = 0;
+static mut SOURCE: usize = 0;
+/// For in_native: the real status, never translated.
+static mut RAW: bool = false;
+const ALIAS: i32 = 0x4000;
+
+unsafe fn translating(boma: *mut BattleObjectModuleAccessor) -> bool {
+    !RAW && !REMAP.is_empty() && INSIDE == boma as usize && ours(boma)
+}
+
+/// The running source's (source number, number here) pairs.
+unsafe fn moved() -> impl Iterator<Item = (i32, i32)> {
+    let source = SOURCE;
+    REMAP.iter().filter(move |r| r.0 == source).map(|r| (r.1, r.2))
+}
+
+/// The number the source's code should see for a status here.
+unsafe fn to_source(kind: i32) -> i32 {
+    if let Some((s, _)) = moved().find(|(_, h)| *h == kind) {
+        return s;
+    }
+    if moved().any(|(s, _)| s == kind) {
+        return ALIAS + kind;
+    }
+    kind
+}
+
+/// The status here that a number from the source's code means.
+unsafe fn to_here(kind: i32) -> i32 {
+    if let Some((_, h)) = moved().find(|(s, _)| *s == kind) {
+        return h;
+    }
+    if kind >= ALIAS && moved().any(|(s, _)| s == kind - ALIAS) {
+        return kind - ALIAS;
+    }
+    kind
+}
+
+const GT_STATUS_KIND: i32 = 0xb;
+const GT_PREV_STATUS_KIND: i32 = 0xa;
+
+/// The engine's table slot is 16 bytes; a smash-rs L2CValue is 24 (memory: globaltable write scope),
+/// so only the slot's own 16 are written.
+unsafe fn set_slot(slot: &mut L2CValue, value: i32) {
+    let v: L2CValue = value.into();
+    std::ptr::copy_nonoverlapping(&v as *const L2CValue as *const u8, slot as *mut L2CValue as *mut u8, 16);
+}
+
+unsafe fn present_source(fighter: &mut L2CFighterCommon) -> [i32; 2] {
+    let saved = [fighter.global_table[GT_STATUS_KIND].get_i32(), fighter.global_table[GT_PREV_STATUS_KIND].get_i32()];
+    for (i, idx) in [GT_STATUS_KIND, GT_PREV_STATUS_KIND].iter().enumerate() {
+        let s = to_source(saved[i]);
+        if s != saved[i] {
+            set_slot(&mut fighter.global_table[*idx], s);
+        }
+    }
+    saved
+}
+
+unsafe fn restore(fighter: &mut L2CFighterCommon, saved: [i32; 2]) {
+    for (i, idx) in [GT_STATUS_KIND, GT_PREV_STATUS_KIND].iter().enumerate() {
+        if fighter.global_table[*idx].get_i32() != saved[i] {
+            set_slot(&mut fighter.global_table[*idx], saved[i]);
+        }
+    }
+}
+
+#[skyline::hook(replace = StatusModule::status_kind)]
+unsafe fn status_kind(boma: *mut BattleObjectModuleAccessor) -> i32 {
+    let k = original!()(boma);
+    if translating(boma) { to_source(k) } else { k }
+}
+
+#[skyline::hook(replace = StatusModule::prev_status_kind)]
+unsafe fn prev_status_kind(boma: *mut BattleObjectModuleAccessor, n: u32) -> i32 {
+    let k = original!()(boma, n);
+    if translating(boma) { to_source(k) } else { k }
+}
+
+#[skyline::hook(replace = StatusModule::status_kind_next)]
+unsafe fn status_kind_next(boma: *mut BattleObjectModuleAccessor) -> i32 {
+    let k = original!()(boma);
+    if translating(boma) { to_source(k) } else { k }
+}
+
+#[skyline::hook(replace = StatusModule::status_kind_interrupt)]
+unsafe fn status_kind_interrupt(boma: *mut BattleObjectModuleAccessor) -> u64 {
+    let k = original!()(boma);
+    if translating(boma) { to_source(k as i32) as u64 } else { k }
+}
+
+#[skyline::hook(replace = StatusModule::change_status_request_from_script)]
+unsafe fn change_status_request_from_script(boma: *mut BattleObjectModuleAccessor, kind: i32, arg: bool) -> u64 {
+    let k = if translating(boma) { to_here(kind) } else { kind };
+    original!()(boma, k, arg)
+}
+
+#[skyline::hook(replace = StatusModule::change_status_request)]
+unsafe fn change_status_request(boma: *mut BattleObjectModuleAccessor, kind: i32, arg: bool) -> u64 {
+    let k = if translating(boma) { to_here(kind) } else { kind };
+    original!()(boma, k, arg)
+}
+
+#[skyline::hook(replace = StatusModule::change_status_force)]
+unsafe fn change_status_force(boma: *mut BattleObjectModuleAccessor, kind: i32, arg: bool) -> u64 {
+    let k = if translating(boma) { to_here(kind) } else { kind };
+    original!()(boma, k, arg)
+}
+
+#[skyline::hook(replace = StatusModule::set_status_kind_interrupt)]
+unsafe fn set_status_kind_interrupt(boma: *mut BattleObjectModuleAccessor, kind: i32) {
+    let k = if translating(boma) { to_here(kind) } else { kind };
+    original!()(boma, k)
 }
 
 /// A line the source's status does not have.
@@ -347,7 +500,15 @@ unsafe fn get_param_float(boma: *mut BattleObjectModuleAccessor, object: u64, ke
 // ---- the host's articles, out of the source's reach -------------------------------------------
 
 unsafe fn in_native(boma: *mut BattleObjectModuleAccessor) -> bool {
-    ours(boma) && NATIVE_KINDS.contains(&StatusModule::status_kind(boma))
+    if !ours(boma) {
+        return false;
+    }
+    // The real status: NATIVE_KINDS holds the numbers here, which the status_kind hook would show
+    // the source's code in its own numbering.
+    RAW = true;
+    let k = StatusModule::status_kind(boma);
+    RAW = false;
+    NATIVE_KINDS.contains(&k)
 }
 
 /// An article call made with `article`: None outside a native status (the call is the host's own and
@@ -498,6 +659,11 @@ flag_op!(turn_off_flag, WorkModule::turn_off_flag, (), |s| *s = false);
 flag_op!(set_flag, WorkModule::set_flag, (v: bool), |s| *s = v);
 
 pub fn install() {
+    if !REMAP.is_empty() {
+        skyline::install_hooks!(status_kind, prev_status_kind, status_kind_next, status_kind_interrupt,
+                                change_status_request_from_script, change_status_request, change_status_force,
+                                set_status_kind_interrupt);
+    }
     if !PARAMS.is_empty() {
         skyline::install_hooks!(get_param_int, get_param_float);
     }

@@ -12,10 +12,15 @@
 //! * the id is the host's own article count plus the index `clone_weapon` returns -- never a
 //!   constant, because every plugin that clones onto the same host kind adds to the same list;
 //! * only weapons whose native code never reads the donor's param entry unguarded (the
-//!   `check-article-donor-params.sh` audit, run by the builder) are cloned;
+//!   `check-article-donor-params.sh` audit, run by the builder) are cloned, or whose only such
+//!   reads are in their spawn callback: for those the character makes the donor's param object
+//!   itself (donor_params.rs);
 //! * the article's files ship as real copies in every one of the host's own costumes, because every
 //!   fighter of the kind preloads every article it owns (the generator and gen-config do this).
 use std::sync::atomic::{AtomicI32, Ordering};
+
+#[path = "donor_params.rs"]
+pub mod donor_params;
 
 pub struct Clone {
     pub donor: &'static str,
@@ -31,6 +36,7 @@ pub fn install() {
         let i = smashline::clone_weapon(c.donor, c.weapon, HOST, c.name, true);
         c.index.store(i, Ordering::Release);
     }
+    donor_params::install();
 }
 
 /// The host-side article id of clone `n`, or -1 when it did not clone (which generates nothing).
