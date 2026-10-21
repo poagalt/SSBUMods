@@ -331,3 +331,7 @@ pre.code { background: var(--bg2); border: 1px solid var(--line); border-radius:
 table.data tr.live td { background: color-mix(in srgb, var(--bad) 16%, transparent); }
 .pose-hurt { stroke: #f5d142; stroke-linecap: round; opacity: .22; }
 .pose-hurt.xlu { stroke: var(--info); opacity: .35; }
+.reel-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+.reel-chip { display: inline-flex; align-items: center; gap: 6px; opacity: .75; }
+.reel-chip.ported { opacity: 1; }
+.reel-chip.active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--panel2)); opacity: 1; }

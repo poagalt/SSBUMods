@@ -777,7 +777,7 @@ function posePrefs(set) {
   }
   return p;
 }
-function posePlayer(f, slotId, d) {
+function posePlayer(f, slotId, d, opts = {}) {
   const withBoxes = d.motions.filter((m) => d.hitboxes.some((b) => b.kind === m.kind));
   const st = { kind: (withBoxes[0] || d.motions[0]).kind, f: 0, playing: false, data: null, ghost: null, last: 0, acc: 0, ...posePrefs() };
   const stage = h("div", { class: "pose-stage", tabindex: "0", title: "← → step a frame · Space plays · Home/End jump" });
@@ -808,8 +808,8 @@ function posePlayer(f, slotId, d) {
     hostMove && f !== S.cur.host ? h("label", { class: "row", title: "Your host's own " + S.slotById[slotId].label + ", in grey, frame for frame: compare reach and timing" },
       h("input", { type: "checkbox", checked: st.ghost, onchange: (e) => { pref("ghost", e.target.checked); if (e.target.checked) loadGhost(); } }), "ghost of " + fname(S.cur.host) + "'s") : null,
     status);
-  const wrap = h("div", { class: "panel pose-panel", style: { marginTop: "12px" } },
-    h("h3", {}, "In motion", h("span", { class: "faint", style: { fontWeight: "400", fontSize: "12px", marginLeft: "8px" } },
+  const wrap = h("div", { class: "panel pose-panel", style: { marginTop: opts.flush ? "0" : "12px" } },
+    h("h3", {}, opts.title || "In motion", h("span", { class: "faint", style: { fontWeight: "400", fontSize: "12px", marginLeft: "8px" } },
       fname(f) + "'s own skeleton and animation, side view; boxes on the bones they ride")),
     stage, strip, controls, options);
   stage.addEventListener("keydown", (e) => {
@@ -830,7 +830,13 @@ function posePlayer(f, slotId, d) {
     if (st.last) st.acc += (t - st.last) / 1000 * 60 * st.speed;
     st.last = t;
     let moved = false;
-    while (st.acc >= 1) { st.acc -= 1; st.f = (st.f + 1) % st.data.frames; moved = true; }
+    while (st.acc >= 1) {
+      st.acc -= 1;
+      st.f = (st.f + 1) % st.data.frames;
+      moved = true;
+      // The reel moves on when a move has played through once.
+      if (st.f === 0 && opts.onLoop && opts.onLoop()) { st.playing = false; return; }
+    }
     if (moved) paint();
     requestAnimationFrame(tick);
   }
@@ -842,6 +848,7 @@ function posePlayer(f, slotId, d) {
     slider.max = st.data.frames - 1;
     st.f = Math.min(st.f, st.data.frames - 1);
     if (st.ghost) await loadGhost(); else paint();
+    if (opts.autoplay && !st.playing) toggle();
   }
   async function loadGhost() {
     st.ghostData = null;
@@ -1294,9 +1301,52 @@ function tabOverview() {
           h("option", { value: "" }, "Compare with…"), S.db.fighters.filter((f) => f.has_stats).sort((a, b) => a.name.localeCompare(b.name)).map((f) => h("option", { value: f.id, selected: S.ui.compare === f.id }, f.name)))),
       radar(c, S.ui.compare))),
     h("div", { class: "panel", style: { marginTop: "16px" } }, h("h3", {}, "Speed against power, slot by slot"), scatter(c)),
+    h("div", { class: "panel", style: { marginTop: "16px" } }, h("h3", {}, "Moveset reel"), moveReel(c)),
     h("div", { class: "grid2", style: { marginTop: "16px" } },
       h("div", { class: "panel" }, h("h3", {}, "Key stats"), h("div", { class: "legend" }, h("span", {}, h("i", { style: { background: "var(--text)", width: "3px" } }), fname(c.host) + " (marker)"), h("span", {}, h("i", { style: { background: "var(--accent)" } }), c.name), h("span", {}, "scale: the roster's min to max")), bars),
       h("div", { class: "panel" }, h("h3", {}, "Moveset"), moves)));
+}
+function moveReel(c) {
+  // What ships in each slot: the ported move, or the host's own where the port keeps it (class 3).
+  const shipped = (slot) => {
+    const src = (c.moves || {})[slot.id];
+    const m = src && src !== c.host ? moveOf(src, slot.id) : null;
+    return m && m.klass !== 3 ? src : c.host;
+  };
+  const slots = S.db.slots.filter((slot) => moveOf(shipped(slot), slot.id) && (moveOf(shipped(slot), slot.id).hitboxes || 0) > 0);
+  if (!slots.length) return h("p", { class: "muted" }, "No move with hitboxes to play.");
+  const st = { i: 0, auto: false };
+  const holder = h("div", { style: { marginTop: "10px" } });
+  const chips = h("div", { class: "reel-chips" }, slots.map((slot, i) => {
+    const src = shipped(slot);
+    return h("button", { class: "small reel-chip" + (src !== c.host ? " ported" : ""), title: slot.label + ": " + fname(src) + "'s", onclick: () => { st.auto = false; autoBox.checked = false; show(i, false); } },
+      avatar(src, "s"), slot.label);
+  }));
+  const autoBox = h("input", { type: "checkbox", onchange: (e) => { st.auto = e.target.checked; if (st.auto) show(st.i, true); } });
+  async function show(i, autoplay) {
+    st.i = i;
+    [...chips.children].forEach((b, k) => b.classList.toggle("active", k === i));
+    const slot = slots[i], src = shipped(slot);
+    const key = src + "/" + slot.id;
+    holder.innerHTML = "";
+    holder.appendChild(h("div", { class: "muted" }, h("span", { class: "spinner" }), " reading ", fname(src), "'s ", slot.label, "…"));
+    try { detailCache[key] = detailCache[key] || await api("/api/move/" + src + "/" + slot.id); } catch (e) { holder.innerHTML = ""; holder.appendChild(h("div", { class: "msg err" }, e.message)); return; }
+    if (st.i !== i) return;
+    holder.innerHTML = "";
+    holder.appendChild(posePlayer(src, slot.id, detailCache[key], { flush: true, autoplay,
+      title: slot.label + " · " + fname(src) + "'s" + (src === c.host ? " (the host's own)" : ""),
+      onLoop: () => { if (!st.auto) return false; show((st.i + 1) % slots.length, true); return true; } }));
+  }
+  const wrap = h("div", {},
+    h("div", { class: "row", style: { flexWrap: "wrap", gap: "10px" } },
+      h("span", { class: "muted", style: { fontSize: "12px" } }, "Every slot that ships a hitbox, on the fighter whose animation it plays."),
+      h("span", { class: "spacer" }),
+      h("button", { class: "small", title: "Previous slot", onclick: () => show((st.i - 1 + slots.length) % slots.length, st.auto) }, "◀ prev"),
+      h("button", { class: "small", title: "Next slot", onclick: () => show((st.i + 1) % slots.length, st.auto) }, "next ▶"),
+      h("label", { class: "row", title: "Play each move once, then the next" }, autoBox, "play through")),
+    chips, holder);
+  show(0, false);
+  return wrap;
 }
 function scatter(c) {
   const pts = [];
