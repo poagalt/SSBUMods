@@ -38,17 +38,22 @@ const SMASHES: [(&str, &str, f32); 3] = [
 
 static mut ENABLED: bool = false;
 static mut SCALE: f32 = PIKACHU_SCALE;
+static mut FIRED: bool = false;
 
 #[skyline::hook(offset = SITE, inline)]
 unsafe fn setup_read(ctx: &mut skyline::hooks::InlineCtx) {
     if !ENABLED {
         return;
     }
-    let fighter = ctx.registers[19].x() as *const u8;
-    if fighter.is_null() {
-        return;
+    // THE FIGHTER COMES FROM THE SETUP HOOK, NOT x19 (2026-10-20). This used to read the fighter
+    // out of x19 and return quietly when no Pikachu was there; it never logged once in any match,
+    // so x19 is not the fighter at this point. crate::stats hooks the setup's entry, where the
+    // fighter is the argument, and keeps its boma for exactly this.
+    let boma = crate::stats::SETTING_UP;
+    if !FIRED {
+        FIRED = true;
+        crate::telemetry::sink::diag(format!("[rat] HOLDSCALE the setup read ran; setup boma {boma:p}"));
     }
-    let boma = *(fighter.add(0x20) as *const *mut BattleObjectModuleAccessor);
     if boma.is_null() || smash::app::utility::get_kind(&mut *boma) != *FIGHTER_KIND_PIKACHU {
         return;
     }

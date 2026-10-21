@@ -40,7 +40,6 @@
 // Pikachu's own keys are untouched -- every one of his is `special_s_*_` with a trailing
 // underscore and none collides with Incineroar's -- and any key not in these tables falls through
 // to the game.
-mod probe;
 mod ptooie;
 mod rope;
 mod table;
@@ -78,6 +77,10 @@ const PARAM_SPIKEBALL: u64 = 0x0f_679a_af13;
 /// `bend_time` (12), the frame the native rope lets the victim go and jumps to the rebound. Answered
 /// for a rope whose owner is a Rat of Doom, from `rope.rs`, like the spikeball's.
 const PARAM_ROPE: u64 = 0x0a_031c_e500;
+/// hash40("param_motion"): the fighter_param_motion table. Rat of Doom's air-dodge values are
+/// answered from crate::stats for a Rat of Doom only (2026-10-20): that table has no per-instance
+/// copy, and only the status scripts read those fields, so this hook reaches every reader.
+const PARAM_MOTION: u64 = 0x0c_ad2e_e25e;
 
 /// THE WHOLE OBJECT, GENERATED. `table.rs` is written by tools/gen-paramprovider.sh straight from
 /// `extracted/fighter/gaogaen/param/vl.prc`, and the int/float split is the prc's own.
@@ -177,6 +180,11 @@ unsafe fn get_param_int_hook(
     object: u64,
     key: u64,
 ) -> i32 {
+    if object == PARAM_MOTION && crate::charaslot::is_rat_costume(boma) {
+        if let Some(value) = crate::stats::motion(key) {
+            return value as i32;
+        }
+    }
     // THE JAB COMBO IS NOT ANSWERED HERE ANY MORE, AND THAT IS THE WHOLE LESSON OF IT.
     //
     // All seven of its params -- attack_combo_max, combo_attack_12_end, combo_attack_13_end,
@@ -246,7 +254,11 @@ unsafe fn get_param_float_hook(
     object: u64,
     key: u64,
 ) -> f32 {
-    probe::param_object(boma);
+    if object == PARAM_MOTION && crate::charaslot::is_rat_costume(boma) {
+        if let Some(value) = crate::stats::motion(key) {
+            return value;
+        }
+    }
     if object == PARAM_SPIKEBALL && is_rat_spikeball(boma) {
         if let Some(value) = spikeball(key) {
             return value;

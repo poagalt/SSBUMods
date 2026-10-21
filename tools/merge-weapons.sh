@@ -40,8 +40,11 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T="$ROOT/vendor/ssbh_lib/ssbh_data_json.exe"
-PIK="$ROOT/extracted/fighter/pikachu/model/body/c00"
-OUT="$ROOT/pikachu-moveset/mod/fighter/pikachu/model/body/c00"
+# The base model and where the merged one goes. Default: Pikachu's c00 into Rat of Doom's first
+# colour. tools/merge-colours.sh sets both to merge each of Pikachu's alternate costumes into the
+# matching Rat of Doom colour (2026-10-20: each colour wears Pikachu's matching costume).
+PIK="${MERGE_BASE:-$ROOT/extracted/fighter/pikachu/model/body/c00}"
+OUT="${MERGE_OUT:-$ROOT/pikachu-moveset/mod/fighter/pikachu/model/body/c00}"
 WORK="$ROOT/work/weapons"
 
 # mesh_name | source model dir | source mesh object | material | bone | parent | cx,cy,cz | radius

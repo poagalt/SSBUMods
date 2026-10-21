@@ -50,6 +50,12 @@ bash "$ROOT/tools/gen-params.sh"
 echo; echo "== 0b. generate the dodge frame windows =="
 bash "$ROOT/tools/gen-motion-params.sh"
 
+# Neither patch ships any more (2026-10-20): each one changed the row EVERY fighter of the host's
+# kind reads. Their values go into the plugin, which writes them into a Rat of Doom's or George's
+# own copy of the table only. See plugin/src/stats.
+echo; echo "== 0b2. the per-costume stats, for the plugin =="
+python -I "$ROOT/tools/gen-stats.py" || exit 1
+
 echo; echo "== 0c. generate the character select rename =="
 bash "$ROOT/tools/gen-name.sh"
 
@@ -143,7 +149,11 @@ fi
 # against the archive's manifest.
 
 echo; echo "== 2. graft on weapon bones the ported hitboxes need =="
-bash "$ROOT/tools/add-bones.sh" | tail -1
+for skel in "$ROOT"/pikachu-moveset/mod/fighter/pikachu/model/body/c0[0-7]/model.nusktb; do
+    [ -f "$skel" ] || continue
+    printf '  %s: ' "$(basename "$(dirname "$skel")")"
+    SKEL="$skel" bash "$ROOT/tools/add-bones.sh" | tail -1
+done
 
 echo; echo "== 2b. ship a cloned article's model and motion files (gated on CLONE_ENABLED) =="
 bash "$ROOT/tools/gen-article-assets.sh"

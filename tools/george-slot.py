@@ -29,9 +29,10 @@ So every colour ships all three files, the bank and label being vanilla Diddy's 
 `bash tools/arc-fetch.sh tools/arc-pull/paths-george.txt work/george/arc` while Smash runs). The
 cheer bank is not shipped: George never changed it, so a shared copy is the same sound.
 
-STILL FIGHTER-WIDE: George's fighter_param.prcx (Bowser's weight, Zero Suit Samus's movement) and
-vl.prc. They are shipped as before until the per-costume stats split lands, so for now every Diddy
-Kong still has them.
+HIS STATS ARE HIS ALONE (2026-10-20). His fighter_param.prcx (Bowser's weight, Zero Suit Samus's
+movement) patched the row every Diddy Kong reads. It is no longer shipped: tools/gen-stats.py reads
+it from work/george/card, and the plugin writes those values into a George's own copy of the
+table (plugin/src/stats). His vl.prc is not shipped either; it is byte-for-byte Diddy's own.
 
 Move aside, never delete: the original folder goes to /ultimate/disabled/george-v3.0-original/ and
 its plugin.nro to /ultimate/disabled/plugins-george-v3.0/. Undo = rename both back.
@@ -56,6 +57,8 @@ PARKED = "/ultimate/disabled/george-v3.0-original/George over diddy kong (GAMEPL
 TARGET = "/ultimate/mods/George"
 PLUGINS = "/atmosphere/contents/01006A800016E000/romfs/skyline/plugins"
 PLUGIN_PARKED = "/ultimate/disabled/plugins-george-v3.0"
+# Files an installed George no longer ships go here, under their own paths (`update`).
+STALE_PARKED = "/ultimate/disabled/george-retired"
 
 COLOURS = ["c%d" % c for c in range(120, 128)]
 FIRST = COLOURS[0]
@@ -165,8 +168,7 @@ def assemble():
             os.makedirs(os.path.dirname(dst), exist_ok=True)
             shutil.copyfile(os.path.join(src, f), dst)
             n += 1
-    for rel in ("info.toml", "preview.webp", "README.txt",
-                "fighter/common/param/fighter_param.prcx", "fighter/diddy/param/vl.prc"):
+    for rel in ("info.toml", "preview.webp", "README.txt"):
         dst = os.path.join(SHIP, rel)
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         shutil.copyfile(os.path.join(CARD, rel), dst)
@@ -278,11 +280,18 @@ def update(go):
                   if rel == "config.json" or card.get(rel) != os.path.getsize(os.path.join(SHIP, rel)))
     stale = sorted(rel for rel in card if rel not in local)
     print("  %d of %d file(s) to upload: %s" % (len(send), len(local), ", ".join(send[:6]) + (" ..." if len(send) > 6 else "")))
-    if stale:
-        print("  NOTE %d file(s) on the card are no longer shipped (left in place): %s" % (len(stale), stale[:4]))
+    for rel in stale:
+        print("  RETIRE %s -> %s/%s" % (rel, STALE_PARKED, rel))
     if not go:
         print("  (dry run; pass --go)")
         return
+    for rel in stale:
+        parts = (STALE_PARKED + "/" + os.path.dirname(rel)).strip("/").split("/")
+        for i in range(1, len(parts) + 1):
+            curl([url("/"), "-Q", "MKD /" + "/".join(parts[:i]), "-o", os.devnull])
+        r = curl([url("/"), "-Q", "RNFR " + TARGET + "/" + rel, "-Q", "RNTO " + STALE_PARKED + "/" + rel, "-o", os.devnull])
+        if r.returncode != 0:
+            die("could not move %s aside (curl rc %d)" % (rel, r.returncode))
     for rel in send:
         r = curl(["--ftp-create-dirs", "-T", os.path.join(SHIP, rel), url(TARGET + "/" + rel)])
         if r.returncode != 0:

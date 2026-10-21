@@ -27,7 +27,10 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-OUT="$ROOT/pikachu-moveset/mod/fighter/common/param/fighter_param_motion.prcxml"
+# NOT SHIPPED SINCE 2026-10-20: tools/gen-stats.py turns this into plugin/src/stats/generated.rs,
+# and the plugin writes the values into a Rat of Doom's own copy of the table only. Shipped,
+# the patch changed the row every Pikachu reads (the user's call: vanilla Pikachu keeps his stats).
+OUT="$ROOT/pikachu-moveset/stats/fighter_param_motion.prcxml"
 PRC="$ROOT/extracted/fighter/common/param/fighter_param_motion.prc"
 LBL="$ROOT/vendor/param-labels/ParamLabels.csv"
 GET="$ROOT/tools/prc-tool/target/release/motionparam.exe"

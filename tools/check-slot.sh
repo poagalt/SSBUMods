@@ -24,10 +24,10 @@
 #   4. A `new-dir-files` key for a costume that is not the rat's. That is the declaration half of 3,
 #      and it can disagree with the tree in either direction.
 #
-# WHAT THIS DELIBERATELY DOES NOT CHECK: `fighter/common/param/fighter_param.prcxml`. That patches
-# PIKACHU'S ROW of the game's own table, which is per-fighter and has no costume dimension at all,
-# so the leak is real and unfixable rather than a mistake to catch -- see the note at the top of
-# plugin/src/charaslot/mod.rs. Flagging it here would be a gate that can only ever fail.
+# THE FIFTH WAY, AND IT USED TO BE CALLED UNFIXABLE: `fighter/common/param/fighter_param.prcxml`
+# patched PIKACHU'S ROW of the game's table, which every Pikachu reads. It was fixed on 2026-10-20
+# by not shipping it: every fighter instance holds its own copy of that table, and plugin/src/stats
+# writes Rat of Doom's values into his copy only. check.sh gate 4s fails if a patch ships again.
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"; cd "$ROOT"
 PLUGIN="$ROOT/pikachu-moveset/plugin"

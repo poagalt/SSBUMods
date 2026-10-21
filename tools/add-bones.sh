@@ -20,7 +20,8 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 T="$ROOT/vendor/ssbh_lib/ssbh_data_json.exe"
-SKEL="$ROOT/pikachu-moveset/mod/fighter/pikachu/model/body/c00/model.nusktb"
+# One colour's skeleton; build.sh runs this for every colour folder the merge produced.
+SKEL="${SKEL:-$ROOT/pikachu-moveset/mod/fighter/pikachu/model/body/c00/model.nusktb}"
 W="$ROOT/work/bones"
 mkdir -p "$W"
 

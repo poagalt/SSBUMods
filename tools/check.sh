@@ -821,7 +821,7 @@ local rc=0
 # silently dropped and every attribute stayed vanilla on hardware. Encoding checks cannot catch
 # that; parsing can.
 "$ROOT/tools/prc-tool/target/release/prcxmlcheck.exe" \
-  "$ROOT/pikachu-moveset/mod/fighter/common/param/fighter_param.prcxml" 7 \
+  "$ROOT/pikachu-moveset/stats/fighter_param.prcxml" 7 \
   weight=135 walk_speed_max=1.575 dash_speed=2.42 run_speed_max=2.464 \
   jump_y=50.51 mini_jump_y=17.34 jump_aerial_y=50.51 jump_initial_y=27.7805 \
   air_speed_x_stable=1.332 air_speed_y_stable=1.63 dive_speed_y=3.097 air_accel_y=0.13 \
@@ -834,14 +834,14 @@ gate_def gate_4b "4b. fighter_param_motion.prcxml carries Fox's air-dodge window
 gate_4b() {
 local rc=0
 "$ROOT/tools/prc-tool/target/release/prcxmlcheck.exe" \
-  "$ROOT/pikachu-moveset/mod/fighter/common/param/fighter_param_motion.prcxml" 7 \
+  "$ROOT/pikachu-moveset/stats/fighter_param_motion.prcxml" 7 \
   --table fighter_param_motion_table \
   escape_air_cancel_frame=40 escape_air_stiff_frame=38 escape_air_slide_stiff_frame=63 \
   escape_air_slide_d_stiff_frame=54 escape_air_slide_u_stiff_frame=75 escape_attack_frame=19 || rc=1
 # AND NO ROLL'S: every roll is Pikachu's own since 2026-10-20, so a spot-dodge, forward- or
 # back-roll param in the patch would be Fox's timing on Pikachu's animation again.
 local rolls
-rolls=$(grep -oE 'hash="escape_[nfb]_[a-z_]+"' "$ROOT/pikachu-moveset/mod/fighter/common/param/fighter_param_motion.prcxml" || true)
+rolls=$(grep -oE 'hash="escape_[nfb]_[a-z_]+"' "$ROOT/pikachu-moveset/stats/fighter_param_motion.prcxml" || true)
 if [ -n "$rolls" ]; then
     echo "  FAIL the patch carries roll timing; every roll is Pikachu's own: $rolls"
     rc=1
@@ -951,6 +951,39 @@ else
     n=$(grep -rcE 'crate::phxvec::joint_global_(position|rotation)\(' "$ROOT/pikachu-moveset/plugin/src" --include=*.rs | awk -F: '{s+=$2} END{print s+0}')
     echo "  ok  all $n joint_global_position/rotation call(s) go through src/phxvec.rs"
 fi
+return $rc
+}
+
+gate_def gate_4s "4s. no shipped patch changes the host's fighter_param row; the plugin carries the values"
+gate_4s() {
+local rc=0
+# A fighter_param or fighter_param_motion patch in a shipped tree changes the row every fighter of
+# that kind reads, which is exactly what plugin/src/stats exists to avoid (2026-10-20: vanilla
+# Pikachu keeps his stats, a Rat of Doom gets his). So none may ship, in Rat of Doom's tree or in
+# George's, and the plugin's generated table must hold every field the stats sources name.
+for tree in "$ROOT/pikachu-moveset/ship" "$ROOT/work/george/ship"; do
+    [ -d "$tree" ] || continue
+    found=$(find "$tree/fighter/common/param" -type f 2>/dev/null | sed "s|$tree/||" || true)
+    if [ -n "$found" ]; then
+        echo "  FAIL $(basename "$(dirname "$tree")")/$(basename "$tree") ships a shared param patch:"
+        printf '%s\n' "$found" | sed 's/^/         /'
+        rc=1
+    else
+        echo "  ok  $(echo "$tree" | sed "s|$ROOT/||") ships no fighter/common/param patch"
+    fi
+done
+gen="$ROOT/pikachu-moveset/plugin/src/stats/generated.rs"
+for pair in "RAT_FIELDS:$ROOT/pikachu-moveset/stats/fighter_param.prcxml" "RAT_MOTION:$ROOT/pikachu-moveset/stats/fighter_param_motion.prcxml"; do
+    name=${pair%%:*}; src=${pair#*:}
+    want=$(grep -cE '<(float|int|bool|hash40) hash=' "$src")
+    got=$(sed -n "/pub const $name:/,/^];/p" "$gen" | grep -c '^    (0x')
+    if [ "$want" = "$got" ]; then
+        echo "  ok  $name carries all $got value(s) of $(basename "$src")"
+    else
+        echo "  FAIL $name has $got value(s), $(basename "$src") has $want -- run python tools/gen-stats.py"
+        rc=1
+    fi
+done
 return $rc
 }
 

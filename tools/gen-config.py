@@ -259,6 +259,7 @@ def host_costume(vanilla, k):
 
 van_of = {tgt: van for name in need for tgt, van in need[name].items()}
 from_host = 0
+n_host_only = 0
 first_dirs = dict(new_dir_files)
 n_own = 0
 for k, colour in enumerate(others, start=1):
@@ -289,6 +290,33 @@ for k, colour in enumerate(others, start=1):
             else:
                 die("%s is neither shipped nor shared from c00, so %s has nothing to share" % (x, q))
             share_to_added.setdefault(source, []).append(q)
+    # AND WHAT ONLY THE HOST'S COSTUME K HAS. Pikachu's alternates carry their hats' textures
+    # (def_pikachuparts_00K), and c07 a lod.xmb, that c00 has no copy of, so the first colour's
+    # list cannot name them. Each goes in colour K's directory, shared from the host's file unless
+    # the colour ships its own.
+    ck = "c%02d" % k
+    for x in sorted(arc):
+        if FIGHTER not in x and "/kirby/" not in x:
+            continue
+        if "/%s/" % ck in x:
+            c00 = x.replace("/%s/" % ck, "/c00/", 1)
+            q = x.replace("/%s/" % ck, "/%s/" % colour, 1)
+        elif re.search(r"_%s\.[A-Za-z0-9]+$" % ck, x):
+            c00 = re.sub(r"_%s(\.[A-Za-z0-9]+)$" % ck, r"_c00\1", x)
+            q = re.sub(r"_%s(\.[A-Za-z0-9]+)$" % ck, r"_%s\1" % colour, x)
+        else:
+            continue
+        b = bucket_of(c00)
+        if c00 in arc or b is None:
+            continue
+        key = "fighter/%s/%s" % (FIGHTER, colour) if not b else "fighter/%s/%s/%s" % (FIGHTER, b, colour)
+        new_dir_files.setdefault(key, [])
+        if q in new_dir_files[key]:
+            continue
+        new_dir_files[key].append(q)
+        n_host_only += 1
+        if q not in shipped:
+            share_to_added.setdefault(x, []).append(q)
 
 # ---- the CSS art, shared rather than shipped ---------------------------------------------------
 #
@@ -350,8 +378,8 @@ n_ship = sum(1 for p in shipped if slot_dir in p)
 print("  wrote %s for slots %s: %d declared path(s) across %d directory/ies, "
       "%d shipped for %s, %d shared source file(s)"
       % (os.path.relpath(OUT, ROOT), "-".join(sorted({rat, "c%02d" % costumes[-1]})), n_decl, len(new_dir_files), n_ship, rat, len(share_to_added)))
-print("    %d other colour(s) share %s's files; %d per-colour file(s) are their own; %d come from %s's matching costume"
-      % (len(others), rat, n_own, from_host, FIGHTER))
+print("    %d other colour(s) share %s's files; %d per-colour file(s) are their own; %d come from %s's matching costume, "
+      "%d more exist only in it" % (len(others), rat, n_own, from_host, FIGHTER, n_host_only))
 print("    CSS art: %d portrait(s) shared from %s's matching costumes as chara_*_%s_NN.bntx"
       % (ui_shared, FIGHTER, NAME_ID))
 print("    effect transplant: %d file(s) declared under fighter/%s/cmn" % (len(transplant), FIGHTER))

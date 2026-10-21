@@ -73,7 +73,11 @@ while IFS= read -r rel; do
     dst="$rel"
     case "$rel" in
         fighter/pikachu/*)
-            dst=$(printf '%s' "$rel" | sed -E "s#(^fighter/pikachu/.*)/c[0-9]{2,3}/#\1/$rat/#")
+            # cK -> the rat's colour K (2026-10-20, eight colours): c00 is the first colour, and
+            # the merged alternate models in model/body/c01..c07 are the others.
+            k=$(printf '%s' "$rel" | sed -nE 's#^fighter/pikachu/.*/c0*([0-9]{1,3})/.*#\1#p')
+            k=${k:-0}
+            dst=$(printf '%s' "$rel" | sed -E "s#(^fighter/pikachu/.*)/c[0-9]{2,3}/#\1/$(printf 'c%02d' $(( slot + k )))/#")
             ;;
     esac
     mkdir -p "$SHIP/$(dirname "$dst")"

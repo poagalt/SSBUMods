@@ -36,6 +36,7 @@ mod critical;
 /// The donors' specializer slots that need a hook at their call site: damage (68), status change (43).
 mod specializer;
 mod holdscale;
+mod stats;
 mod articles;
 mod victim;
 // Answers the engine when it asks our Pikachu for one of Incineroar's params -- see params/mod.rs.
@@ -97,6 +98,9 @@ pub fn main() {
     // The smash-charge scale from the smashes' donors (one inline hook on the fighter-setup read;
     // see holdscale.rs). Outside the bisect groups like the two above: a value, not a feature.
     holdscale::install();
+    // Each added row's own fighter_param values, written into that fighter's own copy of the
+    // table (stats/mod.rs). Outside the bisect groups for the same reason: values, not a feature.
+    stats::install();
     if WEAPONS {
         sword::install();
         articles::install();

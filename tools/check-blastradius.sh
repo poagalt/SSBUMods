@@ -112,9 +112,12 @@ for f in exedump memserve enginetrace; do
     fi
 done
 
-echo; echo "== 5. the common param patches touch Pikachu's index only =="
+echo; echo "== 5. the stats sources name Pikachu's index only =="
+# NOT SHIPPED SINCE 2026-10-20 (check.sh gate 4s fails if one is): they are the source of
+# plugin/src/stats, which writes them into a Rat of Doom's own copy of Pikachu's row. A struct at
+# another index would be another fighter's values written into Pikachu's row.
 for f in fighter_param fighter_param_motion; do
-    P=pikachu-moveset/mod/fighter/common/param/$f.prcxml
+    P=pikachu-moveset/stats/$f.prcxml
     idx=$(grep -oE '<struct index="[0-9]+"' "$P" | grep -oE '[0-9]+' | sort -un | tr '\n' ' ')
     if [ "$(echo $idx)" = "7" ]; then
         echo "  ok  $f.prcxml: struct at index 7 only (Pikachu)"
