@@ -204,6 +204,8 @@ table.data td.num { font-family: var(--mono); text-align: right; }
 .stat-row td.val input { width: 110px; text-align: right; font-family: var(--mono); }
 .stat-row.changed td.name { color: var(--accent); font-weight: 600; }
 .stat-row.changed td.val input { border-color: var(--accent); }
+td.bar-cell { cursor: pointer; padding-top: 10px; padding-bottom: 10px; }
+td.bar-cell:hover .range-bar { border-color: var(--accent); }
 .range-bar { position: relative; height: 8px; border-radius: 999px; background: var(--bg2); min-width: 160px; border: 1px solid var(--line); }
 .range-bar .fill { position: absolute; top: 0; bottom: 0; background: color-mix(in srgb, var(--info) 25%, transparent); border-radius: 999px; }
 .range-bar .tick { position: absolute; top: -4px; width: 3px; height: 14px; border-radius: 2px; transform: translateX(-1px); transition: left .3s ease; }

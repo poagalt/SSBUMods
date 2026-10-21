@@ -342,6 +342,7 @@ function renderTab() {
 function tabIdentity() {
   const c = S.cur;
   const host = S.fighters[c.host] || {};
+  const mine = S.validation.errors.filter((e) => /name|costume|colour|host/i.test(e));
   const left = h("div", {},
     h("div", { class: "panel" },
       h("h3", {}, "Who"),
@@ -366,6 +367,7 @@ function tabIdentity() {
       h("div", { class: "colour-strip" }, Array.from({ length: c.colours }, (_, k) =>
         h("span", { class: "colour-chip" }, h("b", {}, "c" + (c.base + k)), " wears ", fname(c.host), " c0" + Math.min(k, (host.costumes || []).length - 1))))));
   left.appendChild(optionsPanel());
+  if (mine.length) left.insertBefore(h("div", {}, mine.map((e) => h("div", { class: "msg err" }, e))), left.firstChild);
   const right = h("div", {}, hostPicker(), hostPanel());
   return h("div", { class: "grid2" }, left, right);
 }
@@ -579,11 +581,20 @@ function drawBrowser() {
   }, label)));
   table.appendChild(h("thead", {}, thead));
   const tbody = h("tbody");
+  const hm = moveOf(S.cur.host, slotId);
+  // Lower startup and FAF are better, higher damage is: green for better than the host's, red worse.
+  const delta = (v, hv, lowerBetter) => {
+    if (typeof v !== "number" || typeof hv !== "number" || v === hv) return null;
+    const better = lowerBetter ? v < hv : v > hv;
+    return h("span", { style: { color: better ? "var(--good)" : "var(--bad)", fontSize: "11px", marginLeft: "4px" } }, (v > hv ? "+" : "") + fmt(v - hv, 1));
+  };
   for (const r of list) {
     const isHost = r.f.id === S.cur.host;
     tbody.appendChild(h("tr", { class: r.f.id === b.pick ? "selected" : "", style: { cursor: "pointer" }, onclick: () => { b.pick = r.f.id; drawBrowser(); }, ondblclick: () => { assign(slotId, r.f.id); closeDrawer(); } },
       h("td", {}, h("div", { class: "row" }, avatar(r.f.id, "s"), r.f.name, isHost ? h("span", { class: "badge" }, "host") : null)),
-      h("td", { class: "num" }, fmt(r.m.first_active)), h("td", { class: "num" }, fmt(r.m.faf)), h("td", { class: "num" }, fmt(r.m.max_damage, 1)),
+      h("td", { class: "num" }, fmt(r.m.first_active), hm ? delta(r.m.first_active, hm.first_active, true) : null),
+      h("td", { class: "num" }, fmt(r.m.faf), hm ? delta(r.m.faf, hm.faf, true) : null),
+      h("td", { class: "num" }, fmt(r.m.max_damage, 1), hm ? delta(r.m.max_damage, hm.max_damage, false) : null),
       h("td", { class: "num" }, r.m.hitboxes), h("td", { class: "num" }, fmt(r.m.frames)),
       h("td", {}, h("span", { class: "klass " + (r.m.klass === 3 ? "k3" : "k2") }, r.m.klass)), h("td", { class: "num" }, fmt(r.f.scale, 2))));
   }
@@ -830,7 +841,7 @@ function statRow(f, host) {
   if (range && typeof val === "number") {
     const span = (range.max - range.min) || 1;
     const pos = (v) => Math.max(0, Math.min(100, ((v - range.min) / span) * 100)) + "%";
-    bar = h("div", { class: "range-bar", title: `roster ${fmt(range.min)} – ${fmt(range.max)}, median ${fmt(range.median)}` },
+    bar = h("div", { class: "range-bar", title: `roster ${fmt(range.min)} – ${fmt(range.max)}, median ${fmt(range.median)} · click for every fighter's` },
       h("div", { class: "fill", style: { left: "0%", right: "0%" } }),
       typeof hv === "number" ? h("div", { class: "tick host", style: { left: pos(hv) } }) : null,
       h("div", { class: "tick mine", style: { left: pos(val) } }));
@@ -839,8 +850,21 @@ function statRow(f, host) {
     h("td", { class: "name mono", title: STAT_HELP[f] ? f + ": " + STAT_HELP[f] : f }, f, STAT_HELP[f] ? h("div", { class: "faint", style: { fontFamily: "var(--sans)", fontSize: "11px", fontWeight: 400 } }, STAT_HELP[f]) : null),
     h("td", { class: "num" }, fmt(hv)),
     h("td", { class: "val" }, input),
-    h("td", {}, bar),
+    h("td", range && typeof val === "number" ? { class: "bar-cell", title: "Click for every fighter's " + f, onclick: () => statPicker(f) } : {}, bar),
     h("td", {}, mine !== undefined ? h("button", { class: "small ghost", title: "Back to the host's", onclick: () => setStat(f, undefined) }, "↺") : null));
+}
+function statPicker(f) {
+  const rows = S.db.fighters.filter((x) => typeof (S.db.stats.rows[x.id] || {})[f] === "number").map((x) => ({ x, v: S.db.stats.rows[x.id][f] }));
+  rows.sort((a, b) => b.v - a.v);
+  const r = S.statRange[f];
+  const mine = (S.cur.stats || {})[f] ?? hostStats(S.cur.host)[f];
+  const list = h("div", { style: { maxHeight: "55vh", overflow: "auto" } }, rows.map(({ x, v }) => h("div", {
+    class: "lib-item" + (x.id === S.cur.host ? " active" : ""), style: { animation: "none" },
+    onclick: () => { $("#modal").classList.add("hidden"); setStat(f, v); toast(f + " = " + fmt(v) + " (" + x.name + "'s)", "good", 1800); },
+  }, avatar(x.id, "s"), h("div", { class: "meta" }, h("div", { class: "nm" }, x.name), h("div", { class: "sub" }, x.id === S.cur.host ? "the host" : x.series)),
+    h("div", { style: { width: "120px" } }, h("div", { class: "bar-track" }, h("div", { class: "b mine", style: { width: Math.max(2, ((v - r.min) / ((r.max - r.min) || 1)) * 100) + "%" } }))),
+    h("b", { class: "mono", style: { width: "70px", textAlign: "right", color: v === mine ? "var(--accent)" : "" } }, fmt(v)))));
+  modal(f, h("div", {}, STAT_HELP[f] ? h("p", { class: "muted" }, STAT_HELP[f]) : null, h("p", { class: "faint" }, "Every fighter's value, highest first. Click one to use it."), list), [{ label: "Close" }]);
 }
 function setStat(f, v) {
   edit((x) => {

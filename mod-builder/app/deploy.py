@@ -126,7 +126,12 @@ def deploy(spec, go, log):
     log("  2. upload %d file(s) to %s, and verify their sizes" % (len(local), target))
     log("  3. upload libcustom_%s.nro (%d bytes) to the skyline plugins folder, and verify its md5" % (spec["name_id"], os.path.getsize(nro)))
     log("  4. upload the roster row to %s for the roster owner (Rat of Doom's plugin) to read at boot" % roster_path)
-    card = Card(log)
+    try:
+        card = Card(log)
+    except RuntimeError as e:
+        # The console being off is the expected failure, not a crash: said plainly, no traceback.
+        log(str(e))
+        return {"ok": False, "errors": [str(e)]}
     log("console %s, FTP as %s%s" % (card.host, card.user, ", card under /sdmc:" if card.root else ""))
     existing = card.listing(target)
     old_plugin = [rel for _s, rel in card.listing(PLUGINS) if rel == "libcustom_%s.nro" % spec["name_id"]]

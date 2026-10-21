@@ -108,8 +108,12 @@ def existing_rows(exclude_id=None):
                     continue
                 if s.get("id") == exclude_id:
                     continue
+                try:
+                    b, n = int(s.get("base") or 0), int(s.get("colours") or 0)
+                except (TypeError, ValueError):
+                    continue
                 rows.append({"name_id": s.get("name_id"), "host": s.get("host"), "name": s.get("name"),
-                             "costumes": list(range(int(s.get("base", 0)), int(s.get("base", 0)) + int(s.get("colours", 0))))})
+                             "costumes": list(range(b, b + n))})
     return rows
 
 
@@ -131,7 +135,11 @@ def validate(spec, db):
         errors.append("the name id must be 2-24 lowercase letters/digits, starting with a letter")
     if not (spec.get("name") or "").strip():
         errors.append("give the character a name")
-    base, n = int(spec.get("base", 0)), int(spec.get("colours", 0))
+    try:
+        base, n = int(spec.get("base") or 0), int(spec.get("colours") or 0)
+    except (TypeError, ValueError):
+        errors.append("the costume range and colour count must be whole numbers")
+        return errors, warnings
     if not 1 <= n <= 8:
         errors.append("between 1 and 8 colours")
     if base < 8 or base + n - 1 > 127:
@@ -147,6 +155,9 @@ def validate(spec, db):
     moves = db["moves"]
     for slot, src in (spec.get("moves") or {}).items():
         if not src or src == host:
+            continue
+        if slot not in catalog.SLOT_BY_ID:
+            errors.append("unknown slot '%s' in the moves" % slot)
             continue
         if src not in moves or slot not in moves[src]:
             errors.append("%s has no %s" % (fighters.get(src, {}).get("name", src), catalog.SLOT_BY_ID[slot][1]))
@@ -258,7 +269,13 @@ def strip_statements(lines, drop):
     return out
 
 
-ATTACK = re.compile(r'(macros::ATTACK\(agent,\s*)(.*)(\);\s*)$')
+# The box macros and where their geometry sits, after the agent argument: (bone, size, offsets lo..hi).
+# tools/reach/src/bin/topscale.rs's SHAPES, one lower because the agent is not counted here.
+#   ATTACK(agent, id, part, bone, damage, angle, kbg, fkb, bkb, size, x, y, z, x2, y2, z2, ...)
+#   CATCH (agent, id,       bone, size, x, y, z, x2, y2, z2, status, collision_mask)
+#   SEARCH(agent, id, part, bone, size, x, y, z, x2, y2, z2, ...)
+SHAPES = {"ATTACK": (2, 8, 9, 14), "CATCH": (1, 2, 3, 8), "SEARCH": (2, 3, 4, 9)}
+BOX = re.compile(r'(macros::(ATTACK|CATCH|SEARCH)\(agent,\s*)(.*)(\);\s*)$')
 
 
 def split_args(s):
@@ -279,7 +296,7 @@ def split_args(s):
 
 
 def scale_num(a, r):
-    """A scaled ATTACK argument, still a float literal: `0` where the macro wants f32 does not compile."""
+    """A scaled argument, still a float literal: `0` where the macro wants f32 does not compile."""
     try:
         v = float(a)
     except ValueError:
@@ -288,43 +305,55 @@ def scale_num(a, r):
     return t + "0" if t.endswith(".") else t
 
 
-def fix_attack(line, ratio, bones, rep, slot, opts=None):
-    """A `top`-anchored box scaled by the size ratio; a bone the host lacks substituted; and the
-    character's own damage and knockback-growth multipliers, if it has any.
+def scale_arg(a, r):
+    if a == "None":
+        return a
+    if a.startswith("Some(") and a.endswith(")"):
+        return "Some(%s)" % scale_num(a[5:-1], r)
+    return scale_num(a, r)
 
-    ATTACK's arguments after the agent: id, part, bone, damage, angle, kbg, fkb, bkb, size, x, y, z,
-    x2, y2, z2, ... (smash_script's macros::ATTACK)."""
+
+def fix_attack(line, ratio, bones, rep, slot, opts=None):
+    """One box, for the host's body: tools/reach topscale's arithmetic, a bone the host lacks
+    substituted, and the character's own damage and knockback-growth multipliers.
+
+    THE SIZE RULE IS topscale's, which the Pikachu port measured in game: a `top`-anchored box has
+    its radius AND offsets scaled by source/host scale (top is the fighter's origin, so nothing the
+    animation does reaches it); a bone-anchored box has its RADIUS scaled (SCALE_BONE_RADII) and its
+    offsets left alone, because the animation's scaled Rot already carries them."""
     opts = opts or {}
-    m = ATTACK.search(line)
+    m = BOX.search(line)
     if not m:
         return line
-    args = split_args(m.group(2))
-    if len(args) < 15:
+    call = m.group(2)
+    bone_i, size_i, lo, hi = SHAPES[call]
+    args = split_args(m.group(3))
+    if len(args) <= hi:
         return line
-    dmg_mul = float(opts.get("damage_mul", 1.0) or 1.0)
-    if abs(dmg_mul - 1.0) > 1e-6:
-        args[3] = scale_num(args[3], dmg_mul)
-    kbg_mul = float(opts.get("kbg_mul", 1.0) or 1.0)
-    if abs(kbg_mul - 1.0) > 1e-6 and re.fullmatch(r"-?\d+", args[5]):
-        args[5] = str(int(round(int(args[5]) * kbg_mul)))
+    if call == "ATTACK":
+        dmg_mul = float(opts.get("damage_mul", 1.0) or 1.0)
+        if abs(dmg_mul - 1.0) > 1e-6:
+            args[3] = scale_num(args[3], dmg_mul)
+        kbg_mul = float(opts.get("kbg_mul", 1.0) or 1.0)
+        if abs(kbg_mul - 1.0) > 1e-6 and re.fullmatch(r"-?\d+", args[5]):
+            args[5] = str(int(round(int(args[5]) * kbg_mul)))
     if not opts.get("scale_hitboxes", True):
         ratio = 1.0
-    bm = re.match(r'Hash40::new\("([^"]+)"\)', args[2])
-    if bm:
-        bone = bm.group(1)
+    bm = re.match(r'Hash40::new\("([^"]+)"\)', args[bone_i])
+    if not bm:
+        return line[:m.start()] + m.group(1) + ", ".join(args) + m.group(4)
+    bone = bm.group(1)
+    if bone != "top" and bones and bone.lower() not in bones:
+        sub = substitute_bone(bone, bones)
+        rep.warn(slot, "%s bone '%s' is not on the host; anchored to '%s' instead" % (call.lower(), bone, sub))
+        args[bone_i] = 'Hash40::new("%s")' % sub
+        bone = sub
+    if abs(ratio - 1.0) > 1e-4:
+        args[size_i] = scale_arg(args[size_i], ratio)
         if bone == "top":
-            if abs(ratio - 1.0) > 1e-4:
-                for i in (8, 9, 10, 11, 12, 13, 14):
-                    if i < len(args) and args[i] != "None" and not args[i].startswith("Some("):
-                        args[i] = scale_num(args[i], ratio)
-                    elif i < len(args) and args[i].startswith("Some("):
-                        inner = args[i][5:-1]
-                        args[i] = "Some(%s)" % scale_num(inner, ratio)
-        elif bones and bone.lower() not in bones:
-            sub = substitute_bone(bone, bones)
-            rep.warn(slot, "hitbox bone '%s' is not on the host; anchored to '%s' instead" % (bone, sub))
-            args[2] = 'Hash40::new("%s")' % sub
-    return line[:m.start()] + m.group(1) + ", ".join(args) + m.group(3)
+            for i in range(lo, hi + 1):
+                args[i] = scale_arg(args[i], ratio)
+    return line[:m.start()] + m.group(1) + ", ".join(args) + m.group(4)
 
 
 def substitute_bone(bone, bones):

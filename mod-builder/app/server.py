@@ -91,9 +91,18 @@ class Job:
                 "elapsed": round((self.ended or time.time()) - self.started, 1)}
 
 
+class Busy(Exception):
+    pass
+
+
 def start_job(kind, target, fn):
+    """One job per character at a time: a generate while a build of the same character runs would
+    delete the tree the compiler is reading."""
     job = Job(kind, target)
     with JOBS_LOCK:
+        running = [j for j in JOBS.values() if j.target == target and j.state == "running"]
+        if running:
+            raise Busy("%s is busy: its %s job is still running" % (target, running[0].kind))
         JOBS[job.id] = job
 
     def run():
@@ -304,7 +313,9 @@ class Handler(BaseHTTPRequestHandler):
             sys.stderr.write("  http: %s\n" % (fmt % args))
 
     def send(self, code, body, ctype="application/json; charset=utf-8", extra=None):
-        if isinstance(body, (dict, list)):
+        if body is None:
+            body = b"null"
+        elif isinstance(body, (dict, list)):
             body = json.dumps(body).encode("utf-8")
         elif isinstance(body, str):
             body = body.encode("utf-8")
@@ -347,7 +358,8 @@ class Handler(BaseHTTPRequestHandler):
             m = re.match(r"^/api/report/([^/]+)$", path)
             if m and SAFE_ID.match(m.group(1)):
                 p = os.path.join(generate.OUT_ROOT, m.group(1), "report.json")
-                return self.send(200, json.load(open(p, encoding="utf-8"))) if os.path.isfile(p) else self.send(404, {"error": "not generated"})
+                # Not generated yet is an answer, not an error: null.
+                return self.send(200, json.load(open(p, encoding="utf-8")) if os.path.isfile(p) else None)
             m = re.match(r"^/api/output/([^/]+)$", path)
             if m and SAFE_ID.match(m.group(1)):
                 # The generated tree, read-only: a file list, or one text file's contents.
@@ -454,6 +466,8 @@ class Handler(BaseHTTPRequestHandler):
                 job = start_job("database", "gamedb", rebuild)
                 return self.send(200, job.view())
             return self.send(404, {"error": "no such endpoint"})
+        except Busy as e:
+            return self.send(409, {"error": str(e)})
         except Exception as e:  # noqa: BLE001
             return self.send(500, {"error": str(e), "trace": traceback.format_exc()})
 
