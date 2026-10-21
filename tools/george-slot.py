@@ -146,6 +146,25 @@ def pull():
     print("  done")
 
 
+def motion_list_bin(yml, out):
+    """George's motion_list.yml as the motion_list.bin it stands for.
+
+    HIS MOTION LIST SHIPS AS A .bin (2026-10-21: "George's up b and monado art don't appear to
+    work, and instead freeze the character"). A motion_list.yml REPLACES the list at its own path,
+    and only from a real file there: ARCropolis's motion list handler (src/modfs/handlers/
+    motionlist.rs) is reached by the files a mod holds, never by a config share. The original put
+    one in each of c00-c07. The slot shipped it in c120 and shared it to c121-c127, so those
+    colours ran Diddy Kong's own list: no special_hi, special_hi_open, special_hi_close or
+    special_n_loop for his specials to change to, and Diddy's frame data on 19 of his normals and
+    throws. As a .bin it is shared like any other file, and every colour reads the same list."""
+    with tempfile.TemporaryDirectory() as tmp:
+        js = os.path.join(tmp, "motion_list.json")
+        for cmd in ([sys.executable, "-I", os.path.join(ROOT, "tools", "george", "mlyaml.py"), yml, js],
+                    [os.path.join(ROOT, "tools", "motion-patch", "target", "release", "mlfromjson.exe"), js, out]):
+            if subprocess.run(cmd).returncode != 0:
+                die("could not write %s from %s" % (out, yml))
+
+
 def assemble():
     for rel in KEEP:
         if not os.path.isfile(os.path.join(CARD, rel)):
@@ -166,7 +185,10 @@ def assemble():
         for f in sorted(os.listdir(src)):
             dst = os.path.join(SHIP, d, FIRST, f)
             os.makedirs(os.path.dirname(dst), exist_ok=True)
-            shutil.copyfile(os.path.join(src, f), dst)
+            if f == "motion_list.yml":
+                motion_list_bin(os.path.join(src, f), os.path.join(os.path.dirname(dst), "motion_list.bin"))
+            else:
+                shutil.copyfile(os.path.join(src, f), dst)
             n += 1
     for rel in ("info.toml", "preview.webp", "README.txt"):
         dst = os.path.join(SHIP, rel)
