@@ -197,9 +197,14 @@ pub fn agent(name: &str) -> Agent {
 /// For the hooks smashline's costume filter cannot reach: `src/params`' four `WorkModule`
 /// replacements and `src/articles/neutralize.rs`' `WEAPON_INITIALIZE`, all of which are installed
 /// globally and see every object in the fight.
+///
+/// THE KIND IS PART OF THE TEST (2026-10-21). It used to test the costume alone, which was the
+/// same thing while Rat of Doom was the only added row; George is Diddy Kong on the same numbers,
+/// and the air-dodge answer in src/params, which trusted this alone, would have given him Rat of
+/// Doom's air dodges.
 pub unsafe fn is_rat_costume(boma: *mut smash::app::BattleObjectModuleAccessor) -> bool {
     use smash::{app::lua_bind::WorkModule, lib::lua_const::*};
-    if boma.is_null() {
+    if boma.is_null() || smash::app::utility::get_kind(&mut *boma) != *FIGHTER_KIND_PIKACHU {
         return false;
     }
     let color = WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_COLOR) as usize;
