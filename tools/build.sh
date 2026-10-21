@@ -220,6 +220,11 @@ echo; echo "== 3c2. build Rat of Doom's own sound bank (donor audio, Pikachu's l
 echo; echo "== 3c3. build Rat of Doom's transplanted effect archive (donor effects his scripts name) =="
 "$PY_BIN" "$ROOT/tools/build-effects.py" || exit 1
 
+# Same position again: the added articles' files, copied into each of Pikachu's own costumes, so
+# that gen-config declares them as shipped. Every Pikachu preloads them; see the script.
+echo; echo "== 3c4. ship the added articles in every one of Pikachu's own costumes =="
+"$PY_BIN" "$ROOT/tools/ship-article-costumes.py" || exit 1
+
 echo; echo "== 3d. declare the added slot from what the shipped tree actually contains =="
 "$PY_BIN" "$ROOT/tools/gen-config.py"
 

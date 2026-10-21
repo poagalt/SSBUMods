@@ -110,6 +110,7 @@ done
 
 # ---- 3. no shipped file under another costume's directory --------------------------------------
 stray=$(find "$MOD/fighter" -type d -regextype posix-extended -regex ".*/c[0-9]{2,3}$" 2>/dev/null \
+        | grep -vE '/(model|motion)/(bow|fusionsword|parachute|rescue|rope|spikeball)/c0[0-7]$' \
         | sed -E 's#.*/(c[0-9]{2,3})$#\1#;' | sort -u | grep -vxF "$rats" || true)
 if [ -n "$stray" ]; then
     echo "  FAIL the tree ships costume directory/ies that are not the rat's:"

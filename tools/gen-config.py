@@ -327,8 +327,10 @@ for k, colour in enumerate(others, start=1):
 # (rope, bow, parachute, spikeball, rescue and the fusion sword) are added to the PIKACHU kind, so
 # a vanilla Pikachu preloads them too, at c00 -- where nothing existed, and the model lookup read
 # a null entry. A fighter that really owned these articles would have them in every costume, so
-# that is what is declared: each added article's files in each of the host's own costumes,
-# shared from the first colour's copy. A vanilla Pikachu loads them and never spawns them.
+# that is what is declared: each added article's files in each of the host's own costumes. They
+# are REAL FILES there (tools/ship-article-costumes.py): shared from the first colour's copy, the
+# names registered and the data did not load (the second crash). A share is the fallback only
+# for a costume the copy step did not fill. A vanilla Pikachu loads them and never spawns them.
 vanilla_dirs = {m.group(1) for m in (re.match(r"^fighter/%s/((?:model|motion)/[a-z0-9_]+)/" % FIGHTER, x) for x in arc) if m}
 host_costumes = sorted({m.group(1) for m in (re.match(r"^fighter/%s/[^/]+/[^/]+/(c0[0-7])/" % FIGHTER, x) for x in arc) if m})
 n_articles = 0
@@ -341,7 +343,8 @@ for x in sorted(shipped):
     for c in host_costumes:
         q = "fighter/%s/%s/%s/%s" % (FIGHTER, m.group(1), c, m.group(2))
         new_dir_files.setdefault("fighter/%s/%s" % (FIGHTER, c), []).append(q)
-        share_to_added.setdefault(x, []).append(q)
+        if q not in shipped:
+            share_to_added.setdefault(x, []).append(q)
         n_articles += 1
 
 # ---- the CSS art, shared rather than shipped ---------------------------------------------------
