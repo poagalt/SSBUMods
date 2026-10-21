@@ -138,6 +138,13 @@ Each stage is proven on hardware before the next widens the set.
    * a guard on the spawn callback makes the object first, or declines the spawn while it cannot be
      made.
    The 36 weapons dirty in their class code stay refused: that code can run where no guard reaches.
+4b. **Status overrides of normals** (built 2026-10-21, awaiting the hardware test on "Override
+   Test": Fox with all five of Ness's aerials). 549 ported normals run in a common status their
+   source overrides: AttackAir for 39 fighters' aerials, Throw for 28, Attack for 17, and the smash
+   attacks and the rest after them. With the native option, the source's override runs as a native
+   port of that common kind, when every slot that uses the status comes from that source. 189 of
+   the 320 (source, status) overrides fit on Fox. The rest are grabs (38), fighter-system (12),
+   unmapped (10), spawn objects, or share instance work.
 5. **Fighter systems and grabs.** Per fighter: specializer functions answered or emulated, meters
    carried. Grabs need the victim's side (handbook/grabs-and-victims.md) and stay last.
 6. **Mii sources.** Allow their normals (fixed sets); specials by variant.
