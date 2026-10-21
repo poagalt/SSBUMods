@@ -1279,6 +1279,7 @@ def generate(spec, db=None, progress=None):
     fns, installs = [], []
     native_needs, native_ports, native_scripts = {}, [], []
     clones, clone_index, native_article_map = [], {}, []
+    ported_ids = set()
     native_article_calls = set()
     emitted = set()
     shipped_anims = 0
@@ -1449,6 +1450,7 @@ def generate(spec, db=None, progress=None):
                      reason="none of %s's %s motions could be shipped; the host keeps its own" % (fighters[src]["name"], label))
             continue
         ported_slots += 1
+        ported_ids.add(slot_id)
         if native:
             native_ports.append(native)
         if native:
@@ -1459,6 +1461,59 @@ def generate(spec, db=None, progress=None):
                  klass=smove["klass"], overrides=smove.get("overrides", []), native=bool(native),
                  native_lines=len(native["lines"]) if native else 0, native_blank=len(native["blank"]) if native else 0,
                  native_params=len(native["params"]) if native else 0)
+
+    # THE SOURCES' OWN OVERRIDES OF COMMON STATUSES (mod-builder/ANY-MOVE.md, "status overrides").
+    # A normal whose source overrides the common status it runs in (Peach's aerials run her own
+    # AttackAir) ports its scripts, and the status code under them is the host's. With the native
+    # option on, the source's override runs here too, as a native port of that common kind -- when
+    # EVERY slot that uses the status comes from that source. The status is shared (five aerials, one
+    # AttackAir), so a mixed set has no single right owner, and the host's own moves under a
+    # source's override would be wrong.
+    if opts.get("native_specials"):
+        users = status_users(db)
+        ported_from = {sid: src for sid, src in (spec.get("moves") or {}).items()
+                       if isinstance(src, str) and src != host and sid in ported_ids}
+        taken = {k for p in native_ports for k in p["kinds"]}
+        seen = set()
+        for slot_id, src in sorted(ported_from.items()):
+            smove = db["moves"].get(src, {}).get(slot_id) or {}
+            if smove.get("klass") == 3:
+                continue
+            for o in smove.get("overrides") or []:
+                if (src, o) in seen:
+                    continue
+                seen.add((src, o))
+                others = sorted(x for x in users.get(o, ()) if ported_from.get(x) != src)
+                if others:
+                    rep.warn(slot_id, "%s overrides the %s status; its override does not run here, because %s do not come from %s "
+                             "(the host's status code runs under the ported scripts)" % (
+                                 fighters[src]["name"], o, ", ".join(catalog.SLOT_BY_ID.get(x, (0, x))[1] for x in others),
+                                 fighters[src]["name"]))
+                    continue
+                key = "ov_" + o.lower()
+                need = needs.analyse(src, key, {"klass": 3, "statuses": [o], "articles": []})
+                plan = needs.native_plan(src, key, host, need, clone_articles=bool(opts.get("clone_articles")))
+                if not plan["problems"] and any(k in taken for k in plan["kinds"]):
+                    plan["problems"].append("its status is already run natively here")
+                if plan["problems"]:
+                    rep.warn(slot_id, "%s's own %s status code does not run here: %s (the host's runs under the ported scripts)" % (
+                        fighters[src]["name"], o, "; ".join(plan["problems"])))
+                    continue
+                native_ports.append(plan)
+                native_needs[key] = (src, need)
+                taken |= set(plan["kinds"])
+                for value, const in plan.get("clone", []):
+                    ap = article_plan(src, const)
+                    ckey = (src, ap["weapon"])
+                    if ckey not in clone_index:
+                        clone_index[ckey] = len(clones)
+                        clones.append({"src": src, "weapon": ap["weapon"], "art": ap["art"], "files": ap["files"],
+                                       "name": "%s_%s" % (name_id, ap["art"]), "donor_params": ap.get("donor_params")})
+                    native_article_map.append((value, clone_index[ckey], src, ap["art"]))
+                rep.warn(slot_id, "native: %s's own %s status code runs here (%d line(s)), because every slot that uses it (%s) "
+                         "comes from %s" % (fighters[src]["name"], o, len(plan["lines"]),
+                                            ", ".join(catalog.SLOT_BY_ID.get(x, (0, x))[1] for x in sorted(users.get(o, ()))),
+                                            fighters[src]["name"]))
 
     # The motion list.
     ml_out = os.path.join(work, "motion_list.json")
@@ -1871,6 +1926,24 @@ def article_plan(src, const):
         return out
     out["ok"] = True
     return out
+
+
+_STATUS_USERS = None
+
+
+def status_users(db):
+    """{common status dir: the slots that run in it}, from every fighter's overrides in the move
+    database: AttackAir -> the five aerials, Attack -> the jabs, Throw -> the four throws."""
+    global _STATUS_USERS
+    if _STATUS_USERS is None:
+        out = {}
+        for _f, moves in db["moves"].items():
+            for slot, m in moves.items():
+                if m and m.get("klass") != 3:
+                    for o in m.get("overrides") or []:
+                        out.setdefault(o, set()).add(slot)
+        _STATUS_USERS = out
+    return _STATUS_USERS
 
 
 def remap_statuses(host, slot_id, need, plan, native_ports, native_needs):
