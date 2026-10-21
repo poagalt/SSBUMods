@@ -154,13 +154,20 @@ function charMoves(spec) { return Object.entries(spec.moves || {}).filter(([k, v
 function renderLibrary() {
   const q = $("#lib-search").value.trim().toLowerCase();
   const sort = $("#lib-sort").value;
-  let list = S.chars.filter((c) => !q || [c.name, c.name_id, fname(c.host), ...(c.tags || [])].join(" ").toLowerCase().includes(q));
+  const hostFilter = S.ui.libHost || "";
+  let list = S.chars.filter((c) => (!q || [c.name, c.name_id, fname(c.host), ...(c.tags || [])].join(" ").toLowerCase().includes(q)) && (!hostFilter || c.host === hostFilter));
   list.sort((a, b) => sort === "name" ? (a.name || "").localeCompare(b.name || "")
     : sort === "host" ? fname(a.host).localeCompare(fname(b.host)) || (a.name || "").localeCompare(b.name || "")
     : sort === "moves" ? charMoves(b) - charMoves(a)
     : (b._saved || 0) - (a._saved || 0));
   const lib = $("#library");
   lib.innerHTML = "";
+  const hosts = [...new Set(S.chars.map((c) => c.host))];
+  if (hosts.length > 1) {
+    lib.appendChild(h("div", { class: "row", style: { padding: "0 4px 8px", gap: "4px" } },
+      h("span", { class: "badge" + (!hostFilter ? " ok" : ""), style: { cursor: "pointer" }, onclick: () => { S.ui.libHost = ""; renderLibrary(); } }, "all"),
+      hosts.sort((a, b) => fname(a).localeCompare(fname(b))).map((x) => h("span", { class: "badge" + (hostFilter === x ? " ok" : ""), style: { cursor: "pointer" }, onclick: () => { S.ui.libHost = hostFilter === x ? "" : x; renderLibrary(); } }, fname(x)))));
+  }
   if (!list.length) lib.appendChild(h("div", { class: "faint", style: { padding: "10px" } }, q ? "No character matches." : "No characters yet."));
   list.forEach((c, i) => {
     const item = h("div", { class: "lib-item" + (S.cur && S.cur.id === c.id ? " active" : ""), style: { animationDelay: (i * 18) + "ms" }, onclick: () => openChar(c.id) },
@@ -176,15 +183,16 @@ function renderLibrary() {
   });
 }
 
-function freeBase(host, exceptId) {
+function freeBase(host, exceptId, n) {
+  // The first eight-wide (or n-wide) range that fits under 127 and overlaps no row on this host:
+  // the built-in rows on the card, then every other character in the library.
+  const want = Math.max(1, n || (S.cur && S.cur.id === exceptId ? S.cur.colours : 8) || 8);
   const taken = [];
   for (const r of S.rows) if (r.host === host) taken.push([Math.min(...r.costumes), Math.max(...r.costumes)]);
   for (const c of S.chars) if (c.host === host && c.id !== exceptId) taken.push([c.base, c.base + (c.colours || 1) - 1]);
-  for (let b = 120; b <= 120; b++) { /* the convention first */ }
-  const candidates = [120, 130, 140, 100, 110, 90, 80, 70, 60, 50, 40, 32, 24, 16];
-  for (const b of candidates) {
-    if (!taken.some(([lo, hi]) => !(b + 7 < lo || b > hi))) return b;
-  }
+  const free = (b) => b >= 8 && b + want - 1 <= 127 && !taken.some(([lo, hi]) => !(b + want - 1 < lo || b > hi));
+  for (const b of [120, 112, 104, 96, 88, 80, 72, 64, 56, 48, 40, 32, 24, 16, 8]) if (free(b)) return b;
+  for (let b = 8; b + want - 1 <= 127; b++) if (free(b)) return b;
   return 120;
 }
 
@@ -357,8 +365,30 @@ function tabIdentity() {
         "Added costumes sit outside the host's own c00–c07, so the host is untouched. 120 is the community convention."),
       h("div", { class: "colour-strip" }, Array.from({ length: c.colours }, (_, k) =>
         h("span", { class: "colour-chip" }, h("b", {}, "c" + (c.base + k)), " wears ", fname(c.host), " c0" + Math.min(k, (host.costumes || []).length - 1))))));
+  left.appendChild(optionsPanel());
   const right = h("div", {}, hostPicker(), hostPanel());
   return h("div", { class: "grid2" }, left, right);
+}
+function optionsPanel() {
+  const c = S.cur;
+  const o = c.options || {};
+  const setOpt = (k, v) => edit((x) => { x.options = x.options || {}; if (v === undefined) delete x.options[k]; else x.options[k] = v; });
+  const mul = (k, label, hint) => {
+    const v = o[k] ?? 1.0;
+    const out = h("b", { class: "mono" }, "×" + v.toFixed(2));
+    return field(label, h("div", { class: "row" },
+      h("input", { type: "range", min: 0.25, max: 2.5, step: 0.05, value: v, oninput: (e) => { out.textContent = "×" + (+e.target.value).toFixed(2); },
+        onchange: (e) => setOpt(k, +e.target.value === 1 ? undefined : +e.target.value) }), out,
+      v !== 1 ? h("button", { class: "small ghost", title: "Back to the sources' own", onclick: () => setOpt(k, undefined) }, "↺") : null), hint);
+  };
+  return h("div", { class: "panel" },
+    h("h3", {}, "Options for the ported moves"),
+    mul("damage_mul", "Damage", "Multiplies every ported hitbox's damage. ×1 keeps each source's own numbers."),
+    mul("kbg_mul", "Knockback growth", "Multiplies every ported hitbox's knockback growth."),
+    field("Size correction", h("label", { class: "row" },
+      h("input", { type: "checkbox", checked: o.scale_hitboxes !== false, onchange: (e) => setOpt("scale_hitboxes", e.target.checked ? undefined : false) }),
+      "Scale each move to this body"),
+      "On: animations and top-anchored hitboxes are scaled by source size / host size, so a move reaches as far relative to this body as it does on its source. Off: each move keeps its source's world reach."));
 }
 function field(label, input, hint) {
   return h("div", { class: "field" }, h("label", {}, label), input, hint ? h("div", { class: "hint" }, hint) : null);
@@ -748,6 +778,31 @@ function sortFields(fields, host) {
   else if (how === "diff") fields.sort((a, b) => diff(b) - diff(a));
   else if (how === "rank") fields.sort((a, b) => rank(b) - rank(a));
 }
+const STAT_HELP = {
+  weight: "How hard the fighter is to launch. Higher survives longer.",
+  scale: "The model's size multiplier. Hitbox reach of ported moves is corrected for it.",
+  walk_speed_max: "Top walking speed.",
+  dash_speed: "Initial dash speed.",
+  run_speed_max: "Top running speed.",
+  ground_brake: "How fast the fighter stops on the ground (traction).",
+  jump_squat_frame: "Frames before leaving the ground on a jump.",
+  jump_y: "Full hop height, as an initial velocity at this fighter's gravity.",
+  mini_jump_y: "Short hop height.",
+  jump_aerial_y: "Double jump height.",
+  jump_count_max: "Jumps available, counting the ground jump.",
+  air_speed_x_stable: "Top horizontal air speed (air drift).",
+  air_accel_x_mul: "Air acceleration.",
+  air_accel_y: "Gravity.",
+  air_speed_y_stable: "Fall speed.",
+  dive_speed_y: "Fast-fall speed.",
+  landing_frame: "Landing lag after a jump.",
+  attack_combo_max: "How many jab hits the combo chains (2 or 3).",
+  combo_attack_12_end: "Frames jab 1 keeps the window open for jab 2.",
+  combo_attack_13_end: "Frames jab 2 keeps the window open for jab 3.",
+  attack100_type: "Whether the jab ends in a rapid jab, and how it is entered.",
+  attack_4_hold_scale: "How much a smash attack grows while charged.",
+  shield_radius: "Shield size.",
+};
 function groupedFields() { return new Set(S.db.stat_groups.flatMap((g) => g.fields)); }
 function statRow(f, host) {
   const c = S.cur, t = S.statType[f];
@@ -781,7 +836,7 @@ function statRow(f, host) {
       h("div", { class: "tick mine", style: { left: pos(val) } }));
   }
   return h("tr", { class: "stat-row" + (changed ? " changed" : "") },
-    h("td", { class: "name mono", title: f }, f),
+    h("td", { class: "name mono", title: STAT_HELP[f] ? f + ": " + STAT_HELP[f] : f }, f, STAT_HELP[f] ? h("div", { class: "faint", style: { fontFamily: "var(--sans)", fontSize: "11px", fontWeight: 400 } }, STAT_HELP[f]) : null),
     h("td", { class: "num" }, fmt(hv)),
     h("td", { class: "val" }, input),
     h("td", {}, bar),
@@ -922,9 +977,9 @@ function tabBuild() {
   wrap.appendChild(h("div", { class: "panel" }, h("h3", {}, "Where it goes"),
     h("p", { class: "muted" }, "Output: ", h("span", { class: "mono" }, "work/builder/out/" + c.id + "/"), " — ",
       h("span", { class: "mono" }, "mod/"), " (the ARCropolis folder), ", h("span", { class: "mono" }, "plugin/"), " (the moveset crate), ",
-      h("span", { class: "mono" }, "roster/" + c.name_id + ".json"), " (the row and its stats, for the roster owner)."),
+      h("span", { class: "mono" }, "roster/" + c.name_id + ".row"), " (the row and its stats, read at boot by the roster owner: Rat of Doom's plugin)."),
     h("p", { class: "muted" }, "On the card: ", h("span", { class: "mono" }, "/ultimate/mods/" + (c.name || "").replace(/[^A-Za-z0-9 ._()&'-]+/g, "")), ", ",
-      h("span", { class: "mono" }, "skyline/plugins/libcustom_" + c.name_id + ".nro"), ", ", h("span", { class: "mono" }, "/ultimate/rat-roster/" + c.name_id + ".json"), ".")));
+      h("span", { class: "mono" }, "skyline/plugins/libcustom_" + c.name_id + ".nro"), ", ", h("span", { class: "mono" }, "/ultimate/rat-roster/" + c.name_id + ".row"), ".")));
   return wrap;
 }
 async function showOutput(id, path) {
@@ -1084,9 +1139,48 @@ async function fromPreset() {
   const presets = await api("/api/presets");
   if (presets.length) newChar(presets[0]);
 }
+function palette() {
+  const items = [];
+  for (const c of S.chars) items.push({ label: c.name, hint: "character · " + fname(c.host), run: () => openChar(c.id) });
+  if (S.cur) {
+    for (const slot of S.db.slots) items.push({ label: slot.label, hint: "browse every fighter's", run: () => { setTab("moves"); openBrowser(slot.id); } });
+    for (const t of ["identity", "moves", "stats", "overview", "build"]) items.push({ label: "Go to " + t, hint: "tab", run: () => setTab(t) });
+    for (const f of S.db.stats.fields.filter((x) => !x.name.startsWith("0x"))) items.push({ label: f.name, hint: "stat" + (STAT_HELP[f.name] ? " · " + STAT_HELP[f.name] : ""), run: () => { S.ui.statSearch = f.name; setTab("stats"); } });
+    for (const f of S.db.fighters.filter((x) => x.source === "ok")) items.push({ label: "Fill every slot from " + f.name, hint: "moves", run: () => fillFrom(f.id) });
+    items.push({ label: "Generate", hint: "build", run: () => runJob("generate") }, { label: "Build plugin", hint: "build", run: () => runJob("build") });
+  }
+  items.push({ label: "New character", hint: "library", run: () => newChar() }, { label: "Toggle theme", hint: "view", run: () => $("#btn-theme").click() });
+  const input = h("input", { type: "search", placeholder: "Jump to a character, slot, stat or action…", style: { width: "100%", fontSize: "15px", padding: "9px 12px" } });
+  const list = h("div", { style: { maxHeight: "50vh", overflow: "auto", marginTop: "10px" } });
+  let sel = 0, shown = [];
+  const draw = () => {
+    const q = input.value.toLowerCase().trim();
+    shown = (q ? items.filter((i) => (i.label + " " + i.hint).toLowerCase().includes(q)) : items).slice(0, 60);
+    sel = Math.min(sel, Math.max(0, shown.length - 1));
+    list.innerHTML = "";
+    shown.forEach((i, n) => list.appendChild(h("div", {
+      class: "lib-item" + (n === sel ? " active" : ""), style: { animation: "none" }, onclick: () => { close(); i.run(); },
+    }, h("div", { class: "meta" }, h("div", { class: "nm" }, i.label), h("div", { class: "sub" }, i.hint)))));
+  };
+  const card = $("#modal-card");
+  card.innerHTML = "";
+  card.appendChild(input);
+  card.appendChild(list);
+  const close = () => $("#modal").classList.add("hidden");
+  input.oninput = () => { sel = 0; draw(); };
+  input.onkeydown = (e) => {
+    if (e.key === "ArrowDown") { sel = Math.min(shown.length - 1, sel + 1); draw(); e.preventDefault(); }
+    else if (e.key === "ArrowUp") { sel = Math.max(0, sel - 1); draw(); e.preventDefault(); }
+    else if (e.key === "Enter" && shown[sel]) { close(); shown[sel].run(); }
+    else if (e.key === "Escape") close();
+  };
+  draw();
+  $("#modal").classList.remove("hidden");
+  setTimeout(() => input.focus(), 0);
+}
 function help() {
   modal("Shortcuts", h("div", {}, h("table", { class: "data" }, h("tbody", {},
-    [["1–5", "switch tabs"], ["/", "search the library"], ["Ctrl+S", "save now"], ["Ctrl+Z / Ctrl+Y", "undo / redo"], ["N", "new character"],
+    [["Ctrl+K", "jump to anything"], ["1–5", "switch tabs"], ["/", "search the library"], ["Ctrl+S", "save now"], ["Ctrl+Z / Ctrl+Y", "undo / redo"], ["N", "new character"],
      ["J", "jobs"], ["T", "light / dark"], ["Esc", "close a panel"], ["Double-click a move", "use it at once"]].map(([k, v]) => h("tr", {}, h("td", {}, h("kbd", {}, k)), h("td", {}, v)))))),
     [{ label: "Close" }]);
 }
@@ -1110,6 +1204,7 @@ function bind() {
   $("#btn-export").onclick = exportChar;
   $("#btn-jobs").onclick = showJobs;
   $("#btn-help").onclick = help;
+  $("#btn-palette").onclick = palette;
   $("#btn-theme").onclick = () => theme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
   $("#drawer-close").onclick = closeDrawer;
   $("#scrim").onclick = closeDrawer;
@@ -1118,6 +1213,7 @@ function bind() {
   for (const b of document.querySelectorAll("#tabs button")) b.onclick = () => setTab(b.dataset.tab);
   document.addEventListener("keydown", (e) => {
     const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); palette(); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); S.dirty = true; saveNow(); toast("Saved", "good", 1000); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !typing) { e.preventDefault(); undo(); return; }
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y" && !typing) { e.preventDefault(); redo(); return; }

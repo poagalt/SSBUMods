@@ -1,0 +1,76 @@
+# Fighter Builder
+
+A local app that builds a custom Smash Ultimate character: **any host fighter's body, any
+fighter's moves in any slot, any stats.** It generates the whole mod the way Rat of Doom and
+George are built, and sends it to the console.
+
+```
+python -I mod-builder/app/server.py            # opens http://127.0.0.1:8765/
+python -I mod-builder/app/server.py --no-browser --port 8765
+```
+
+It needs what the rest of this repo needs: the extracted game files (`extracted/`), the move index
+(`python tools/move-index.py build`), the archive map (`work/acquire/arc-paths.txt`), and the
+toolchain `tools/build.sh` uses (cargo-skyline, w64devkit). The app reads; it never edits the game
+files or the Rat of Doom tree.
+
+## What a character is
+
+The same three pieces George is made of (`tools/george-slot.py`):
+
+| Piece | What the builder makes | Where it goes on the card |
+|---|---|---|
+| **Costume slots** | an ARCropolis folder declaring added costumes on the host (`c120`–`c127` by convention), every file shared from the host except what the moves need | `/ultimate/mods/<Name>/` |
+| **Moveset** | a smashline plugin whose one agent is gated to those costumes, so the host's own eight never run any of it | `skyline/plugins/libcustom_<id>.nro` |
+| **Roster row + stats** | a `.row` file: the character select row, its costumes, and every stat that differs from the host | `/ultimate/rat-roster/<id>.row` |
+
+The roster row is **data, not code**. The patches that make an added row work on the character
+select screen can have one owner (see `pikachu-moveset/plugin/src/charaslot/native.rs`), and that
+owner is Rat of Doom's plugin: it reads every `.row` file at boot (`charaslot/roster.rs`),
+registers the row, and writes the stats into that fighter's own copy of the param table, exactly as
+it does for George. So **Rat of Doom's plugin must be installed** for a generated character to get
+its own CSS row and stats.
+
+## How each move is ported
+
+For each slot whose source is not the host (`generate.py`):
+
+- **Scripts**: the source's game, effect, sound and expression scripts, verbatim from
+  `vendor/SSBU-Dumped-Scripts`, installed under the source's script names, which the motion entry
+  is repointed at. Then the source's own constants are stripped (deforeign's rule), effects are
+  kept to `sys_*` (ADR 0002's default), fighter sounds are dropped, `top`-anchored hitboxes are
+  scaled by source/host size, a hitbox bone the host lacks is re-anchored to the nearest one it
+  has, the rapid jab's flattened loop is restored, and decompiler residue that is not code is
+  dropped.
+- **Animation**: the source's own `.nuanmb` (ADR 0003), with `Rot` scaled by source/host size and
+  every track for a bone the host lacks trimmed (`tools/anim-dropin.sh`'s two passes).
+- **Motion list**: the host's own list, each ported motion carrying the source's flags, cancel frame
+  and intangibility (motion-patch's rule), new motions synthesised; written with motion_lib.
+
+A script that still does not compile is **quarantined** by the build step: named from the
+compiler's own error lines, left out, and the character generated again. The report says which.
+
+## What it does not do, and says so
+
+- **Class-3 moves** (a special with its own status machine, or a normal like DK's cargo throw) keep
+  the host's move. Rat of Doom's four specials were transcribed by hand for this reason
+  (`mod-builder/PLAN.md`, "the hard class").
+- **Articles** a move spawns (projectiles, swords) are stripped: the move ships without its object.
+- **Fighter effects and sounds** of the source are dropped; their archives and banks are not
+  resident on the host.
+- **Animations** keep the host's own meshes and helper bones in their bind pose, which can look
+  stiff (ears, tails); the hitboxes are where the source's are.
+
+## Files
+
+| File | |
+|---|---|
+| `server.py` | the GUI server and JSON API (127.0.0.1 only) |
+| `gamedb.py` | the Game Database: every fighter, slot, move and stat, measured from the corpus |
+| `catalog.py` | names only: fighters, slots, stat groups, support tiers |
+| `generate.py` | a spec -> the mod tree, the plugin crate, the roster row |
+| `deploy.py` | FTP to the console: dry run first, nothing deleted, everything verified |
+| `web/` | the GUI |
+
+Characters are saved as specs in `work/builder/characters/<id>.json` (a deleted one moves to
+`.trash/`); generated output goes to `work/builder/out/<id>/`.

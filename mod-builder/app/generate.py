@@ -158,6 +158,16 @@ def validate(spec, db):
         if m["articles"]:
             warnings.append("%s: %s's uses %s, which is stripped" % (
                 catalog.SLOT_BY_ID[slot][1], fighters[src]["name"], ", ".join(a.split("_ARTICLE_")[-1].lower() for a in m["articles"])))
+    opts = spec.get("options") or {}
+    for k, lo, hi in (("damage_mul", 0.1, 5.0), ("kbg_mul", 0.1, 5.0)):
+        v = opts.get(k, 1.0)
+        if not isinstance(v, (int, float)) or not lo <= v <= hi:
+            errors.append("%s must be between %g and %g" % (k.replace("_", " "), lo, hi))
+    if opts.get("damage_mul", 1.0) != 1.0 or opts.get("kbg_mul", 1.0) != 1.0:
+        warnings.append("ported moves' damage x%g and knockback growth x%g: not the sources' own numbers any more"
+                        % (opts.get("damage_mul", 1.0), opts.get("kbg_mul", 1.0)))
+    if opts.get("scale_hitboxes", True) is False:
+        warnings.append("size correction is off: each ported move keeps its source's world reach, so a big source on a small host reaches past the body")
     stats = spec.get("stats") or {}
     types = {f["name"]: f["type"] for f in db["stats"]["fields"]}
     for k, v in stats.items():
@@ -199,7 +209,9 @@ def extract_fn(text, name):
 
 
 def body_lines(fn_text):
-    lines = fn_text.split("\n")
+    """The lines between the signature and the closing brace. Trailing whitespace first: the loop
+    restorer's output ends in a newline, and keeping it left the closing brace in the body."""
+    lines = fn_text.rstrip().split("\n")
     return lines[1:-1]
 
 
@@ -276,14 +288,27 @@ def scale_num(a, r):
     return t + "0" if t.endswith(".") else t
 
 
-def fix_attack(line, ratio, bones, rep, slot):
-    """A `top`-anchored box scaled by the size ratio; a bone the host lacks substituted."""
+def fix_attack(line, ratio, bones, rep, slot, opts=None):
+    """A `top`-anchored box scaled by the size ratio; a bone the host lacks substituted; and the
+    character's own damage and knockback-growth multipliers, if it has any.
+
+    ATTACK's arguments after the agent: id, part, bone, damage, angle, kbg, fkb, bkb, size, x, y, z,
+    x2, y2, z2, ... (smash_script's macros::ATTACK)."""
+    opts = opts or {}
     m = ATTACK.search(line)
     if not m:
         return line
     args = split_args(m.group(2))
     if len(args) < 15:
         return line
+    dmg_mul = float(opts.get("damage_mul", 1.0) or 1.0)
+    if abs(dmg_mul - 1.0) > 1e-6:
+        args[3] = scale_num(args[3], dmg_mul)
+    kbg_mul = float(opts.get("kbg_mul", 1.0) or 1.0)
+    if abs(kbg_mul - 1.0) > 1e-6 and re.fullmatch(r"-?\d+", args[5]):
+        args[5] = str(int(round(int(args[5]) * kbg_mul)))
+    if not opts.get("scale_hitboxes", True):
+        ratio = 1.0
     bm = re.match(r'Hash40::new\("([^"]+)"\)', args[2])
     if bm:
         bone = bm.group(1)
@@ -350,7 +375,7 @@ def sound_keep(line):
 # methodlib operator calls, raw addresses called as functions, types glued to qualifiers. The
 # project met it in Piranha Plant's shots and R.O.B.'s effects (tools/extract-effects.awk). A
 # statement carrying it is dropped with its block; a script that still carries any is not ported.
-RESIDUE = re.compile(r"methodlib::|operator[=<>!]=?|L2CValueconst|\b0x[0-9a-f]{5,}\(|lib::L2CValue::|\bthis\b|::\$")
+RESIDUE = re.compile(r"method[a-z0-9_]*::|operator[=<>!]=?|L2CValueconst|\b0x[0-9a-f]{5,}\(|lib::L2CValue::|\bthis\b|::\$")
 
 
 # Where the dump's call shape and skyline-smash's binding disagree, the binding's, each one read
@@ -370,6 +395,15 @@ def sanitize(lines):
     out = []
     for l in lines:
         st = l.strip()
+        # A bare `wait_loop_clear();` is the dump's spelling of the macro (as in game scripts after
+        # tools/restore-loop.awk): smash_script's takes the agent.
+        if st == "wait_loop_clear();":
+            l = l.replace("wait_loop_clear();", "macros::wait_loop_clear(agent);")
+        # And `wait_loop_sync_mot();` is the engine call that waits for the motion to loop
+        # (tools/port-expressions.py's loop_shape writes it this way).
+        if st == "wait_loop_sync_mot();":
+            l = l.replace("wait_loop_sync_mot();",
+                          "agent.clear_lua_stack(); smash::app::sv_animcmd::wait_loop_sync_mot(agent.lua_state_agent);")
         # `physics(...)` is how the dump prints smash_script's physics! macro (tools/port-expressions.py).
         if st.startswith("physics(*"):
             l = l.replace("physics(", "physics!(agent, ", 1)
@@ -397,7 +431,7 @@ def restore_loop(fn_text, fname):
     return r.stdout, r.stdout != fn_text
 
 
-def port_script(src_text, src_name, new_name, category, host, ratio, bones, rep, slot, quarantine=()):
+def port_script(src_text, src_name, new_name, category, host, ratio, bones, rep, slot, quarantine=(), opts=None):
     if new_name in quarantine:
         rep.warn(slot, "%s did not compile last time and is left out (the host's plays)" % src_name)
         return None
@@ -423,7 +457,7 @@ def port_script(src_text, src_name, new_name, category, host, ratio, bones, rep,
     if n_foreign:
         rep.warn(slot, "%s: %d line(s) of the source's own machinery stripped" % (src_name, n_foreign))
     if category == "game":
-        lines = [fix_attack(l, ratio, bones, rep, slot) for l in lines]
+        lines = [fix_attack(l, ratio, bones, rep, slot, opts) for l in lines]
     elif category == "effect":
         st = {}
         before = len(lines)
@@ -518,6 +552,8 @@ use {
     smashline::{*, Priority::*}
 };
 use crate::acmd_ext as macros;
+// The throws' cut-in calls name `singletons::FighterCutInManager()`: the smash_singletons
+// dependency's library is named `singletons`, so that path resolves with no import, as in Rat of Doom.
 
 '''
 
@@ -527,7 +563,7 @@ def cargo_toml(crate):
     The roster row lives in the roster owner, so this crate needs neither CSK nor prc-rs."""
     src = open(os.path.join(RAT_PLUGIN, "Cargo.toml"), encoding="utf-8").read()
     deps = src[src.index("[dependencies]"):src.index("[profile.dev]")]
-    want = ("skyline ", "skyline_smash ", "smash_script ", "smashline ")
+    want = ("skyline ", "skyline_smash ", "smash_script ", "smashline ", "smash_singletons ")
     keep = ["[dependencies]", "# Pinned to Rat of Doom's crate (pikachu-moveset/plugin/Cargo.toml): smashline's",
             "# crate is game-version-specific and must match the runtime on the card."]
     keep += [line for line in deps.splitlines() if line.startswith(want)]
@@ -607,23 +643,44 @@ def generate(spec, db=None, progress=None):
         ratio = (fighters[src]["scale"] or 1.0) / host_scale
         say("%s: %s from %s (size ratio %.3f)" % (label, ", ".join(smove["motions"]), fighters[src]["name"], ratio))
         motions_done = []
+        src_entries = source_list(src, work)
         for kind in smove["motions"]:
-            row = sq.execute("select game_script, scripts, flags, blend_frames, cancel_frame, xlu_start, xlu_end, animation "
-                             "from motions where fighter=? and agent='body' and kind=?", (src, kind)).fetchone()
-            if not row:
+            row = sq.execute("select game_script, scripts, animation from motions where fighter=? and agent='body' and kind=?",
+                             (src, kind)).fetchone()
+            sentry = (src_entries or {}).get(hx(kind))
+            if not row or sentry is None:
                 continue
-            gs, scripts, flags, blend, faf, xs, xe, anim = row
+            gs, scripts, anim = row
             scripts = json.loads(scripts) if scripts else []
             anim = json.loads(anim) if anim else []
-            src_names = [gs] + scripts
             key = hx(kind)
             hentry = entries.get(key)
             synth = hentry is None
+            # THE ANIMATION DECIDES WHETHER THE MOTION IS PORTED AT ALL. The source's hitboxes are
+            # anchored to the source's animation (ADR 0003); on the host's they land somewhere else.
+            # A motion whose animation cannot be shipped is left to the host, scripts and all.
+            new_anims = []
+            for a in anim:
+                srcp = os.path.join(gamedb.EXTRACTED, "fighter", src, "motion", "body", "c00", a)
+                if not os.path.isfile(srcp):
+                    rep.warn(slot_id, "%s's animation %s is not extracted locally" % (src, a))
+                    continue
+                dst = os.path.join(mod, "fighter", host, "motion", "body", first, a)
+                err = port_animation(srcp, dst, ratio if (spec.get("options") or {}).get("scale_hitboxes", True) else 1.0,
+                                     host_bones, os.path.join(work, "anim"))
+                if err:
+                    rep.warn(slot_id, err)
+                    continue
+                new_anims.append(a)
+                shipped_anims += 1
+            if anim and not new_anims:
+                rep.warn(slot_id, "%s left to the host: none of its animation could be shipped" % kind)
+                continue
             # THE ENTRY IS REPOINTED AT THE SOURCE'S SCRIPT NAMES, and the ported scripts are
             # installed under exactly those names. The host's list carries its names as hashes only,
             # so this is the one naming both sides can agree on without a label table, and it is the
             # source's own: the motion plays game_<x> because its entry says game_<x>.
-            for nm in src_names:
+            for nm in [gs] + scripts:
                 if not nm:
                     continue
                 cat = nm.split("_", 1)[0]
@@ -633,42 +690,26 @@ def generate(spec, db=None, progress=None):
                 if not f_row:
                     continue
                 text = open(os.path.join(ROOT, f_row[0]), encoding="utf-8", errors="replace").read()
-                target = nm
                 fn_name = "%s_%s_%s" % (slot_id, src, nm)
-                code = port_script(text, nm, fn_name, cat, host, ratio, host_bones, rep, slot_id, quarantine)
+                code = port_script(text, nm, fn_name, cat, host, ratio, host_bones, rep, slot_id, quarantine, spec.get("options"))
                 if code is None:
                     continue
-                fns.append("// ---- %s: %s's %s, as %s's %s ----\n%s" % (label, src, nm, host, target, code))
-                installs.append('        .%s_acmd("%s", %s, Default)' % (cat, target, fn_name))
-            # The animation.
-            new_anims = []
-            for a in anim:
-                srcp = os.path.join(gamedb.EXTRACTED, "fighter", src, "motion", "body", "c00", a)
-                if not os.path.isfile(srcp):
-                    rep.warn(slot_id, "%s's animation %s is not extracted locally; the host's plays" % (src, a))
-                    continue
-                dst = os.path.join(mod, "fighter", host, "motion", "body", first, a)
-                err = port_animation(srcp, dst, ratio, host_bones, os.path.join(work, "anim"))
-                if err:
-                    rep.warn(slot_id, err)
-                    continue
-                new_anims.append(a)
-                shipped_anims += 1
-            # The motion entry: the source's flags and timing; the host's scripts and blend.
-            sentry = {
-                "game_script": hx(gs) if gs else (hentry["game_script"] if hentry else "0x0000000000"),
-                "flags": decode_flags(flags),
-                "blend_frames": hentry["blend_frames"] if hentry else blend,
-                "animations": [{"name": hx(a), "unk": 0} for a in new_anims] if new_anims else
-                              (hentry["animations"] if hentry else []),
-                "scripts": [hx(x) for x in scripts],
-                "extra": {"xlu_start": xs or 0, "xlu_end": xe or 0, "cancel_frame": faf or 0, "no_stop_intp": False}
-                         if (faf or xs or xe) else (hentry["extra"] if hentry else None),
-            }
-            if hentry and hentry.get("extra") and sentry["extra"] is not None:
-                sentry["extra"]["no_stop_intp"] = hentry["extra"].get("no_stop_intp", False)
-            entries[key] = sentry
+                fns.append("// ---- %s: %s's %s, on %s ----\n%s" % (label, src, nm, host, code))
+                installs.append('        .%s_acmd("%s", %s, Default)' % (cat, nm, fn_name))
+            # The source's own entry -- its flags, timing, scripts and animation -- with the host's
+            # blend into it, the one field that belongs to the motion the fighter comes FROM.
+            entry = json.loads(json.dumps(sentry))
+            if hentry is not None:
+                entry["blend_frames"] = hentry["blend_frames"]
+            entries[key] = entry
             motions_done.append(kind + (" (new)" if synth else ""))
+        # AN ANGLE THE SOURCE DOES NOT HAVE plays its straight version (handbook/porting-a-move.md:
+        # repoint the entry at the animation the source does have), not the host's own angled move.
+        for alias, straight in ANGLES.items():
+            if slot_id in ("ftilt", "fsmash") and hx(straight) in entries and any(k.startswith(straight) for k in motions_done) \
+                    and alias not in smove["motions"] and hx(alias) in entries:
+                entries[hx(alias)] = json.loads(json.dumps(entries[hx(straight)]))
+                motions_done.append("%s (plays %s)" % (alias, straight))
         ported_slots += 1
         rep.slot(slot_id, status="ported", label=label, source=src, motions=motions_done, ratio=round(ratio, 4),
                  klass=smove["klass"], overrides=smove.get("overrides", []))
@@ -785,6 +826,24 @@ def generate(spec, db=None, progress=None):
     }
     json.dump(result, open(os.path.join(out, "report.json"), "w", encoding="utf-8"), indent=2)
     return result
+
+
+ANGLES = {"attack_s3_hi": "attack_s3_s", "attack_s3_lw": "attack_s3_s",
+          "attack_s4_hi": "attack_s4_s", "attack_s4_lw": "attack_s4_s"}
+
+_SOURCE_LISTS = {}
+
+
+def source_list(fighter, work):
+    """A source fighter's own motion list, in motion_lib's serde form (cached per run)."""
+    if fighter in _SOURCE_LISTS:
+        return _SOURCE_LISTS[fighter]
+    binp = os.path.join(gamedb.EXTRACTED, "fighter", fighter, "motion", "body", "c00", "motion_list.bin")
+    out = os.path.join(work, "src_%s_motion_list.json" % fighter)
+    r = subprocess.run([ML_TO, binp, out], capture_output=True, text=True)
+    lst = json.load(open(out, encoding="utf-8"))["list"] if r.returncode == 0 and os.path.isfile(out) else None
+    _SOURCE_LISTS[fighter] = lst
+    return lst
 
 
 FLAG_NAMES = ["turn", "loop", "move", "fix_trans", "fix_rot", "fix_scale", "unk_40", "unk_80", "unk_100",

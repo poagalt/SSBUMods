@@ -40,7 +40,7 @@ SSBH = os.path.join(ROOT, "vendor", "ssbh_lib", "ssbh_data_json.exe")
 SCALES = os.path.join(ROOT, "tools", "scales.tsv")
 ARCMAP = os.path.join(ROOT, "work", "acquire", "arc-paths.txt")
 STATUS_ROOT = os.path.join(ROOT, "vendor", "ssbu-status-all", "ghidra_scripts")
-VERSION = 4
+VERSION = 6
 
 # THE CLASS-3 TEST IS ONE `ls` (handbook/porting-a-move.md): a move whose source has its own
 # status/<Status>/ directory is a status machine, not a script. Which directories belong to a slot,
@@ -57,6 +57,13 @@ SLOT_STATUS_DIRS = {
     "getup_u": ("DownStandAttack",), "getup_d": ("DownStandAttack",), "trip": ("SlipAttack",),
     "ledge": ("CliffAttack",), "taunt_up": ("Appeal",), "taunt_side": ("Appeal",), "taunt_down": ("Appeal",),
 }
+
+
+# A NORMAL THAT IS A STATUS MACHINE ANYWAY. Donkey Kong's forward throw is the cargo carry: the
+# throw enters his Shoulder statuses (ShoulderStart, ShoulderWalk, ...), and porting only the throw
+# script was the most expensive bug in the Pikachu project (handbook/porting-a-move.md). Directories
+# with these prefixes make the slot class 3 even though it is not a special.
+MACHINE_DIRS = {"fthrow": ("Shoulder",)}
 
 
 def status_dirs(fighter):
@@ -258,6 +265,8 @@ def read_moves(db, fighters):
             # Aerial and throw directories are shared by the family, so only the family's own
             # name counts: AttackAir for every aerial, Throw for every throw.
             statuses |= set(own_dirs)
+            machine = sorted(x for x in (dirs or []) for p in MACHINE_DIRS.get(slot_id, ()) if x.startswith(p))
+            statuses |= set(machine)
             per[slot_id] = {
                 "motions": mine,
                 "frames": main["frames"],
@@ -278,7 +287,7 @@ def read_moves(db, fighters):
                 # Class 3 is a special with its own status machine. A normal whose source overrides
                 # the common status (Fox's Attack, Corrin's AttackAir) is still a script and an
                 # animation; the override is reported so it can be read before trusting the port.
-                "klass": 3 if special and statuses else 2,
+                "klass": 3 if (special and statuses) or machine else 2,
                 "overrides": [] if special else sorted(statuses),
             }
         out[f] = per

@@ -39,6 +39,25 @@ JOBS = {}
 JOBS_LOCK = threading.Lock()
 
 
+_MTIMES = {}
+
+
+def fresh():
+    """Reload the generator modules when their source changed, so an edit to generate.py takes
+    effect on the next job without restarting the server."""
+    import importlib
+    global generate, deploy, catalog
+    for mod in (catalog, generate, deploy):
+        path = mod.__file__
+        m = os.path.getmtime(path)
+        if _MTIMES.get(path) not in (None, m):
+            importlib.reload(mod)
+        _MTIMES[path] = m
+    generate = sys.modules["generate"]
+    deploy = sys.modules["deploy"]
+    catalog = sys.modules["catalog"]
+
+
 def db():
     with DB_LOCK:
         if DB["data"] is None:
@@ -404,6 +423,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         try:
+            fresh()
             path = urllib.parse.urlparse(self.path).path
             if path == "/api/validate":
                 spec = self.body()
