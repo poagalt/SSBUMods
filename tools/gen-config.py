@@ -332,6 +332,6 @@ print("    CSS art: %d portrait(s) shared from %s's own as chara_*_%s_NN.bntx"
       % (ui_shared, FIGHTER, NAME_ID))
 print("    effect transplant: %d file(s) declared under fighter/%s/cmn" % (len(transplant), FIGHTER))
 if unbucketed:
-    print("  NOTE %d pikachu c00 path(s) matched no bucket and were left out:" % len(unbucketed))
+    print("  NOTE %d %s c00 path(s) matched no bucket and were left out:" % (len(unbucketed), FIGHTER))
     for p in sorted(unbucketed)[:6]:
         print("       %s" % p)
