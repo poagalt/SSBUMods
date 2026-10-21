@@ -270,3 +270,32 @@ def deploy(spec, go, log):
     log("done. Restart Smash: ARCropolis reads config.json and the roster owner reads its rows at boot.")
     return {"ok": True, "dry": False, "files": len(local), "target": target,
             "parked": parked if (existing or old_plugin or old_row or renamed) else None}
+
+
+def main():
+    """python -I mod-builder/app/deploy.py <character id>... [--go]: what the Build tab's deploy does,
+    from the command line. Without --go, the plan only."""
+    import argparse
+    ap = argparse.ArgumentParser(description="Deploy generated characters to the console.")
+    ap.add_argument("ids", nargs="+")
+    ap.add_argument("--go", action="store_true")
+    a = ap.parse_args()
+    bad = 0
+    for cid in a.ids:
+        path = os.path.join(ROOT, "work", "builder", "characters", "%s.json" % cid)
+        if not os.path.isfile(path):
+            print("%s: no such character" % cid)
+            bad += 1
+            continue
+        spec = json.load(open(path, encoding="utf-8"))
+        print("== %s (%s)" % (spec["name"], cid))
+        r = deploy(spec, a.go, print)
+        print("   ->", "ok" if r.get("ok") else "FAILED: %s" % "; ".join(r.get("errors") or []))
+        bad += 0 if r.get("ok") else 1
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    import sys
+    sys.path.insert(0, HERE)  # generate.py, beside this file (python -I leaves the script's directory out)
+    sys.exit(main())

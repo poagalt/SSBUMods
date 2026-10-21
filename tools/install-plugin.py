@@ -3,6 +3,7 @@
 
     python -I tools/install-plugin.py csk            # the plan only
     python -I tools/install-plugin.py csk --go       # do it
+    python -I tools/install-plugin.py csk --remove --go   # move the installed one aside (the rollback)
 
 A plugin is pinned in PINNED below by its exact md5, so what lands on the card is the file that was
 inspected, not whatever sits at that path later. The rules are mod-builder/app/deploy.py's:
@@ -50,6 +51,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("plugin", choices=sorted(PINNED))
     ap.add_argument("--go", action="store_true", help="change the card (without it, the plan only)")
+    ap.add_argument("--remove", action="store_true", help="move the installed plugin to /ultimate/disabled instead")
     a = ap.parse_args()
     p = PINNED[a.plugin]
     if not os.path.isfile(p["local"]):
@@ -60,6 +62,19 @@ def main():
     target = deploy.PLUGINS + "/" + p["name"]
     stamp = time.strftime("%Y%m%d-%H%M%S")
     parked = "/ultimate/disabled/plugins-%s-%s/%s" % (a.plugin, stamp, p["name"])
+    if a.remove:
+        print("plan: move %s to %s (nothing is deleted); restart Smash" % (target, parked))
+        if not a.go:
+            print("dry run: nothing changed (pass --go)")
+            return 0
+        card = deploy.Card(print)
+        if p["name"] not in card.names(deploy.PLUGINS):
+            print("  %s is not installed: nothing to move" % p["name"])
+            return 0
+        if not card.rename(target, parked):
+            sys.exit("  could not move %s aside" % p["name"])
+        print("  moved %s to %s" % (p["name"], parked))
+        return 0
     print("plan: %s (%d bytes, md5 %s)" % (p["what"], os.path.getsize(p["local"]), got))
     print("  1. if %s exists, move it to %s (nothing is deleted)" % (target, parked))
     print("  2. upload it there and verify the md5 read back")
