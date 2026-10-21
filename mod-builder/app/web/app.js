@@ -1077,6 +1077,10 @@ function tabOverview() {
     return h("div", {}, h("span", {}, slot.label), h("span", { class: ported ? "" : "faint" }, ported ? fname(src) + (m && m.klass === 3 ? " (host's: class 3)" : "") : "host"));
   }));
   return h("div", {},
+    h("div", { class: "row", style: { justifyContent: "flex-end", marginBottom: "8px" } },
+      h("button", { onclick: () => { const cv = cardPng(c); cv.style.width = "100%"; cv.style.borderRadius = "14px";
+        modal("The character card", h("div", {}, cv), [{ label: "Close" }, { label: "Save as PNG", kind: "primary", run: () => downloadCard(c) }]); } }, "Card preview"),
+      h("button", { class: "primary", onclick: () => downloadCard(c) }, "Save the card as PNG")),
     h("div", { class: "hero" }, hero, h("div", { class: "panel" },
       h("div", { class: "row" }, h("h3", { style: { margin: 0 } }, "Shape, against the roster"), h("span", { class: "spacer" }),
         h("select", { onchange: (e) => { S.ui.compare = e.target.value; renderTab(); } },
@@ -1130,6 +1134,58 @@ function scatter(c) {
     h("span", {}, h("i", { style: { background: "var(--accent)" } }), "ported (yours)"),
     h("span", {}, h("i", { style: { background: "transparent", border: "1px solid var(--muted)" } }), fname(c.host) + "'s, where replaced"),
     h("span", {}, h("i", { style: { background: "var(--line2)" } }), "kept from the host"), h("span", { class: "faint" }, "click a dot to browse that slot")), svg);
+}
+// ---- the character card, as a PNG ------------------------------------------------------------------
+function cardPng(c) {
+  const W = 1200, H = 675, cv = document.createElement("canvas");
+  cv.width = W; cv.height = H;
+  const g = cv.getContext("2d");
+  const col = c.color || "#ff7a45";
+  const grad = g.createLinearGradient(0, 0, W, H);
+  grad.addColorStop(0, shade(col, 18)); grad.addColorStop(0.5, col); grad.addColorStop(1, shade(col, -40));
+  g.fillStyle = grad; g.fillRect(0, 0, W, H);
+  g.globalAlpha = 0.1; g.fillStyle = "#fff"; g.font = "900 420px Segoe UI, sans-serif"; g.fillText(initials(c.name || "?"), 640, 600); g.globalAlpha = 1;
+  g.fillStyle = "rgba(0,0,0,.28)"; g.fillRect(0, H - 228, W, 228);
+  g.fillStyle = "#fff"; g.font = "600 26px Segoe UI, sans-serif"; g.fillText("on " + fname(c.host) + "'s body", 56, 82);
+  g.font = "800 84px Segoe UI, sans-serif"; g.fillText(c.name || "Unnamed", 50, 170);
+  g.font = "500 24px Segoe UI, sans-serif"; g.globalAlpha = 0.9;
+  g.fillText(`${c.colours} colour${c.colours > 1 ? "s" : ""} · c${c.base}–c${c.base + c.colours - 1} · ${charMoves(c)} moves ported · ${Object.keys(c.stats || {}).length + Object.keys(c.motion || {}).length} stats changed`, 56, 214);
+  g.globalAlpha = 1;
+  // Key stats, as bars on the roster's own scale; the host's value as a white tick.
+  let y = 244;
+  for (const [k, label] of KEY_STATS.slice(0, 6)) {
+    const r = S.statRange[k]; if (!r) continue;
+    const v = statOf(c, k), hv = hostStats(c.host)[k];
+    const pct = (x) => Math.max(0.02, Math.min(1, (x - r.min) / ((r.max - r.min) || 1)));
+    g.font = "600 20px Segoe UI, sans-serif"; g.fillStyle = "#fff"; g.fillText(label, 56, y + 15);
+    g.fillStyle = "rgba(255,255,255,.22)"; g.fillRect(200, y, 380, 18);
+    g.fillStyle = "#fff"; g.fillRect(200, y, 380 * pct(v), 18);
+    if (typeof hv === "number") { g.fillStyle = "rgba(0,0,0,.6)"; g.fillRect(200 + 380 * pct(hv) - 2, y - 4, 4, 26); }
+    g.font = "600 18px Consolas, monospace"; g.fillStyle = "#fff"; g.fillText(fmt(v, 2), 596, y + 15);
+    y += 30;
+  }
+  // The moveset: what is ported, two columns.
+  const ported = S.db.slots.filter((x) => (c.moves || {})[x.id] && c.moves[x.id] !== c.host);
+  g.font = "700 22px Segoe UI, sans-serif"; g.fillStyle = "#fff"; g.fillText("Moveset", 56, H - 196);
+  g.font = "500 18px Segoe UI, sans-serif";
+  ported.slice(0, 24).forEach((x, i) => {
+    const colx = 56 + Math.floor(i / 6) * 280, rowy = H - 162 + (i % 6) * 26;
+    const m = moveOf(c.moves[x.id], x.id);
+    g.globalAlpha = m && m.klass === 3 ? 0.55 : 1;
+    g.fillText(`${x.label}: ${fname(c.moves[x.id])}`, colx, rowy);
+  });
+  g.globalAlpha = 1;
+  if (ported.length > 24) { g.font = "600 18px Segoe UI, sans-serif"; g.fillText(`+ ${ported.length - 24} more`, 56 + 3 * 280, H - 12); }
+  g.font = "500 16px Segoe UI, sans-serif"; g.globalAlpha = 0.75; g.textAlign = "right"; g.fillText("Fighter Builder · SSBU 13.0.5", W - 40, 44); g.textAlign = "left"; g.globalAlpha = 1;
+  return cv;
+}
+function downloadCard(c) {
+  const cv = cardPng(c);
+  cv.toBlob((blob) => {
+    const a = h("a", { href: URL.createObjectURL(blob), download: (c.name_id || c.id) + "-card.png" });
+    document.body.appendChild(a); a.click(); a.remove();
+    toast("Card saved", "good", 1500);
+  });
 }
 function optionBadges(c) {
   const o = c.options || {}, out = [];
