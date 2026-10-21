@@ -25,6 +25,11 @@
 # for its whole timeout and arc-probe gets no answer, though the port still reads open. Use
 # `arc-probe.exe` to check liveness. If it is already wedged, only a game restart clears it.
 #
+# AND NEVER CUT ONE SHORT. An arc-probe run under `timeout` and killed mid-connection wedges the
+# plugin exactly as a raw connect does (2026-10-21: the next pull sat on "connecting..." for half
+# an hour, and a restart of the game fixed it at once). With the game freshly started, run the pull
+# itself and let it finish; it prints "arc opened." within seconds when the plugin is healthy.
+#
 # THE GAME HAS TO BE RUNNING. Port 43022 is served by the arc-network plugin INSIDE the game
 # process (vendor/libarc_network.nro), so closing or restarting Smash drops the connection. That
 # makes this the one tool here that competes with playtesting for the console, which is why it
