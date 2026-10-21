@@ -443,6 +443,8 @@ function hostPicker() {
     for (const f of list) {
       grid.appendChild(h("div", {
         class: "fighter-card" + (f.id === c.host ? " on" : "") + (f.host === "refused" ? " refused" : ""),
+        role: "button", tabindex: 0, "aria-pressed": f.id === c.host ? "true" : "false", "aria-label": f.name + (f.host === "refused" ? " (cannot host)" : ""),
+        onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.currentTarget.click(); } },
         title: f.host_note || `${f.name}: scale ${fmt(f.scale)}, weight ${fmt(f.weight)}, ${f.bones.length} bones`,
         onclick: () => {
           if (f.host === "refused") { toast(f.name + " cannot host: " + f.host_note, "warn"); return; }
@@ -513,7 +515,9 @@ function tabMoves() {
       const k = m ? m.klass : null;
       grid.appendChild(h("div", {
         class: "slot-card" + (ported ? (k === 3 ? " class3" : " ported") : ""), style: { animationDelay: (i * 15) + "ms" },
-        onclick: () => openBrowser(slot.id), title: "Click to browse every fighter's " + slot.label,
+        role: "button", tabindex: 0, "aria-label": slot.label + ": " + fname(ported ? src : c.host) + (ported ? ", ported" : ", the host's"),
+        onclick: () => openBrowser(slot.id), onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openBrowser(slot.id); } },
+        title: "Click to browse every fighter's " + slot.label,
       },
         h("div", { class: "sl" }, h("span", {}, slot.label),
           h("span", { class: "row", style: { gap: "6px" } },
@@ -528,7 +532,9 @@ function tabMoves() {
       onchange: (e) => { const f = e.target.value; e.target.value = ""; if (f) fillGroup(group, f); } },
       h("option", { value: "" }, "Fill this group from…"),
       S.db.fighters.filter((f) => f.source === "ok" && slots.some((x) => moveOf(f.id, x.id))).sort((a, b) => a.name.localeCompare(b.name)).map((f) => h("option", { value: f.id }, f.name)));
-    if (shown) wrap.appendChild(h("div", { class: "slot-group" }, h("h4", {}, group, h("span", { class: "pill" }, slots.filter((x) => (c.moves || {})[x.id] && c.moves[x.id] !== c.host).length + "/" + slots.length), h("span", { class: "spacer" }), groupFill), grid));
+    if (shown) wrap.appendChild(h("div", { class: "slot-group" }, h("div", { class: "group-title" },
+      h("h4", {}, group, h("span", { class: "pill" }, slots.filter((x) => (c.moves || {})[x.id] && c.moves[x.id] !== c.host).length + "/" + slots.length)),
+      h("span", { class: "spacer" }), groupFill), grid));
   }
   wrap.appendChild(h("div", { class: "panel" }, h("h3", {}, "What the classes mean"),
     h("p", { class: "muted" }, h("span", { class: "klass k2" }, "CLASS 2"), " the source's scripts and its own animation, generated: frame data, hitboxes and timing are the source's (ADR 0003). ",
