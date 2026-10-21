@@ -597,7 +597,7 @@ function tabMoves() {
   }
   wrap.appendChild(h("div", { class: "panel" }, h("h3", {}, "What the classes mean"),
     h("p", { class: "muted" }, h("span", { class: "klass k2" }, "CLASS 2"), " the source's scripts and its own animation, generated: frame data, hitboxes and timing are the source's (ADR 0003). ",
-      h("span", { class: "klass k3" }, "CLASS 3"), " the move has its own status machine (most specials). The builder does not generate those: the host keeps its own, and the report says so. Rat of Doom's four specials were transcribed by hand for this reason.")));
+      h("span", { class: "klass k3" }, "CLASS 3"), " the move has its own status machine (most specials). Normally the host keeps its own. With \"Run the source's own code\" on, a move that fits runs its source's own compiled status code on this character. The objects and remapping options widen what fits, and the move browser and the build report say which. Rat of Doom's four specials were transcribed by hand before this existed.")));
   return wrap;
 }
 function movesTable() {
@@ -638,8 +638,13 @@ function slotWarnings(slotId) {
   if (!src || src === c.host) return [];
   const m = moveOf(src, slotId), w = [];
   if (!m) return ["the source has no such move"];
-  if (m.klass === 3) w.push("class 3: the host keeps its own " + S.slotById[slotId].label);
-  if (m.articles.length) w.push("articles stripped: " + m.articles.map((a) => a.split("_ARTICLE_").pop().toLowerCase()).join(", "));
+  const o = c.options || {}, built = S.report && S.report.id === c.id ? (S.report.slots || {})[slotId] : null;
+  if (m.klass === 3) {
+    if (built && built.source === src && built.native) w.push("class 3: runs " + fname(src) + "'s own code (last build)");
+    else if (o.native_specials) w.push("class 3: runs natively if it fits (see the move browser), else the host keeps its own " + S.slotById[slotId].label);
+    else w.push("class 3: the host keeps its own " + S.slotById[slotId].label);
+  }
+  if (m.articles.length) w.push((o.clone_articles ? "objects cloned if they pass the audit: " : "articles stripped: ") + m.articles.map((a) => a.split("_ARTICLE_").pop().toLowerCase()).join(", "));
   if (m.fx_own.length) w.push(m.fx_own.length + " fighter effect(s) dropped (sys_* kept)");
   const hb = new Set((S.fighters[c.host] || {}).bones.map((b) => b.toLowerCase()));
   const miss = m.bones.filter((b) => b !== "top" && !hb.has(b.toLowerCase()));
@@ -783,7 +788,8 @@ function browserKey(e) {
 function assign(slotId, f) {
   edit((x) => { x.moves = x.moves || {}; if (!f || f === x.host) delete x.moves[slotId]; else x.moves[slotId] = f; });
   const m = moveOf(f, slotId);
-  if (m && m.klass === 3) toast(fname(f) + "'s " + S.slotById[slotId].label + " is class 3: the host keeps its own in the build", "warn", 5000);
+  if (m && m.klass === 3) toast(fname(f) + "'s " + S.slotById[slotId].label + " is class 3: " + ((S.cur.options || {}).native_specials
+    ? "it runs its own code if it fits (the move browser says)" : "the host keeps its own in the build"), "warn", 5000);
   else toast(S.slotById[slotId].label + " ← " + fname(f), "good", 1600);
   if (slotId.startsWith("jab") && f !== S.cur.host) suggestCombo(f);
 }
@@ -816,19 +822,30 @@ async function loadDetail(f, slotId, el) {
     warn.push(box);
     api("/api/needs/" + f + "/" + slotId + "/" + S.cur.host).then((n) => {
       if (!n.need) return;
-      const tierText = { "self-contained": "self-contained: its own statuses only", articles: "spawns objects (needs cloning: not yet)",
+      const tierText = { "self-contained": "self-contained: its own statuses only", articles: "spawns objects that are the move (cloned with the objects option)",
         "fighter-system": "calls its fighter's own code in main", grab: "a grab: the victim's half is kind-keyed engine code", unmapped: "its functions are not in the status map" }[n.need.tier] || n.need.tier;
-      const ok = !n.plan.problems.length && !n.collisions.length;
-      box.className = "msg " + (ok ? "ok" : "warn");
+      const fits = !n.plan.problems.length;
+      const ok = fits && !n.collisions.length;
+      box.className = "msg " + (ok ? "ok" : fits ? "info" : "warn");
       box.innerHTML = "";
       box.appendChild(h("div", {}, h("b", {}, "Class 3 — " + tierText + ". ")));
-      if (ok) box.appendChild(h("div", {}, `Its own code can run on ${fname(S.cur.host)}: ${n.lines} status line(s) of ${fname(f)}'s, ${n.blank} of ${fname(S.cur.host)}'s blanked, ${n.params} param(s) answered. Needs "Run the source's own code" (Identity → options).`));
+      const needsOpts = ['"Run the source\'s own code"'];
+      if (n.clone) needsOpts.push('"Clone them from their sources"');
+      if (fits && n.collisions.length) needsOpts.push('"Install them at free numbers"');
+      if (fits) box.appendChild(h("div", {}, `Its own code can run on ${fname(S.cur.host)}: ${n.lines} status line(s) of ${fname(f)}'s, ${n.blank} of ${fname(S.cur.host)}'s blanked, ${n.params} param(s) answered${n.clone ? ", " + n.clone + " object(s) cloned" : ""}. Needs ${needsOpts.join(" and ")} (Identity → options).`));
       for (const p of n.plan.problems) box.appendChild(h("div", {}, "• " + p));
-      for (const c of n.collisions.slice(0, 4)) box.appendChild(h("div", {}, `• its ${c[3].split("_STATUS_KIND_").pop().toLowerCase()} would land on ${fname(S.cur.host)}'s ${c[0].split("_STATUS_KIND_").pop().toLowerCase()} (${(S.slotById[c[1]] || {}).label || c[1]})`));
+      for (const c of n.collisions.slice(0, 4)) box.appendChild(h("div", {}, `• its ${c[3].split("_STATUS_KIND_").pop().toLowerCase()} would land on ${fname(S.cur.host)}'s ${c[0].split("_STATUS_KIND_").pop().toLowerCase()} (${(S.slotById[c[1]] || {}).label || c[1]})${fits ? ": installed at a free number when remapping is on" : ""}`));
       if (n.need.instance_work.length) box.appendChild(h("div", { class: "faint" }, "Instance work: " + n.need.instance_work.map((w) => w.split("_INSTANCE_WORK_ID_").pop().toLowerCase()).slice(0, 6).join(", ")));
     }).catch(() => {});
   }
-  if (m.articles.length) warn.push(h("div", { class: "msg warn" }, "Spawns " + m.articles.join(", ") + ": stripped, so the move ships without its object."));
+  if ((d.articles || []).length) {
+    const clonable = d.articles.filter((a) => a.ok);
+    warn.push(h("div", { class: "msg " + (clonable.length === d.articles.length ? "info" : "warn") },
+      h("div", {}, "Spawns " + d.articles.map((a) => a.art).join(", ") + ". Without the objects option each is stripped and the move ships without it."),
+      d.articles.map((a) => h("div", {}, "• " + a.art + ": " + (a.ok
+        ? "clones" + (a.donor_params ? " (its spawn code reads " + fname(f) + "'s params, so the character makes " + fname(f) + "'s param object each match)" : "") + (a.fetch ? "; its files must be fetched first (Build tab)" : "")
+        : "does not clone: " + a.why)))));
+  }
   el.appendChild(h("div", { class: "grid2" },
     h("div", { class: "panel" }, h("h3", {}, fname(f) + " · " + S.slotById[slotId].label),
       warn,

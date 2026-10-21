@@ -212,8 +212,15 @@ def move_detail(fighter, slot):
             text = open(os.path.join(ROOT, f[0]), encoding="utf-8", errors="replace").read()
             fn = generate.extract_fn(text, scripts[0]["game"])
             source = fn[:12000] if fn else None
+    # Each article the move spawns, and whether "clone them from their sources" would carry it.
+    arts = []
+    for a in m.get("articles") or []:
+        ap = generate.article_plan(fighter, a)
+        arts.append({"art": ap.get("art") or a.split("_ARTICLE_")[-1].lower(),
+                     "ok": bool(ap.get("ok") or ap.get("ok_but_files")), "fetch": bool(ap.get("ok_but_files") and not ap.get("ok")),
+                     "donor_params": bool(ap.get("donor_params")), "why": ap.get("why")})
     return {"fighter": fighter, "slot": slot, "summary": m, "motions": scripts, "hitboxes": boxes,
-            "effects": effects, "sounds": sounds, "source": source}
+            "effects": effects, "sounds": sounds, "source": source, "articles": arts}
 
 
 # ---- presets: the two characters this project already built, as specs ---------------------------
@@ -384,9 +391,11 @@ class Handler(BaseHTTPRequestHandler):
                 need = needs.analyse(src, slot, smove)
                 if not need:
                     return self.send(200, {"klass": smove.get("klass")})
-                plan = needs.native_plan(src, slot, host, need)
+                # With cloning on, so the readout says whether a move whose objects are the move fits.
+                plan = needs.native_plan(src, slot, host, need, clone_articles=True)
                 clash = needs.collisions(host, {slot: (src, need)})
                 return self.send(200, {"klass": 3, "need": need, "plan": {k: plan[k] for k in ("problems",)},
+                                       "clone": len(plan.get("clone", [])),
                                        "lines": len(plan["lines"]), "blank": len(plan["blank"]), "params": len(plan["params"]),
                                        "collisions": [list(c) for c in clash]})
             m = re.match(r"^/api/pose/([a-z0-9_]+)/([a-z0-9_]+)$", path)
