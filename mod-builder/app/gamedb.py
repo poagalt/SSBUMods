@@ -40,7 +40,7 @@ SSBH = os.path.join(ROOT, "vendor", "ssbh_lib", "ssbh_data_json.exe")
 SCALES = os.path.join(ROOT, "tools", "scales.tsv")
 ARCMAP = os.path.join(ROOT, "work", "acquire", "arc-paths.txt")
 STATUS_ROOT = os.path.join(ROOT, "vendor", "ssbu-status-all", "ghidra_scripts")
-VERSION = 6
+VERSION = 7
 
 # THE CLASS-3 TEST IS ONE `ls` (handbook/porting-a-move.md): a move whose source has its own
 # status/<Status>/ directory is a status machine, not a script. Which directories belong to a slot,
@@ -318,9 +318,12 @@ def build():
             "index": scales.get(f, {}).get("index"),
             "costumes": costumes.get(f, []),
             "bones": bones,
-            "host": "refused" if f in catalog.REFUSED_HOST else "caveat" if f in catalog.CAVEAT_HOST else "ok",
-            "host_note": catalog.REFUSED_HOST.get(f) or catalog.CAVEAT_HOST.get(f),
-            "source": "refused" if f in catalog.REFUSED_SOURCE else "ok",
+            # A kind with no roster name (the Mii enemies, ptrainer_low, element) is engine machinery,
+            # not a fighter: refused in both roles.
+            "host": "refused" if f in catalog.REFUSED_HOST or f not in catalog.FIGHTERS else "caveat" if f in catalog.CAVEAT_HOST else "ok",
+            "host_note": catalog.REFUSED_HOST.get(f) or catalog.CAVEAT_HOST.get(f) or
+                         (None if f in catalog.FIGHTERS else "not a roster fighter (an engine pseudo-kind)"),
+            "source": "refused" if f in catalog.REFUSED_SOURCE or f not in catalog.FIGHTERS else "ok",
             "has_stats": f in stats["rows"],
         })
     data = {

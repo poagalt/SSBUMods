@@ -466,8 +466,12 @@ function tabMoves() {
     h("button", { onclick: () => edit((x) => { x.moves = {}; }) }, "Reset all to host"),
     h("button", { onclick: randomize, title: "Fill every slot with a random class-2 move" }, "Surprise me"),
     h("span", { class: "spacer" }),
+    h("div", { class: "row", style: { gap: "0" } },
+      ["cards", "table"].map((v) => h("button", { class: "small" + (S.ui.moveView === v || (!S.ui.moveView && v === "cards") ? " primary" : ""),
+        onclick: () => { S.ui.moveView = v; renderTab(); } }, v === "cards" ? "Cards" : "Table"))),
     h("select", { onchange: (e) => { S.ui.moveFilter = e.target.value; renderTab(); } },
       [["all", "Show all slots"], ["ported", "Ported only"], ["host", "Host's only"], ["warn", "With notes"]].map(([v, l]) => h("option", { value: v, selected: S.ui.moveFilter === v }, l)))));
+  if (S.ui.moveView === "table") { wrap.appendChild(movesTable()); return wrap; }
   for (const group of S.db.slot_groups) {
     const slots = S.db.slots.filter((x) => x.group === group);
     const grid = h("div", { class: "slot-grid" });
@@ -505,6 +509,39 @@ function tabMoves() {
     h("p", { class: "muted" }, h("span", { class: "klass k2" }, "CLASS 2"), " the source's scripts and its own animation, generated: frame data, hitboxes and timing are the source's (ADR 0003). ",
       h("span", { class: "klass k3" }, "CLASS 3"), " the move has its own status machine (most specials). The builder does not generate those: the host keeps its own, and the report says so. Rat of Doom's four specials were transcribed by hand for this reason.")));
   return wrap;
+}
+function movesTable() {
+  const c = S.cur;
+  const sort = S.ui.moveSort || { key: "order", asc: true };
+  const rows = S.db.slots.map((slot, i) => {
+    const src = (c.moves || {})[slot.id];
+    const ported = src && src !== c.host;
+    const m = moveOf(ported ? src : c.host, slot.id), hm = moveOf(c.host, slot.id);
+    return { i, slot, src: ported ? src : c.host, ported, m, hm, warns: slotWarnings(slot.id) };
+  }).filter((r) => S.ui.moveFilter === "ported" ? r.ported : S.ui.moveFilter === "host" ? !r.ported : S.ui.moveFilter === "warn" ? r.warns.length : true);
+  const val = { order: (r) => r.i, slot: (r) => r.slot.label, source: (r) => fname(r.src), start: (r) => r.m ? r.m.first_active : null,
+    faf: (r) => r.m ? r.m.faf : null, dmg: (r) => r.m ? r.m.max_damage : null, boxes: (r) => r.m ? r.m.hitboxes : null, klass: (r) => r.m ? r.m.klass : null };
+  rows.sort((a, b) => {
+    const x = val[sort.key](a), y = val[sort.key](b);
+    const r = typeof x === "string" ? x.localeCompare(y) : ((x ?? Infinity) - (y ?? Infinity));
+    return sort.asc ? r : -r;
+  });
+  const cols = [["slot", "Slot"], ["source", "Source"], ["start", "Startup"], ["faf", "FAF"], ["dmg", "Damage"], ["boxes", "Boxes"], ["klass", "Class"], ["order", "Notes"]];
+  const delta = (v, hv, lower) => (typeof v !== "number" || typeof hv !== "number" || v === hv) ? null :
+    h("span", { style: { color: (lower ? v < hv : v > hv) ? "var(--good)" : "var(--bad)", fontSize: "11px", marginLeft: "4px" } }, (v > hv ? "+" : "") + fmt(v - hv, 1));
+  const t = h("table", { class: "data" });
+  t.appendChild(h("thead", {}, h("tr", {}, cols.map(([k, l]) => h("th", { class: sort.key === k ? "sorted" + (sort.asc ? " asc" : "") : "",
+    onclick: () => { S.ui.moveSort = { key: k, asc: sort.key === k ? !sort.asc : true }; renderTab(); } }, l)))));
+  t.appendChild(h("tbody", {}, rows.map((r) => h("tr", { style: { cursor: "pointer" }, onclick: () => openBrowser(r.slot.id) },
+    h("td", {}, r.slot.label, h("div", { class: "faint", style: { fontSize: "11px" } }, r.slot.group)),
+    h("td", {}, h("div", { class: "row" }, avatar(r.src, "s"), fname(r.src), r.ported ? null : h("span", { class: "badge" }, "host"))),
+    h("td", { class: "num" }, r.m ? fmt(r.m.first_active) : "–", r.ported && r.m && r.hm ? delta(r.m.first_active, r.hm.first_active, true) : null),
+    h("td", { class: "num" }, r.m ? fmt(r.m.faf) : "–", r.ported && r.m && r.hm ? delta(r.m.faf, r.hm.faf, true) : null),
+    h("td", { class: "num" }, r.m ? fmt(r.m.max_damage, 1) : "–", r.ported && r.m && r.hm ? delta(r.m.max_damage, r.hm.max_damage, false) : null),
+    h("td", { class: "num" }, r.m ? r.m.hitboxes : "–"),
+    h("td", {}, r.m ? h("span", { class: "klass " + (!r.ported ? "kh" : r.m.klass === 3 ? "k3" : "k2") }, r.ported ? r.m.klass : "host") : null),
+    h("td", { style: { fontSize: "12px" } }, r.warns.map((w) => h("div", { class: "faint" }, "• " + w)))))));
+  return h("div", { class: "panel", style: { padding: "4px 8px" } }, t);
 }
 function slotWarnings(slotId) {
   const c = S.cur, src = (c.moves || {})[slotId];
