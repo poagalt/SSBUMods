@@ -6,7 +6,8 @@ pub enum V {
     F(f32),
     I(i32),
     B(bool),
-    H(u64),
+    /// An enum: the prc names it with a hash, the row stores the game's 4-byte integer.
+    E(i32),
 }
 
 /// Rat of Doom's fighter_param row, from pikachu-moveset/stats/fighter_param.prcxml.
@@ -35,7 +36,7 @@ pub const RAT_FIELDS: &[(u64, V, &str)] = &[
     (0xe1a7373c0, V::B(true), "attack100_type"),
     (0x150ad6505a, V::I(4), "attack_100_enable_cnt"),
     (0x189aea226c, V::I(10), "attack_100_rebound_count"),
-    (0x11aa00608a, V::H(0x16fda3099e), "attack_combo_type"),
+    (0x11aa00608a, V::E(1), "attack_combo_type"),
     (0x1a4bd4f964, V::F(13.0), "landing_attack_air_frame_n"),
     (0x1a450f7156, V::F(10.0), "landing_attack_air_frame_f"),
     (0x1a4262b54f, V::F(8.0), "landing_attack_air_frame_b"),

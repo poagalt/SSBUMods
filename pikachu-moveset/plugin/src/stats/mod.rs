@@ -203,27 +203,55 @@ unsafe fn shared(kind: i32) -> Option<(*mut usize, usize)> {
     Some((holder, row as usize))
 }
 
-unsafe fn field(row: *mut u8, hash: u64) -> Option<*mut u8> {
+/// The row accessor classes get_entry_in_fighter_param_kind_struct hands back, by the vtable it
+/// returns (main offsets): what a field is stored as, and so how many bytes a write may touch.
+const ACCESSOR_FLOAT: usize = 0x4f62460;
+const ACCESSOR_INT: usize = 0x4f69490;
+const ACCESSOR_BOOL: usize = 0x4f699e0;
+const ACCESSOR_ENUM: usize = 0x4f8a8f0;
+
+/// A field's address, and the accessor class the game's own lookup says it has.
+unsafe fn field_entry(row: *mut u8, hash: u64) -> Option<(*mut u8, usize)> {
     let get_entry: extern "C" fn(*mut u8, u64) -> Entry = core::mem::transmute(text() + GET_ENTRY);
-    let at = get_entry(row, hash).field;
+    let e = get_entry(row, hash);
+    let at = e.field;
     if (at as usize) < row as usize || at as usize >= row as usize + ROW_SIZE {
         return None;
     }
-    Some(at)
+    Some((at, (e.accessor as usize).wrapping_sub(text())))
+}
+
+unsafe fn field(row: *mut u8, hash: u64) -> Option<*mut u8> {
+    field_entry(row, hash).map(|(at, _)| at)
+}
+
+/// The accessor class a value of this kind must be written through.
+fn accessor_for(value: V) -> usize {
+    match value {
+        V::F(_) => ACCESSOR_FLOAT,
+        V::I(_) => ACCESSOR_INT,
+        V::B(_) => ACCESSOR_BOOL,
+        V::E(_) => ACCESSOR_ENUM,
+    }
 }
 
 /// Writes the split's values into one row, at the addresses the game's own lookup gives.
 unsafe fn write_row(row: *mut u8, fields: &[(u64, V, &str)]) -> Result<usize, String> {
     let mut n = 0;
     for &(hash, value, name) in fields {
-        let Some(at) = field(row, hash) else {
+        let Some((at, accessor)) = field_entry(row, hash) else {
             return Err(format!("{name} is not in the row"));
         };
+        // A WRITE IS ONLY AS WIDE AS THE FIELD THE GAME SAYS IT IS. See tools/gen-stats.py's
+        // enum_value: an 8-byte write into a 4-byte enum crashed the game on an aerial jump.
+        if accessor != accessor_for(value) {
+            return Err(format!("{name} is stored as accessor {accessor:#x}, not the {:#x} its value needs; nothing written for it",
+                               accessor_for(value)));
+        }
         match value {
             V::F(v) => *(at as *mut f32) = v,
-            V::I(v) => *(at as *mut i32) = v,
+            V::I(v) | V::E(v) => *(at as *mut i32) = v,
             V::B(v) => *at = v as u8,
-            V::H(v) => *(at as *mut u64) = v,
         }
         n += 1;
     }
@@ -237,7 +265,7 @@ unsafe fn holds(row: *mut u8, fields: &[(u64, V, &str)]) -> bool {
             V::F(v) => *(at as *const f32) == v,
             V::I(v) => *(at as *const i32) == v,
             V::B(v) => (*at != 0) == v,
-            V::H(v) => *(at as *const u64) == v,
+            V::E(v) => *(at as *const i32) == v,
         },
         None => false,
     })
@@ -465,7 +493,7 @@ pub fn motion(key: u64) -> Option<f32> {
         V::F(f) => *f,
         V::I(i) => *i as f32,
         V::B(b) => *b as u8 as f32,
-        V::H(_) => 0.0,
+        V::E(e) => *e as f32,
     })
 }
 

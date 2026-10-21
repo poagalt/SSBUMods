@@ -89,6 +89,25 @@ def from_prcx(path, row):
     return out
 
 
+def enum_value(v):
+    """An enum-typed field's integer, from the game's own constant of the same name.
+
+    THE ROW STORES AN ENUM AS A 4-BYTE INTEGER, NOT THE HASH THE PRC SPELLS IT WITH (2026-10-21).
+    attack_combo_type is `fighter_combo_type_hit` in the prc, and its row accessor (main vtable
+    0x4f8a8f0) reads and writes 32 bits. Writing the 8-byte hash there put garbage in it and its
+    top half into the next field, the aerial type: a Rat of Doom's aerial jump went into the FLY
+    status, which reads fly_data a Pikachu does not have, and the game crashed. The game's parser
+    converts the name; this does the same, through the lua constant of the same name."""
+    name = v.strip().upper()
+    r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "ssbu.py"), "const", name],
+                       capture_output=True, text=True)
+    for line in r.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) >= 2 and parts[1] == name:
+            return int(parts[0], 16)
+    die("no game constant %s for the enum value %r" % (name, v))
+
+
 def rust_value(t, v):
     if t == "float":
         return "V::F(%s)" % repr(float(v))
@@ -97,7 +116,7 @@ def rust_value(t, v):
     if t == "bool":
         return "V::B(%s)" % ("true" if v.lower() == "true" else "false")
     if t == "hash40":
-        return "V::H(%#x)" % h40(v)
+        return "V::E(%d)" % enum_value(v)
     die("no Rust form for type %s" % t)
 
 
@@ -121,7 +140,8 @@ text = [
     "    F(f32),",
     "    I(i32),",
     "    B(bool),",
-    "    H(u64),",
+    "    /// An enum: the prc names it with a hash, the row stores the game's 4-byte integer.",
+    "    E(i32),",
     "}",
     "",
 ]
