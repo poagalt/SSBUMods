@@ -45,6 +45,11 @@
 //!   smashline runs its own scripts in, where frame() and wait() work. The dumped port stays as the
 //!   fallback for a script whose bones the host lacks, or when the module is not loaded.
 //!
+//! * THE INSTANCE WORK. Each fighter's instance-work arrays end at its own *_TERM, so a source slot
+//!   past the host's end has no room on the host. Those slots (SHIM_* in the table: only ones no
+//!   other status of the source touches, mod-builder/app/needs.py) live in a side table per player
+//!   instead, behind every WorkModule accessor, cleared at each start.
+//!
 //! * THE FALLBACK. If the source module has not loaded, a line runs the host's own function for that
 //!   status instead (smashline::original_status): the host's move, not a broken one.
 use std::alloc::{alloc_zeroed, Layout};
@@ -259,6 +264,7 @@ pub unsafe fn base(source: usize) -> u64 {
 /// screen, never in play (the game thread does not touch the card mid-match: the whip lag) -- so a
 /// test that goes wrong still says whether the source module loaded, where, and how fast.
 pub unsafe extern "C" fn on_start(_fighter: &mut L2CFighterCommon) {
+    clear_side(_fighter);
     let mut line = String::new();
     for (i, s) in SOURCES.iter().enumerate() {
         s.base.store(0, Ordering::Release);
@@ -376,9 +382,152 @@ unsafe fn remove_exist(boma: *mut BattleObjectModuleAccessor, article: i32, targ
     original!()(boma, article, target)
 }
 
+// ---- instance work past the host's arrays ------------------------------------------------------
+
+static mut SIDE_INT: [[i64; 32]; 8] = [[0; 32]; 8];
+static mut SIDE_FLOAT: [[f32; 32]; 8] = [[0.0; 32]; 8];
+static mut SIDE_FLAG: [[bool; 32]; 8] = [[false; 32]; 8];
+
+/// The side slot for a shimmed id on this character, or None (the real array answers).
+unsafe fn side(boma: *mut BattleObjectModuleAccessor, ids: &[i32], id: i32) -> Option<(usize, usize)> {
+    let i = ids.iter().position(|x| *x == id)?;
+    if i >= 32 || !ours(boma) {
+        return None;
+    }
+    let entry = WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_ENTRY_ID);
+    if !(0..8).contains(&entry) {
+        return None;
+    }
+    Some((entry as usize, i))
+}
+
+unsafe fn clear_side(fighter: &mut L2CFighterCommon) {
+    let entry = WorkModule::get_int(fighter.module_accessor, *FIGHTER_INSTANCE_WORK_ID_INT_ENTRY_ID);
+    if (0..8).contains(&entry) {
+        SIDE_INT[entry as usize] = [0; 32];
+        SIDE_FLOAT[entry as usize] = [0.0; 32];
+        SIDE_FLAG[entry as usize] = [false; 32];
+    }
+}
+
+macro_rules! int_op {
+    ($name:ident, $f:path, ($($arg:ident: $ty:ty),*), |$slot:ident| $body:expr) => {
+        #[skyline::hook(replace = $f)]
+        unsafe fn $name(boma: *mut BattleObjectModuleAccessor, $($arg: $ty,)* id: i32) {
+            if let Some((e, i)) = side(boma, SHIM_INT, id) {
+                let $slot = &mut SIDE_INT[e][i];
+                $body;
+                return;
+            }
+            original!()(boma, $($arg,)* id)
+        }
+    };
+}
+
+#[skyline::hook(replace = WorkModule::get_int)]
+unsafe fn get_int(boma: *mut BattleObjectModuleAccessor, id: i32) -> i32 {
+    if let Some((e, i)) = side(boma, SHIM_INT, id) {
+        return SIDE_INT[e][i] as i32;
+    }
+    original!()(boma, id)
+}
+
+#[skyline::hook(replace = WorkModule::get_int64)]
+unsafe fn get_int64(boma: *mut BattleObjectModuleAccessor, id: i32) -> u64 {
+    if let Some((e, i)) = side(boma, SHIM_INT, id) {
+        return SIDE_INT[e][i] as u64;
+    }
+    original!()(boma, id)
+}
+
+#[skyline::hook(replace = WorkModule::count_down_int)]
+unsafe fn count_down_int(boma: *mut BattleObjectModuleAccessor, floor: i32, id: i32) -> bool {
+    if let Some((e, i)) = side(boma, SHIM_INT, id) {
+        let s = &mut SIDE_INT[e][i];
+        if *s > floor as i64 {
+            *s -= 1;
+        }
+        return *s <= floor as i64;
+    }
+    original!()(boma, floor, id)
+}
+
+int_op!(set_int, WorkModule::set_int, (v: i32), |s| *s = v as i64);
+int_op!(set_int64, WorkModule::set_int64, (v: u64), |s| *s = v as i64);
+int_op!(add_int, WorkModule::add_int, (v: i32), |s| *s += v as i64);
+int_op!(sub_int, WorkModule::sub_int, (v: i32), |s| *s -= v as i64);
+int_op!(mul_int, WorkModule::mul_int, (v: i32), |s| *s *= v as i64);
+int_op!(div_int, WorkModule::div_int, (v: i32), |s| if v != 0 { *s /= v as i64 });
+int_op!(inc_int, WorkModule::inc_int, (), |s| *s += 1);
+int_op!(dec_int, WorkModule::dec_int, (), |s| *s -= 1);
+
+macro_rules! float_op {
+    ($name:ident, $f:path, ($($arg:ident: $ty:ty),*), |$slot:ident| $body:expr) => {
+        #[skyline::hook(replace = $f)]
+        unsafe fn $name(boma: *mut BattleObjectModuleAccessor, $($arg: $ty,)* id: i32) {
+            if let Some((e, i)) = side(boma, SHIM_FLOAT, id) {
+                let $slot = &mut SIDE_FLOAT[e][i];
+                $body;
+                return;
+            }
+            original!()(boma, $($arg,)* id)
+        }
+    };
+}
+
+#[skyline::hook(replace = WorkModule::get_float)]
+unsafe fn get_float(boma: *mut BattleObjectModuleAccessor, id: i32) -> f32 {
+    if let Some((e, i)) = side(boma, SHIM_FLOAT, id) {
+        return SIDE_FLOAT[e][i];
+    }
+    original!()(boma, id)
+}
+
+float_op!(set_float, WorkModule::set_float, (v: f32), |s| *s = v);
+float_op!(add_float, WorkModule::add_float, (v: f32), |s| *s += v);
+float_op!(sub_float, WorkModule::sub_float, (v: f32), |s| *s -= v);
+float_op!(mul_float, WorkModule::mul_float, (v: f32), |s| *s *= v);
+float_op!(div_float, WorkModule::div_float, (v: f32), |s| if v != 0.0 { *s /= v });
+
+#[skyline::hook(replace = WorkModule::is_flag)]
+unsafe fn is_flag(boma: *mut BattleObjectModuleAccessor, id: i32) -> bool {
+    if let Some((e, i)) = side(boma, SHIM_FLAG, id) {
+        return SIDE_FLAG[e][i];
+    }
+    original!()(boma, id)
+}
+
+macro_rules! flag_op {
+    ($name:ident, $f:path, ($($arg:ident: $ty:ty),*), |$slot:ident| $body:expr) => {
+        #[skyline::hook(replace = $f)]
+        unsafe fn $name(boma: *mut BattleObjectModuleAccessor, $($arg: $ty,)* id: i32) {
+            if let Some((e, i)) = side(boma, SHIM_FLAG, id) {
+                let $slot = &mut SIDE_FLAG[e][i];
+                $body;
+                return;
+            }
+            original!()(boma, $($arg,)* id)
+        }
+    };
+}
+
+flag_op!(on_flag, WorkModule::on_flag, (), |s| *s = true);
+flag_op!(off_flag, WorkModule::off_flag, (), |s| *s = false);
+flag_op!(turn_off_flag, WorkModule::turn_off_flag, (), |s| *s = false);
+flag_op!(set_flag, WorkModule::set_flag, (v: bool), |s| *s = v);
+
 pub fn install() {
     if !PARAMS.is_empty() {
         skyline::install_hooks!(get_param_int, get_param_float);
     }
     skyline::install_hooks!(generate_article, generate_article_enable, is_exist, remove_exist);
+    if !SHIM_INT.is_empty() {
+        skyline::install_hooks!(get_int, get_int64, count_down_int, set_int, set_int64, add_int, sub_int, mul_int, div_int, inc_int, dec_int);
+    }
+    if !SHIM_FLOAT.is_empty() {
+        skyline::install_hooks!(get_float, set_float, add_float, sub_float, mul_float, div_float);
+    }
+    if !SHIM_FLAG.is_empty() {
+        skyline::install_hooks!(is_flag, on_flag, off_flag, turn_off_flag, set_flag);
+    }
 }

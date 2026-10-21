@@ -1339,6 +1339,11 @@ def generate(spec, db=None, progress=None):
                  'pub const LOG_PATH: &str = "sd:/ultimate/mod-builder/%s-native.log";' % crate,
                  "pub static SOURCES: [Source; %d] = [%s];" % (len(sources), ", ".join(
                      'Source { name: "%s", base: AtomicU64::new(0) }' % x for x in sources)),
+                 "/// Instance-work ids past the host's arrays, kept in native.rs's side table: %s" % (", ".join(
+                     w for p in native_ports for _k, _v, w in p.get("shim", [])) or "none"),
+                 "pub static SHIM_INT: &[i32] = &[%s];" % ", ".join("0x%x" % v for p in native_ports for k, v, _w in p.get("shim", []) if k in ("INT", "INT64")),
+                 "pub static SHIM_FLOAT: &[i32] = &[%s];" % ", ".join("0x%x" % v for p in native_ports for k, v, _w in p.get("shim", []) if k == "FLOAT"),
+                 "pub static SHIM_FLAG: &[i32] = &[%s];" % ", ".join("0x%x" % v for p in native_ports for k, v, _w in p.get("shim", []) if k == "FLAG"),
                  "/// The status kinds that run a source's code here: the article guard acts inside them.",
                  "pub static NATIVE_KINDS: &[i32] = &[%s];" % ", ".join("0x%x" % k for k in sorted({k for p in native_ports for k in p["kinds"]})),
                  "/// Not spawned (cosmetic: no hitbox in any script): %s" % (", ".join(

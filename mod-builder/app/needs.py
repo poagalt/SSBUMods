@@ -130,6 +130,7 @@ def analyse(fighter, slot, smove):
     sdir = os.path.join(STATUS_ROOT, "lua2cpp_%s.nro" % fighter, fighter, fighter, "status")
     smap = status_map(fighter)
     statuses, text = [], []
+    own_dirs = set(smove.get("statuses", []))
     for st in smove.get("statuses", []):
         d = os.path.join(sdir, st)
         if not os.path.isdir(d):
@@ -149,6 +150,18 @@ def analyse(fighter, slot, smove):
     transitions = sorted(t for t in set(re.findall(r"(?<![A-Za-z0-9])(FIGHTER_[A-Z0-9]+_STATUS_KIND_[A-Z0-9_]+)", c)) if not t.endswith("_NUM"))
     missing_targets = [t for t in transitions if t not in own_kinds]
     work = sorted(set(re.findall(r"(?<![A-Za-z0-9])(FIGHTER_[A-Z0-9]+_INSTANCE_WORK_ID_[A-Z0-9_]+)", c)))
+    # Which of those the fighter's OTHER statuses also touch: a flag the move sets and its landing
+    # resets (Fox's reflector, reset in Landing and CliffCatch) needs that status too.
+    work_outside = {}
+    if work and os.path.isdir(sdir):
+        for other in os.listdir(sdir):
+            od = os.path.join(sdir, other)
+            if other in own_dirs or not os.path.isdir(od):
+                continue
+            t = "\n".join(open(os.path.join(od, x), encoding="utf-8", errors="replace").read() for x in os.listdir(od) if x.endswith(".c"))
+            for w in work:
+                if re.search(r"(?<![A-Za-z0-9])%s\b" % w, t):
+                    work_outside.setdefault(w, []).append(other)
     # The status code's articles and the game scripts' (Duck Hunt's can is spawned by its ACMD).
     articles = sorted(set(re.findall(r"(?<![A-Za-z0-9])(FIGHTER_[A-Z0-9]+_GENERATE_ARTICLE_[A-Z0-9_]+)", c)) | set(smove.get("articles") or []))
     # A COSMETIC article -- one whose agent has no hitbox in any script (Mario's Cappy has no scripts
@@ -184,8 +197,22 @@ def analyse(fighter, slot, smove):
     if missing_targets:
         reasons.append("changes to statuses outside this move (%s)" % ", ".join(t.split("_STATUS_KIND_")[-1].lower() for t in missing_targets[:4]))
     return {"tier": tier, "reasons": reasons, "statuses": statuses, "transitions": transitions,
-            "missing_targets": missing_targets, "instance_work": work, "articles": articles, "article_detail": detail,
+            "missing_targets": missing_targets, "instance_work": work, "work_outside": work_outside,
+            "articles": articles, "article_detail": detail,
             "specializer": specializer, "victim": victim, "params": params[:60]}
+
+
+def host_work(host, kind):
+    """{value: name} of the host's own instance-work ids of one kind (INT, FLOAT, FLAG, INT64)."""
+    prefix = "FIGHTER_%s_INSTANCE_WORK_ID_%s_" % (host.upper(), kind)
+    return {v: n for n, v in consts().items() if n.startswith(prefix) and not n.endswith(("_TERM", "_START", "_NUM"))}
+
+
+def work_term(host, kind):
+    """Where the host's instance-work array of a kind ends: its own *_TERM, else the common one."""
+    c = consts()
+    k = "INT" if kind == "INT64" else kind
+    return c.get("FIGHTER_%s_INSTANCE_WORK_ID_%s_TERM" % (host.upper(), k), c.get("FIGHTER_INSTANCE_WORK_ID_%s_TERM" % k, 0))
 
 
 def article_detail(fighter, const):
@@ -257,9 +284,30 @@ def native_plan(src, slot, host, need):
     if need.get("tier") != "self-contained":
         plan["problems"].append("%s: %s" % (need.get("tier"), "; ".join(need.get("reasons") or [])))
         return plan
-    if need.get("instance_work"):
-        plan["problems"].append("uses %s's own instance work (%s): not supported yet" % (
-            src, ", ".join(w.split("_INSTANCE_WORK_ID_")[-1].lower() for w in need["instance_work"][:4])))
+    # INSTANCE WORK, slot by slot (mod-builder/ANY-MOVE.md, stage 2). Past the end of the host's
+    # array: a side table (templates/native.rs, "the instance work"). Inside it and unused by the
+    # host: the host's own slot, which nothing else touches. Used by the host for its own meaning,
+    # or by the source's other statuses (a reset on landing): refused for now.
+    c = consts()
+    plan["shim"] = []
+    for w in need.get("instance_work", []):
+        m = re.match(r"^FIGHTER_[A-Z0-9]+_INSTANCE_WORK_ID_(INT64|INT|FLOAT|FLAG)_", w)
+        v = c.get(w)
+        if not m or v is None:
+            plan["problems"].append("instance work %s has no value" % w)
+            continue
+        kind = m.group(1)
+        if w in need.get("work_outside", {}):
+            plan["problems"].append("its %s is also used by %s's %s" % (
+                w.split("_INSTANCE_WORK_ID_")[-1].lower(), src, ", ".join(need["work_outside"][w][:3])))
+            continue
+        hostmine = host_work(host, kind)
+        if v in hostmine:
+            plan["problems"].append("its %s is %s's own %s" % (
+                w.split("_INSTANCE_WORK_ID_")[-1].lower(), host, hostmine[v].split("_INSTANCE_WORK_ID_")[-1].lower()))
+            continue
+        if v >= work_term(host, kind):
+            plan["shim"].append((kind, v, w))
     if need.get("missing_targets"):
         plan["problems"].append("changes to statuses outside this move (%s)" % ", ".join(
             t.split("_STATUS_KIND_")[-1].lower() for t in need["missing_targets"][:4]))
