@@ -303,6 +303,90 @@ def native_plan(src, slot, host, need):
     return plan
 
 
+DISASM = os.path.join(ROOT, "tools", "disasm", "target", "release", "disasm.exe")
+NRO_DIR = os.path.join(ROOT, "work", "arc-nro", "prebuilt", "nro", "release")
+ACMD_CACHE = os.path.join(ROOT, "work", "builder", "acmdmap")
+
+
+def elf_functions(fighter, pattern):
+    """[(name, address, size)] of the annotated ELF's symbols (work/rea/lua2cpp_<f>.elf) matching."""
+    import struct
+    path = os.path.join(REA, "lua2cpp_%s.elf" % fighter)
+    if not os.path.isfile(path):
+        return []
+    data = open(path, "rb").read()
+    shoff, = struct.unpack_from("<Q", data, 0x28)
+    shentsize, shnum, _ = struct.unpack_from("<HHH", data, 0x3A)
+    secs = [struct.unpack_from("<IIQQQQIIQQ", data, shoff + i * shentsize) for i in range(shnum)]
+    out = []
+    for name, typ, flags, addr, offset, size, link, info, align, entsize in secs:
+        if typ not in (2, 11):
+            continue
+        strtab = secs[link]
+        for j in range(size // 24):
+            st_name, st_info, _o, _sh, value, sz = struct.unpack_from("<IBBHQQ", data, offset + j * 24)
+            start = strtab[4] + st_name
+            sym = data[start:data.index(b"\0", start)].decode("utf-8", "replace")
+            if sym and re.search(pattern, sym) and st_info & 0xF == 2:
+                out.append((sym, value, sz))
+    return out
+
+
+@functools.lru_cache(maxsize=None)
+def acmd_map(fighter):
+    """{(category, script hash): address} of the scripts the fighter's own module registers.
+
+    Read from the module's create_agent_fighter_animcmd_<category>_<f> functions the way
+    `disasm --statusmap` reads status registrations: each script is `adrp x1 / add x1` (the
+    function), `mov x2 / movk x2, lsl 16 / movk x2, lsl 32` (its hash40), then a call to
+    L2CAgent::sv_set_function_hash. A hash registered at two addresses (a weapon agent's script of
+    the same name) is left out: which one is meant is not known. Cached in work/builder/acmdmap."""
+    import json
+    import subprocess
+    cache = os.path.join(ACMD_CACHE, fighter + ".json")
+    if os.path.isfile(cache):
+        try:
+            return {(c, int(h, 16)): a for c, h, a in json.load(open(cache, encoding="utf-8"))}
+        except (OSError, ValueError):
+            pass
+    nro = os.path.join(NRO_DIR, "lua2cpp_%s.nro" % fighter)
+    if not (os.path.isfile(nro) and os.path.isfile(DISASM)):
+        return {}
+    seen = {}
+    for cat in ("game", "effect", "sound", "expression"):
+        for sym, addr, size in elf_functions(fighter, r"create_agent_fighter_animcmd_%s_%s\b|create_agent_fighter_animcmd_%s_%sE" % (cat, fighter, cat, fighter)):
+            r = subprocess.run([DISASM, nro, "0x%x" % addr, str(size // 4 + 1)], capture_output=True, text=True, errors="replace")
+            x1 = x2 = None
+            for line in r.stdout.splitlines():
+                m = re.match(r"^0x([0-9a-f]+)\s+[0-9a-f]{8}\s+(.*)$", line)
+                if not m:
+                    continue
+                pc, ins = int(m.group(1), 16), m.group(2)
+                a = re.match(r"adrp x1, \$([+-]0x[0-9a-f]+)", ins)
+                if a:
+                    x1 = (pc & ~0xFFF) + int(a.group(1), 16)
+                    continue
+                a = re.match(r"add x1, x1, #(0x[0-9a-f]+)", ins)
+                if a and x1 is not None:
+                    x1 += int(a.group(1), 16)
+                    continue
+                a = re.match(r"mov x2, #(0x[0-9a-f]+)$", ins)
+                if a:
+                    x2 = int(a.group(1), 16)
+                    continue
+                a = re.match(r"movk x2, #(0x[0-9a-f]+), lsl #(16|32)", ins)
+                if a and x2 is not None:
+                    x2 |= int(a.group(1), 16) << int(a.group(2))
+                    continue
+                if "sv_set_function_hash" in ins and x1 is not None and x2 is not None:
+                    seen.setdefault((cat, x2), set()).add(x1)
+                    x1 = x2 = None
+    out = {k: next(iter(v)) for k, v in seen.items() if len(v) == 1}
+    os.makedirs(ACMD_CACHE, exist_ok=True)
+    json.dump([[c, "0x%x" % h, a] for (c, h), a in sorted(out.items())], open(cache, "w", encoding="utf-8"))
+    return out
+
+
 @functools.lru_cache(maxsize=1)
 def gamedb_labels():
     import generate

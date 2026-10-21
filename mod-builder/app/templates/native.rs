@@ -34,6 +34,17 @@
 //!   no-op. needs.py admits only moves whose articles are cosmetic (no hitbox in any script);
 //!   a move whose article is the move waits for cloning (mod-builder/ANY-MOVE.md, stage 4).
 //!
+//! * THE SCRIPTS. A native move's game/effect/sound/expression scripts are the source's own compiled
+//!   ones too, out of the same module (needs.acmd_map reads where each is registered). The dumped
+//!   text the builder otherwise ports cannot be trusted for structure: Mario's dumped up-B puts its
+//!   frame-3 hits and its SA_SET(AIR) under the 30% CAPPY flag, and Fox, running Mario's status
+//!   code with that script, stayed on the ground after one hit most of the time it was grounded
+//!   (Ultimate Frame Data: those hits are every up-B's, frames 3-6). The compiled script has no such
+//!   error. Each registered script is a wrapper `fn(agent, variadic)` that, given a variadic with no
+//!   format, calls the body with the agent: so it is called that way, inside the script context
+//!   smashline runs its own scripts in, where frame() and wait() work. The dumped port stays as the
+//!   fallback for a script whose bones the host lacks, or when the module is not loaded.
+//!
 //! * THE FALLBACK. If the source module has not loaded, a line runs the host's own function for that
 //!   status instead (smashline::original_status): the host's move, not a broken one.
 use std::alloc::{alloc_zeroed, Layout};
@@ -269,6 +280,20 @@ pub unsafe fn function(source: usize, offset: usize) -> Option<unsafe extern "C"
         return None;
     }
     Some(std::mem::transmute::<usize, unsafe extern "C" fn(&mut L2CFighterCommon) -> L2CValue>(b as usize + offset))
+}
+
+/// The source's compiled script at `offset`, called as the engine calls a registered script, or
+/// false when its module is not loaded (the caller then runs the dumped port).
+pub unsafe fn script(source: usize, offset: usize, agent: &mut smash::lua2cpp::L2CAgentBase) -> bool {
+    let b = base(source);
+    if b == 0 {
+        return false;
+    }
+    let f = std::mem::transmute::<usize, unsafe extern "C" fn(&mut smash::lua2cpp::L2CAgentBase, *mut u64)>(b as usize + offset);
+    // lib::utility::Variadic with no format: the wrapper skips its argument push and runs the body.
+    let mut variadic = [0u64; 8];
+    f(agent, variadic.as_mut_ptr());
+    true
 }
 
 /// A line the source's status does not have.

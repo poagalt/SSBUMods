@@ -338,6 +338,23 @@ def foreign(line, host, keep=()):
     return False
 
 
+def native_script(src, name, host_bones, sq):
+    """The offset of the source's own compiled script `name` in its module, or None when the module
+    does not register it or it uses a bone the host lacks (the dumped port re-anchors those)."""
+    cat = name.split("_", 1)[0]
+    addr = needs.acmd_map(src).get((cat, int(hx(name), 16)))
+    if addr is None:
+        return None
+    bones = set()
+    if cat == "game":
+        bones = {b for (b,) in sq.execute("select distinct bone from hitboxes where fighter=? and agent=? and script=?", (src, src, name)) if b}
+    elif cat == "effect":
+        bones = {b for (b,) in sq.execute("select distinct bone from effects where fighter=? and agent=? and script=?", (src, src, name)) if b}
+    if any(b.lower() != "top" and b.lower() not in host_bones for b in bones):
+        return None
+    return addr - needs.NRO_BASE
+
+
 def native_keep(src, need):
     """The constant namespaces a natively ported move's scripts keep: the source's own, and the one
     its statuses are registered under (an echo's are its base's: Lucina's are MARTH_)."""
@@ -1137,7 +1154,7 @@ def generate(spec, db=None, progress=None):
     entries = ml["list"]
 
     fns, installs = [], []
-    native_needs, native_ports = {}, []
+    native_needs, native_ports, native_scripts = {}, [], []
     emitted = set()
     shipped_anims = 0
     ported_slots = 0
@@ -1231,12 +1248,20 @@ def generate(spec, db=None, progress=None):
                 if fn_name in emitted:
                     continue
                 emitted.add(fn_name)
+                # A NATIVE move runs the source's own compiled script (templates/native.rs, "the
+                # scripts"), when the module registers it and the host has every bone it uses; the
+                # dumped port below stays as its fallback.
+                compiled = native_script(src, nm, host_bones, sq) if native else None
                 code = port_script(text, nm, fn_name, cat, host, ratio, host_bones, rep, slot_id, quarantine, opts,
                                    keep=native_keep(src, native_needs[slot_id][1]) if native else ())
                 if code is None:
                     continue
                 fns.append("// ---- %s: %s's %s, on %s ----\n%s" % (label, src, nm, host, code))
-                installs.append('        .%s_acmd("%s", %s, Default)' % (cat, nm, fn_name))
+                if compiled is not None:
+                    native_scripts.append((src, nm, cat, compiled, fn_name))
+                    installs.append('        .%s_acmd("%s", %s, Default)' % (cat, nm, "native_" + fn_name))
+                else:
+                    installs.append('        .%s_acmd("%s", %s, Default)' % (cat, nm, fn_name))
             # The source's own entry -- its flags, timing, scripts and animation -- with the host's
             # blend into it, the one field that belongs to the motion the fighter comes FROM.
             entry = json.loads(json.dumps(sentry))
@@ -1259,6 +1284,10 @@ def generate(spec, db=None, progress=None):
         ported_slots += 1
         if native:
             native_ports.append(native)
+        if native:
+            mine = [x for x in native_scripts if x[4].startswith("%s_%s_" % (slot_id, src))]
+            rep.warn(slot_id, "native: %d of the move's scripts are %s's own compiled ones (%s); hitboxes at %s's own sizes"
+                     % (len(mine), fighters[src]["name"], ", ".join(x[1] for x in mine) or "none", fighters[src]["name"]))
         rep.slot(slot_id, status="ported", label=label, source=src, motions=motions_done, ratio=round(ratio, 4),
                  klass=smove["klass"], overrides=smove.get("overrides", []), native=bool(native),
                  native_lines=len(native["lines"]) if native else 0, native_blank=len(native["blank"]) if native else 0,
@@ -1322,6 +1351,14 @@ def generate(spec, db=None, progress=None):
         table.append("];")
         with open(os.path.join(plugin, "src", "native_table.rs"), "w", encoding="utf-8", newline="\n") as fh:
             fh.write("\n".join(table) + "\n")
+        for src_name, nm, cat, offset, fallback in native_scripts:
+            si = sources.index(src_name)
+            native_fns.append(
+                "// %s's own compiled %s, at +0x%x in lua2cpp_%s.nro; the dumped port is the fallback\n"
+                "unsafe extern \"C\" fn native_%s(agent: &mut L2CAgentBase) {\n"
+                "    if !crate::native::script(%d, 0x%x, agent) {\n"
+                "        %s(agent);\n"
+                "    }\n}\n" % (src_name, nm, offset, src_name, fallback, si, offset, fallback))
         for p in native_ports:
             si = sources.index(p["source"])
             for kind, line, offset in p["lines"]:
@@ -1349,7 +1386,7 @@ def generate(spec, db=None, progress=None):
         fh.write(MOVES_HEADER % {"name": re.sub(r"[\x00-\x1f\x7f]", " ", spec["name"]), "host": host, "first": base, "last": base + n - 1})
         fh.write("\n".join(fns))
         if native_fns:
-            fh.write("\n// ---- native specials: the source's own status functions (src/native.rs) ----\n")
+            fh.write("\n// ---- native specials: the source's own status functions and scripts (src/native.rs) ----\n")
             fh.write("\n".join(native_fns))
         fh.write("\npub fn install() {\n")
         if installs or native_regs:
