@@ -104,6 +104,7 @@ static mut VERIFIED: [bool; 8] = [false; 8];
 static mut READS: [u32; 8] = [0; 8];
 static mut LOST: [u32; 8] = [0; 8];
 static mut OBSERVED: [u8; 8] = [0; 8];
+static mut UNRECOGNISED: [u32; 8] = [0; 8];
 /// Re-check a split fighter's own copy every this many script reads.
 const RECHECK: u32 = 32;
 /// The fields the 2026-10-21 playtest said felt wrong (jump height, initial dash, air drift), and
@@ -151,6 +152,19 @@ unsafe fn who(fighter: *const u8) -> Option<(usize, i32, i32)> {
 
 fn split_index(kind: i32, colour: i32) -> Option<usize> {
     splits().iter().position(|s| s.kind == kind && colour >= 0 && s.costumes.contains(&(colour as usize)))
+}
+
+/// This instance's param record, or null.
+unsafe fn own_record(boma: *mut BattleObjectModuleAccessor) -> *const u8 {
+    let work = *((boma as *const u8).add(0x50) as *const *const u8);
+    if work.is_null() {
+        return core::ptr::null();
+    }
+    let object = *(work.add(0x38) as *const *const u8);
+    if object.is_null() {
+        return core::ptr::null();
+    }
+    *(object.add(8) as *const *const u8)
 }
 
 /// (begin, end) of this instance's own table copy, if its param record exists yet.
@@ -262,13 +276,33 @@ unsafe fn own_table(split: usize, holder: *mut usize, row: usize) -> Option<(usi
 }
 
 /// The instance's own copy, made to hold the split's values. Returns what happened, for the log.
+///
+/// NOTHING IS WRITTEN UNLESS THE COPY IS PROVABLY THIS FIGHTER'S (2026-10-21). The copy is reached
+/// by a chain of pointers (WorkModule -> param object -> record -> table), and the first build that
+/// rewrote it during play crashed on the next jump: the jump's energy setup read a kind whose
+/// vl.prc has no fly_data. A rewrite through a chain that had landed somewhere else would do
+/// exactly that. So the record must name this kind and this row -- record[0] and record[1], which
+/// the init (main 0x77d100) writes -- and the table must be the shared table's exact length.
 unsafe fn write_own(boma: *mut BattleObjectModuleAccessor, split: usize, entry: usize) -> &'static str {
     let s = &splits()[split];
-    let (Some((begin, end)), Some((_, row))) = (own_copy(boma), shared(s.kind)) else {
+    let (Some((begin, end)), Some((holder, row))) = (own_copy(boma), shared(s.kind)) else {
         return "no own copy yet";
     };
-    if (row + 1) * ROW_SIZE > end as usize - begin as usize {
-        return "own copy too short";
+    let record = own_record(boma);
+    let shared_len = *holder.add(2) - *holder.add(1);
+    let ok = !record.is_null()
+        && *(record as *const i32) == s.kind
+        && *(record.add(4) as *const u32) as usize == row
+        && end as usize - begin as usize == shared_len;
+    if !ok {
+        let (k, r) = if record.is_null() { (-1, 0) } else { (*(record as *const i32), *(record.add(4) as *const u32)) };
+        if UNRECOGNISED[entry] < 3 {
+            UNRECOGNISED[entry] += 1;
+            log(format!("{} p{entry}: its param record does not look like its own (record {record:p}: kind {k}, row {r}; \
+                         table {:#x} bytes, shared {shared_len:#x}; want kind {}, row {row}); nothing written",
+                        s.name, end as usize - begin as usize, s.kind));
+        }
+        return "own copy not recognisable";
     }
     let at = begin.add(row * ROW_SIZE);
     if holds(at, s.fields) {
@@ -303,6 +337,7 @@ unsafe fn fighter_setup(fighter: *mut u8, a1: u64, a2: u64, a3: u64, a4: u64, a5
     READS[entry] = 0;
     LOST[entry] = 0;
     OBSERVED[entry] = 0;
+    UNRECOGNISED[entry] = 0;
     let Some(split) = SPLIT_OF[entry] else {
         if kind == *FIGHTER_KIND_PIKACHU || kind == *FIGHTER_KIND_DIDDY {
             log(format!("p{entry} kind {kind} colour {colour}: a vanilla host at setup"));
@@ -395,6 +430,8 @@ pub unsafe fn ensure(boma: *mut BattleObjectModuleAccessor) {
 /// split fighter, with what its own copy holds and what the split wants, so a playtest shows which
 /// value a script actually got.
 pub unsafe fn observe(boma: *mut BattleObjectModuleAccessor, object: u64, key: u64, value: f32) {
+    // A common param arrives as (its name, 0): the first hash is the param, the second the object.
+    let (key, object) = (object, key);
     if object != 0 {
         return;
     }
