@@ -1728,18 +1728,24 @@ def effects_needed(spec, db=None):
 
 
 ARTICLE_AUDIT = os.path.join(ROOT, "work", "builder", "article-audit.json")
-_AUDIT = None
+_AUDIT = (None, None)
 
 
 def article_verdicts():
+    """The donor-param audit's verdicts, re-read whenever the file changes: a re-run audit (the
+    descriptor callbacks were added 2026-10-21) must reach a server that is already running."""
     global _AUDIT
-    if _AUDIT is None:
+    try:
+        mtime = os.path.getmtime(ARTICLE_AUDIT)
+    except OSError:
+        mtime = None
+    if _AUDIT[0] != mtime or _AUDIT[1] is None:
         try:
             a = json.load(open(ARTICLE_AUDIT, encoding="utf-8"))
-            _AUDIT = a["verdicts"] if a.get("controls_ok") else {}
+            _AUDIT = (mtime, a["verdicts"] if a.get("controls_ok") else {})
         except (OSError, ValueError, KeyError):
-            _AUDIT = {}
-    return _AUDIT
+            _AUDIT = (mtime, {})
+    return _AUDIT[1]
 
 
 def article_plan(src, const):

@@ -109,6 +109,12 @@ Each stage is proven on hardware before the next widens the set.
    `ArticleModule` calls. Rat of Doom's article work applies (docs/the-article-path.md): audit each
    weapon's vtable for donor-param reads (`tools/check-article-donor-params.sh`), attach with
    `ArticleModule::have`, one new article per build. That covers 218 normals plus the articles tier.
+   The audit also scans each weapon's descriptor callbacks (`on_init`, `on_fini`) since 2026-10-21.
+   Mii Gunner's forward-air bullet passed the vtable scan and crashed on its first shot, because its
+   `on_init` (main 0xd75440) reads Mii Gunner's entry unguarded. 154 of the 195 audited weapons are
+   clean. The four found by the new scan are all bullets: Mii Gunner's forward-air and rapid-shot
+   bullets, the enemy Mii Gunner's forward-air bullet, and Bayonetta's neutral special bullet.
+   Cloning them needs the donor's FighterParamAccessor2 entry present in the match (open).
 5. **Fighter systems and grabs.** Per fighter: specializer functions answered or emulated, meters
    carried. Grabs need the victim's side (handbook/grabs-and-victims.md) and stay last.
 6. **Mii sources.** Allow their normals (fixed sets); specials by variant.

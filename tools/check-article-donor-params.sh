@@ -140,6 +140,29 @@ def vtable_of(kind):
 
 VTABLE_SLOTS = 114   # uniform across all 522 distinct weapon vtables in this build
 
+# ---- the article descriptors' own callbacks (2026-10-21) ------------------------------------------
+# A weapon's code is not only its class's vtable. Every fighter's static_article_info lists
+# {weapon_id:i32, max_count:i32, on_init:ptr, on_fini:ptr, extra:u64} (docs/the-article-path.md),
+# and clone_weapon copies the donor's descriptor whole, so its on_init runs on the new owner too:
+# GenerateArticleForTarget (main 0x3d40c0 -> 0x3a6ce0) calls it every time the article is made.
+# Mii Gunner's forward-air bullet passed the vtable audit and crashed on its first shot: its on_init
+# (0xd75440) reads MIIGUNNER's entry (FPA2 + 0x10a0) with no kind check, and that entry is null
+# without a Mii Gunner in the match (crash report 01792617348). Located by shape: the 32-byte entries
+# in .data whose first word is a weapon kind, the second a small count, then two text pointers (or
+# null, not both) and a zero. A shape match that is not a descriptor only adds a function to scan.
+DESC = {}
+for off in range(0, len(data) - 32, 8):
+    wk, mc = struct.unpack_from('<II', data, off)
+    if wk >= N_KINDS or not 1 <= mc <= 64:
+        continue
+    oi, of, ex = struct.unpack_from('<QQQ', data, off + 8)
+    a, b = as_text(oi), as_text(of)
+    if ex or (oi and a is None) or (of and b is None) or not (a or b):
+        continue
+    for t, what in ((a, 'on_init'), (b, 'on_fini')):
+        if t:
+            DESC.setdefault(wk, {})[t] = what
+
 # ---- instruction scanning ----------------------------------------------------------------------
 def word(a): return struct.unpack_from('<I', text, a)[0] if 0 <= a <= len(text)-4 else 0
 
@@ -182,14 +205,19 @@ def audit(weapon_kind, donor_name):
         t = as_text(dq(s))
         if t:
             fns.add(t); slot_of.setdefault(t, []).append(i)
+    callbacks = DESC.get(weapon_kind, {})
+    fns |= set(callbacks)
     bad = []; good = 0
     for t in sorted(fns):
         u, g = scan(t, off, dk)
         good += g
         if u: bad.append((t, u))
+    # A dirty descriptor callback has no vtable slot, so neutralize.rs cannot cover it.
     return {'kind': weapon_kind, 'donor_kind': dk, 'slot_off': off,
             'vtable': ap, 'fns': len(fns), 'unguarded': bad, 'guarded': good,
-            'dirty_slots': sorted({sl for t, _ in bad for sl in slot_of.get(t, [])})}
+            'callbacks': len(callbacks),
+            'dirty_slots': sorted({sl for t, _ in bad for sl in slot_of.get(t, [])}),
+            'dirty_callbacks': sorted('%s %#x' % (callbacks[t], t) for t, _ in bad if t in callbacks)}
 
 # ---- per-instance neutralisation (src/articles/neutralize.rs), 2026-10-12 ------------------------
 # A dirty row may be installed if neutralize.rs gives OUR instances a private vtable with every
@@ -255,20 +283,25 @@ rows = re.findall(
 clone_on = bool(re.search(r'^pub const CLONE_ENABLED: bool = true;$', src, re.M))
 
 rc = 0
-print("  weapon class table at .data+%#x (%d/%d kinds resolve), %d slots audited per class"
-      % (TBASE, hits, N_KINDS, VTABLE_SLOTS))
+print("  weapon class table at .data+%#x (%d/%d kinds resolve), %d slots audited per class, "
+      "plus the descriptor callbacks of %d weapon kinds" % (TBASE, hits, N_KINDS, VTABLE_SLOTS, len(DESC)))
 
 # ---- controls -----------------------------------------------------------------------------------
 ctl_bad = audit(wkind['WEAPON_KIND_PACKUN_SPIKEBALL'], 'packun')
 ctl_ok  = audit(wkind['WEAPON_KIND_CHROM_SWORD'], 'chrom')
+ctl_cb  = audit(wkind['WEAPON_KIND_MIIGUNNER_ATTACKAIRF_BULLET'], 'miigunner')
 if not ctl_bad or not ctl_bad['unguarded']:
     print("  FAIL control: PACKUN_SPIKEBALL should read PACKUN's entry unguarded and does not -- "
           "the scan is broken, every verdict below is meaningless"); rc = 1
 elif ctl_ok is None or ctl_ok['unguarded']:
     print("  FAIL control: CHROM_SWORD should be clean and is not -- the scan is over-matching"); rc = 1
+elif ctl_cb is None or not ctl_cb['dirty_callbacks']:
+    print("  FAIL control: MIIGUNNER_ATTACKAIRF_BULLET's on_init should read MIIGUNNER's entry unguarded and "
+          "does not -- the descriptor scan is broken"); rc = 1
 else:
-    print("  ok  controls: spikeball %d unguarded read(s), chrom_sword clean with %d guarded"
-          % (sum(u for _, u in ctl_bad['unguarded']), ctl_ok['guarded']))
+    print("  ok  controls: spikeball %d unguarded read(s), chrom_sword clean with %d guarded, "
+          "miigunner bullet dirty in %s"
+          % (sum(u for _, u in ctl_bad['unguarded']), ctl_ok['guarded'], ", ".join(ctl_cb['dirty_callbacks'])))
 
 # ---- any list of weapons, for mod-builder/app (AUDIT_IN / AUDIT_OUT) -----------------------------
 # The same audit, the same controls, for weapons that are not Rat of Doom's rows: AUDIT_IN names a
@@ -282,7 +315,7 @@ if _os.environ.get('AUDIT_IN'):
         _r = audit(_k, _donor) if _k is not None else None
         _res['%s:%s' % (_donor, _wk)] = None if _r is None else {
             'clean': not _r['unguarded'], 'unguarded_fns': len(_r['unguarded']), 'fns': _r['fns'],
-            'dirty_slots': _r['dirty_slots']}
+            'dirty_slots': _r['dirty_slots'], 'dirty_callbacks': _r['dirty_callbacks']}
     _json.dump({'controls_ok': rc == 0, 'verdicts': _res}, open(_os.environ['AUDIT_OUT'], 'w'), indent=1)
     raise SystemExit(rc)
 
@@ -313,7 +346,10 @@ for host, donor, donor_article, wkname, claimed, enabled, authored, _model_from 
     covered = False
     if host in NEUTRALIZED and not is_clean:
         listed, dirty = set(NEUTRALIZED[host]), set(r['dirty_slots'])
-        if dirty <= listed:
+        if r['dirty_callbacks']:
+            print("  FAIL %-12s is dirty in its descriptor's %s, which no vtable neutralisation reaches"
+                  % (host, ", ".join(r['dirty_callbacks']))); rc = 1
+        elif dirty <= listed:
             covered = True
             print("        neutralised for our instances: dirty slots %s, listed %s" % (sorted(dirty), sorted(listed)))
         else:
