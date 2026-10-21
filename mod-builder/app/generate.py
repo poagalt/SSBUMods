@@ -1310,6 +1310,10 @@ def generate(spec, db=None, progress=None):
                  'pub const LOG_PATH: &str = "sd:/ultimate/mod-builder/%s-native.log";' % crate,
                  "pub static SOURCES: [Source; %d] = [%s];" % (len(sources), ", ".join(
                      'Source { name: "%s", base: AtomicU64::new(0) }' % x for x in sources)),
+                 "/// The status kinds that run a source's code here: the article guard acts inside them.",
+                 "pub static NATIVE_KINDS: &[i32] = &[%s];" % ", ".join("0x%x" % k for k in sorted({k for p in native_ports for k in p["kinds"]})),
+                 "/// Not spawned (cosmetic: no hitbox in any script): %s" % (", ".join(
+                     "%s's %s" % (p["source"], a) for p in native_ports for a in p["suppressed"]) or "none"),
                  "/// (param object, key, the source's value): %s" % ", ".join(sorted({q[3].split(".")[0] for p in native_ports for q in p["params"]})),
                  "pub static PARAMS: &[(u64, u64, f64)] = &["]
         for p in native_ports:

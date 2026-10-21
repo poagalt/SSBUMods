@@ -29,14 +29,20 @@ map (`work/rea/<f>-statusmap.txt`, `vendor/main/` first) and the constants 13.0.
 
 | Tier | Moves | Meaning |
 |---|---|---|
-| self-contained | 171 | its own statuses only |
-| articles | 88 | also spawns objects |
+| self-contained | 177 | its own statuses only (cosmetic articles, with no hitbox in any script, allowed) |
+| articles | 82 | spawns an object with hitboxes: the object is the move |
 | fighter-system | 37 | calls its fighter's own code in main (`FighterSpecializer_<X>::`), a meter, ink |
 | grab | 33 | holds a victim, whose half is kind-keyed engine code (handbook/grabs-and-victims.md) |
 | unmapped | 7 | the status map has no functions for it (Olimar's Pikmin agents, Sora) |
 
-38 specials run **only common statuses** (Mario's up-B is `FIGHTER_STATUS_KIND_SPECIAL_HI` alone).
-They replace exactly the host's status for that slot and can never collide.
+Of the self-contained specials, **78** also use no fighter-specific instance work and change to no
+status outside the move: the ones native ports take today. 27 of those run **only common
+statuses** (Mario's up-B is `FIGHTER_STATUS_KIND_SPECIAL_HI` alone), replacing exactly the host's
+status for that slot, so they can never collide.
+
+An earlier count said 167. It was wrong: Ghidra writes constants with a leading underscore
+(`_FIGHTER_MARIO_GENERATE_ARTICLE_CAPPY`), and a `` word boundary does not fall between `_` and
+`F`, so every such article, transition and instance-work id was missed.
 
 ## The approach: run the source's own code, do not transcribe it
 
@@ -64,8 +70,8 @@ fact with its own answer:
 5. **Status numbering.** Every fighter numbers its own statuses from the same base, so Incineroar's
    side-B statuses (0x1E1–0x1E5) are Fox's up-B and down-B (0x1E1–0x1E6). A status installed at its
    number replaces the host's. `needs.collisions` refuses a port whose statuses land on anything the
-   character still uses. That allows 51% of the 14,877 (host, self-contained special) pairs today.
-   The rest need **remapping** (stage 3).
+   character still uses. That allows 60% of the 6,786 (host, clean special) pairs today. The rest
+   need **remapping** (stage 3).
 6. **Instance work.** Each fighter's arrays end at its own `*_TERM` (common: int 0x100000BD, float
    0x4C, flag 0x200000E0; Fox's floats run to 0x5E, Incineroar's ints to 0xC5). Above the common
    range, two fighters give the same slot their own meanings (Fox's float 0x4C is his posture
@@ -73,16 +79,23 @@ fact with its own answer:
 7. **Scripts and status code talk through flags.** Mario's up-B game script tests
    `FIGHTER_MARIO_STATUS_SPECIAL_HI_FLAG_CAPPY`, which Mario's status code sets. A normal port strips
    the source's constants (nothing would set them); a native port keeps them.
-8. **Fallback.** If the source module has not loaded, each line runs the host's own function, so a
+8. **Articles are numbered per fighter too.** Mario's Cappy is article 5; Fox's 5 is his Final
+   Smash's Arwing shot. Mario's up-B spawns Cappy 30% of the time (`cappy_prob`), so on Fox it
+   launched an Arwing shot and left Fox grounded after one hit: the first hardware test, 2026-10-21.
+   While a native status runs, a guard keeps the source's code away from the host's articles
+   (nothing generated, `is_exist` false, `remove_exist` a no-op). A cosmetic article is simply not
+   spawned.
+9. **Fallback.** If the source module has not loaded, each line runs the host's own function, so a
    failure gives the host's move, not a broken one.
 
 ## Stages
 
 Each stage is proven on hardware before the next widens the set.
 
-1. **Native, collision-free, self-contained** (built, experimental, untested on hardware). The
-   first test is "Native Test": Fox with Mario's Super Jump Punch run natively. It has one common
-   status, 12 params, and no instance work or articles.
+1. **Native, collision-free, self-contained** (built, experimental). First hardware test, 2026-10-21:
+   "Native Test", Fox with Mario's Super Jump Punch run natively, "mostly works": Mario's own code
+   ran on Fox. The failure, one hit and then grounded some of the time, was the Cappy article
+   above; the guard is the fix, awaiting its test.
 2. **Instance-work shim.** Route the source's fighter-specific instance-work ids to a per-object
    side table, by hooking the WorkModule get/set family for this character. That frees the moves
    refused only for instance work. The source's fighter-level callbacks (for example a flag reset on

@@ -143,11 +143,19 @@ def analyse(fighter, slot, smove):
             text.append(open(os.path.join(d, ln + ".c"), encoding="utf-8", errors="replace").read())
     c = "\n".join(text)
     own_kinds = {s["kind"] for s in statuses if s["kind"]}
-    transitions = sorted(t for t in set(re.findall(r"\b(FIGHTER_[A-Z0-9]+_STATUS_KIND_[A-Z0-9_]+)", c)) if not t.endswith("_NUM"))
+    # Ghidra writes the constants with a leading underscore (_FIGHTER_MARIO_GENERATE_ARTICLE_CAPPY),
+    # and \b does not fall between "_" and "F": a word boundary missed every one of them, which is how
+    # Mario's up-B passed as article-free and spawned Fox's Arwing shot on hardware (2026-10-21).
+    transitions = sorted(t for t in set(re.findall(r"(?<![A-Za-z0-9])(FIGHTER_[A-Z0-9]+_STATUS_KIND_[A-Z0-9_]+)", c)) if not t.endswith("_NUM"))
     missing_targets = [t for t in transitions if t not in own_kinds]
-    work = sorted(set(re.findall(r"\b(FIGHTER_[A-Z0-9]+_INSTANCE_WORK_ID_[A-Z0-9_]+)", c)))
+    work = sorted(set(re.findall(r"(?<![A-Za-z0-9])(FIGHTER_[A-Z0-9]+_INSTANCE_WORK_ID_[A-Z0-9_]+)", c)))
     # The status code's articles and the game scripts' (Duck Hunt's can is spawned by its ACMD).
-    articles = sorted(set(re.findall(r"\b(FIGHTER_[A-Z0-9]+_GENERATE_ARTICLE_[A-Z0-9_]+)", c)) | set(smove.get("articles") or []))
+    articles = sorted(set(re.findall(r"(?<![A-Za-z0-9])(FIGHTER_[A-Z0-9]+_GENERATE_ARTICLE_[A-Z0-9_]+)", c)) | set(smove.get("articles") or []))
+    # A COSMETIC article -- one whose agent has no hitbox in any script (Mario's Cappy has no scripts
+    # at all) -- can be left unspawned without changing the move; one with hitboxes is the move.
+    detail = [article_detail(fighter, a) for a in articles]
+    cosmetic = [d for d in detail if d["hitboxes"] == 0]
+    articles_real = [d["const"] for d in detail if d["hitboxes"]]
     specializer = sorted(set(re.findall(r"FighterSpecializer_[A-Za-z]+::([a-z0-9_]+)", c)))
     victim = bool(VICTIM.search(c))
     labels = gamedb_labels()
@@ -166,16 +174,28 @@ def analyse(fighter, slot, smove):
     elif specializer:
         tier = "fighter-system"
         reasons.append("calls %s's own code in main (%s)" % (fighter, ", ".join(specializer[:4])))
-    elif articles:
+    elif articles_real:
         tier = "articles"
-        reasons.append("spawns %s" % ", ".join(a.split("_ARTICLE_")[-1].lower() for a in articles[:4]))
+        reasons.append("spawns %s" % ", ".join(a.split("_ARTICLE_")[-1].lower() for a in articles_real[:4]))
     else:
         tier = "self-contained"
+        if cosmetic:
+            reasons.append("its cosmetic article(s) are not spawned: %s" % ", ".join(d["name"] for d in cosmetic))
     if missing_targets:
         reasons.append("changes to statuses outside this move (%s)" % ", ".join(t.split("_STATUS_KIND_")[-1].lower() for t in missing_targets[:4]))
     return {"tier": tier, "reasons": reasons, "statuses": statuses, "transitions": transitions,
-            "missing_targets": missing_targets, "instance_work": work, "articles": articles,
+            "missing_targets": missing_targets, "instance_work": work, "articles": articles, "article_detail": detail,
             "specializer": specializer, "victim": victim, "params": params[:60]}
+
+
+def article_detail(fighter, const):
+    """{const, name, value, agent, hitboxes} for one of a fighter's article constants."""
+    import sqlite3
+    name = const.split("_GENERATE_ARTICLE_")[-1].lower()
+    agent = "%s_%s" % (fighter, name)
+    sq = sqlite3.connect(gamedb.SQLITE)
+    n = sq.execute("select count(*) from hitboxes where fighter=? and agent=?", (fighter, agent)).fetchone()[0]
+    return {"const": const, "name": name, "value": consts().get(const), "agent": agent, "hitboxes": n}
 
 
 def collisions(host, ports):
@@ -231,7 +251,9 @@ def native_plan(src, slot, host, need):
                                      which the host would otherwise answer from its own table
      problems: [...]}                 anything that rules it out, in words"""
     import generate
-    plan = {"source": src, "slot": slot, "lines": [], "blank": [], "params": [], "problems": []}
+    plan = {"source": src, "slot": slot, "lines": [], "blank": [], "params": [], "problems": [],
+            "kinds": sorted({st["value"] for st in need.get("statuses", []) if st.get("value") is not None}),
+            "suppressed": [d["name"] for d in need.get("article_detail", []) if not d["hitboxes"]]}
     if need.get("tier") != "self-contained":
         plan["problems"].append("%s: %s" % (need.get("tier"), "; ".join(need.get("reasons") or [])))
         return plan
