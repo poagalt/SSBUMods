@@ -29,10 +29,10 @@
 //! * THE ARTICLES. Article ids are numbered per fighter like status kinds: Mario's Cappy is 5, and
 //!   Fox's 5 is his Final Smash's Arwing shot -- which Mario's up-B, run on Fox, launched 30% of the
 //!   time (its `cappy_prob`), leaving Fox grounded after one hit (first hardware test, 2026-10-21).
-//!   So while a native status runs on this character, no article call reaches the host's articles:
-//!   generate_article and generate_article_enable make nothing, is_exist is false, remove_exist is a
-//!   no-op. needs.py admits only moves whose articles are cosmetic (no hitbox in any script);
-//!   a move whose article is the move waits for cloning (mod-builder/ANY-MOVE.md, stage 4).
+//!   So while a native status runs on this character, every ArticleModule call that takes an article
+//!   id (native_articles.rs, generated from the bindings: 41 of them, less the phx::Vector3f ones)
+//!   gets the source's CLONE for a source article that is cloned (crate::articles), and does
+//!   nothing for one that is not (a cosmetic article, no hitbox in any script).
 //!
 //! * THE SCRIPTS. A native move's game/effect/sound/expression scripts are the source's own compiled
 //!   ones too, out of the same module (needs.acmd_map reads where each is registered). The dumped
@@ -350,37 +350,18 @@ unsafe fn in_native(boma: *mut BattleObjectModuleAccessor) -> bool {
     ours(boma) && NATIVE_KINDS.contains(&StatusModule::status_kind(boma))
 }
 
-#[skyline::hook(replace = ArticleModule::generate_article)]
-unsafe fn generate_article(boma: *mut BattleObjectModuleAccessor, article: i32, arg3: bool, arg4: i32) -> u64 {
-    if in_native(boma) {
-        return *BATTLE_OBJECT_ID_INVALID as u64;
+/// An article call made with `article`: None outside a native status (the call is the host's own and
+/// passes through); inside one, Some(the clone's id) for a source article that is cloned
+/// (crate::articles), Some(None) for one that is not -- which then does nothing.
+pub unsafe fn article(boma: *mut BattleObjectModuleAccessor, article: i32) -> Option<Option<i32>> {
+    if !in_native(boma) {
+        return None;
     }
-    original!()(boma, article, arg3, arg4)
+    Some(NATIVE_ARTICLES.iter().find(|(src, _)| *src == article).map(|(_, n)| clone_id(*n)))
 }
 
-#[skyline::hook(replace = ArticleModule::generate_article_enable)]
-unsafe fn generate_article_enable(boma: *mut BattleObjectModuleAccessor, article: i32, arg3: bool, arg4: i32) -> u64 {
-    if in_native(boma) {
-        return *BATTLE_OBJECT_ID_INVALID as u64;
-    }
-    original!()(boma, article, arg3, arg4)
-}
-
-#[skyline::hook(replace = ArticleModule::is_exist)]
-unsafe fn is_exist(boma: *mut BattleObjectModuleAccessor, article: i32) -> bool {
-    if in_native(boma) {
-        return false;
-    }
-    original!()(boma, article)
-}
-
-#[skyline::hook(replace = ArticleModule::remove_exist)]
-unsafe fn remove_exist(boma: *mut BattleObjectModuleAccessor, article: i32, target: smash::app::ArticleOperationTarget) -> u64 {
-    if in_native(boma) {
-        return 0;
-    }
-    original!()(boma, article, target)
-}
+#[path = "native_articles.rs"]
+mod articles_guard;
 
 // ---- instance work past the host's arrays ------------------------------------------------------
 
@@ -520,7 +501,7 @@ pub fn install() {
     if !PARAMS.is_empty() {
         skyline::install_hooks!(get_param_int, get_param_float);
     }
-    skyline::install_hooks!(generate_article, generate_article_enable, is_exist, remove_exist);
+    articles_guard::install();
     if !SHIM_INT.is_empty() {
         skyline::install_hooks!(get_int, get_int64, count_down_int, set_int, set_int64, add_int, sub_int, mul_int, div_int, inc_int, dec_int);
     }

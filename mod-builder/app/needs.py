@@ -170,6 +170,8 @@ def analyse(fighter, slot, smove):
     cosmetic = [d for d in detail if d["hitboxes"] == 0]
     articles_real = [d["const"] for d in detail if d["hitboxes"]]
     specializer = sorted(set(re.findall(r"FighterSpecializer_[A-Za-z]+::([a-z0-9_]+)", c)))
+    # The ArticleModule calls the status code makes (lua_bind ..._impl), for the guard's scope.
+    article_calls = sorted(set(re.findall(r"ArticleModule__([a-z0-9_]+?)_impl", c)))
     victim = bool(VICTIM.search(c))
     labels = gamedb_labels()
     params = sorted({labels[int(h, 16)] for h in re.findall(r"0x([0-9a-f]{9,10})\b", c) if int(h, 16) in labels})
@@ -198,7 +200,7 @@ def analyse(fighter, slot, smove):
         reasons.append("changes to statuses outside this move (%s)" % ", ".join(t.split("_STATUS_KIND_")[-1].lower() for t in missing_targets[:4]))
     return {"tier": tier, "reasons": reasons, "statuses": statuses, "transitions": transitions,
             "missing_targets": missing_targets, "instance_work": work, "work_outside": work_outside,
-            "articles": articles, "article_detail": detail,
+            "articles": articles, "article_detail": detail, "article_calls": article_calls,
             "specializer": specializer, "victim": victim, "params": params[:60]}
 
 
@@ -266,7 +268,7 @@ def lines_by_value(fighter):
     return out
 
 
-def native_plan(src, slot, host, need):
+def native_plan(src, slot, host, need, clone_articles=False):
     """What running the source's own status code for one move on the host takes, or why it cannot.
 
     {lines: [(kind, line, offset)]   the source's functions, by offset in lua2cpp_<src>.nro
@@ -280,8 +282,20 @@ def native_plan(src, slot, host, need):
     import generate
     plan = {"source": src, "slot": slot, "lines": [], "blank": [], "params": [], "problems": [],
             "kinds": sorted({st["value"] for st in need.get("statuses", []) if st.get("value") is not None}),
-            "suppressed": [d["name"] for d in need.get("article_detail", []) if not d["hitboxes"]]}
-    if need.get("tier") != "self-contained":
+            "suppressed": [d["name"] for d in need.get("article_detail", []) if not d["hitboxes"]], "clone": []}
+    # A move whose articles are the move (a projectile) runs natively when every one of them can be
+    # cloned (generate.article_plan): the guard then hands the source's code its clone.
+    tier = need.get("tier")
+    if tier == "articles" and clone_articles:
+        real = [d for d in need.get("article_detail", []) if d["hitboxes"]]
+        plans = [(d, generate.article_plan(src, d["const"])) for d in real]
+        bad = [(d, p) for d, p in plans if not p.get("ok")]
+        if bad:
+            plan["problems"] += ["article %s: %s" % (d["name"], p.get("why")) for d, p in bad]
+            return plan
+        plan["clone"] = [(d["value"], d["const"]) for d, _p in plans]
+        tier = "self-contained"
+    if tier != "self-contained":
         plan["problems"].append("%s: %s" % (need.get("tier"), "; ".join(need.get("reasons") or [])))
         return plan
     # INSTANCE WORK, slot by slot (mod-builder/ANY-MOVE.md, stage 2). Past the end of the host's
