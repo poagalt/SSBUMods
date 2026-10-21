@@ -68,6 +68,26 @@ class Program
         // descriptors are rebuilt -- every model lookup then lands in the wrong file's models.
         prims.SaveBinary();
 
+        // A COMPUTE SHADER BANK IS NEVER EMPTY. PtclFileCreator rebuilds the bank from the emitters'
+        // own ComputeShader.bnsh files, so a merge whose emitters use none (Mii Gunner's forward-air
+        // bullet: every ComputeShaderIndex -1) writes a BNSH with no variations and a memory pool of
+        // size 0. The game builds that pool in place when it loads the archive (main 0x9a6e0
+        // TraceShaderBinaryArray -> 0x37ef0), NVN refuses a size-0 pool, and the next call on it is a
+        // pure virtual: the match load aborts (crash report 01792615761, 2026-10-21). Every vanilla
+        // archive has at least one. Nothing references the one kept here, so it only has to be
+        // valid: the base file's own bank, as the game shipped it.
+        if (merged.Shaders.ComputeShader.BnshFile.Variations.Count == 0)
+        {
+            var baseCompute = new PtclFile(Path.Combine(folder, "Base.ptcl")).Shaders.ComputeShader;
+            if (baseCompute.BnshFile.Variations.Count == 0)
+            {
+                Console.Error.WriteLine("no compute shaders in the merge or in Base.ptcl: the archive would crash the game");
+                return 1;
+            }
+            merged.Shaders.ComputeShader = baseCompute;
+            Console.WriteLine($"compute shaders: none used, kept the base file's {baseCompute.BnshFile.Variations.Count}");
+        }
+
         var tex = merged.Textures;
         tex.OrderTextures();
         var mem = new MemoryStream();

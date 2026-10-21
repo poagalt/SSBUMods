@@ -46,6 +46,7 @@ import json
 import os
 import re
 import shutil
+import struct
 import subprocess
 import sys
 
@@ -118,6 +119,39 @@ def same_files(src, got, name):
 def die(msg):
     sys.stderr.write("  REFUSING: %s\n" % msg)
     sys.exit(1)
+
+
+def shader_banks(path):
+    """[(section, variations, memory pool size)] of an archive's two shader banks: the GRSN
+    section's BNSH and its GRSC child's (the compute shaders). Read from the file the way the game
+    reads it (main 0x9a6e0 TraceShaderBinaryArray), so the check below sees what the game will."""
+    b = open(path, "rb").read()
+    vfx = struct.unpack_from("<h", b, 0xE)[0] * 0x1000
+    off, out = vfx + struct.unpack_from("<H", b, vfx + 0x16)[0], []
+
+    def bank(sec):
+        binoff = struct.unpack_from("<I", b, sec + 0x14)[0]
+        s = sec + binoff
+        if binoff == 0xFFFFFFFF or b[s:s + 4] != b"BNSH":
+            return None
+        g = s + struct.unpack_from("<H", b, s + 0x16)[0]
+        count = struct.unpack_from("<I", b, g + 0x1C)[0]
+        pool = struct.unpack_from("<Q", b, g + 0x28)[0]
+        return count, struct.unpack_from("<I", b, s + pool + 4)[0]
+
+    while True:
+        child, nxt = struct.unpack_from("<II", b, off + 8)
+        if b[off:off + 4] == b"GRSN":
+            out.append(("GRSN",) + (bank(off) or (0, 0)))
+            c = off + child if child != 0xFFFFFFFF else None
+            while c:
+                if b[c:c + 4] == b"GRSC":
+                    out.append(("GRSC",) + (bank(c) or (0, 0)))
+                cn = struct.unpack_from("<I", b, c + 12)[0]
+                c = c + cn if cn != 0xFFFFFFFF else None
+        if nxt == 0xFFFFFFFF:
+            return out
+        off += nxt
 
 
 def donors_available():
@@ -276,7 +310,9 @@ def main():
     json.dump(new_table, open(os.path.join(work, "NamcoFile.json"), "w"), indent=2)
 
     # ---- rebuild with tools/effmerge (EffectConverter's own path plus the re-saves it skips) -------
-    if not os.path.isfile(MERGE):
+    # Rebuilt when its source is newer than the build, so a fix to it is never silently skipped.
+    src_cs = os.path.join(ROOT, "tools", "effmerge", "Program.cs")
+    if not os.path.isfile(MERGE) or os.path.getmtime(src_cs) > os.path.getmtime(MERGE):
         r = subprocess.run([DOTNET, "build", "-c", "Release", "-o", os.path.dirname(MERGE)],
                            cwd=os.path.join(ROOT, "tools", "effmerge"), capture_output=True, text=True)
         if not os.path.isfile(MERGE):
@@ -285,6 +321,16 @@ def main():
     r = subprocess.run([DOTNET, MERGE, NAME, built], cwd=BUILD, capture_output=True, text=True)
     if r.returncode != 0 or not os.path.isfile(built):
         die("effmerge failed:\n%s" % (r.stdout[-2000:] + r.stderr[-2000:]))
+
+    # ---- verify the shader banks: neither may be empty -------------------------------------------
+    # An empty bank's memory pool has size 0, which NVN refuses, and the game aborts on the next call
+    # into it while it loads the match (crash report 01792615761, 2026-10-21: Article Test, a
+    # Mii Gunner bullet that uses no compute shader). tools/effmerge keeps the base file's compute
+    # shaders for that case; this is the backstop for anything else that produces one.
+    banks = shader_banks(built)
+    if len(banks) != 2 or any(count == 0 or pool == 0 for _s, count, pool in banks):
+        die("a shader bank in the merged archive is empty (%s): the game would crash loading it"
+            % ", ".join("%s %d variation(s), pool 0x%x" % x for x in banks))
 
     # ---- verify by re-dumping: every name resolves to the set it was copied from ------------------
     check = os.path.join(BUILD, "verify")
