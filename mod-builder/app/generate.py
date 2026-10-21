@@ -594,6 +594,7 @@ COLOUR_READ = re.compile(r"WorkModule::get_int\(agent\.module_accessor, \*FIGHTE
 
 _KNOWN_MACROS = None
 _ARITY = {}
+_MACRO_TYPES = {}
 
 
 def macro_arity(name):
@@ -612,6 +613,7 @@ def _read_arity(text):
         params = [x for x in split_args(text[m.end():i - 1]) if x.strip()]
         if params and "L2CAgentBase" in params[0]:
             _ARITY.setdefault(m.group(1), len(params) - 1)
+            _MACRO_TYPES.setdefault(m.group(1), [x.split(":", 1)[1].strip() if ":" in x else "" for x in params[1:]])
 
 
 def known_macros():
@@ -664,6 +666,32 @@ def fit_arity(line):
 
 
 UNKNOWN_CALL = re.compile(r"\bmacros::([A-Za-z0-9_]+)\(")
+BINDING_CALL = re.compile(r"(?<![\w:])([A-Z][A-Za-z0-9]*(?:Module|Manager))::([a-z0-9_]+)\(")
+
+
+def bad_binding_call(line):
+    """A call into a binding namespace that the bindings do not have (FighterCutInManager::
+    is_play_motion_camera), or a module call with another count of arguments than its binding
+    takes (PostureModule::scale given three, StatusModule::prev_status_kind given one): the dump
+    misread it, and guessing the missing arguments would be inventing the script."""
+    binding_params()
+    for m in BINDING_CALL.finditer(line):
+        ns, fn = m.group(1), m.group(2)
+        if ns in MODULE_FNS and fn not in MODULE_FNS[ns]:
+            return True
+        params = _BINDINGS.get("%s::%s" % (ns, fn)) if _BINDINGS else None
+        if params is None:
+            continue
+        i, depth = m.end(), 1
+        while i < len(line) and depth:
+            depth += {"(": 1, ")": -1}.get(line[i], 0)
+            i += 1
+        if depth:
+            continue
+        args = split_args(line[m.end():i - 1])
+        if args and args[0] == "agent.module_accessor" and len(args) - 1 != len(params):
+            return True
+    return False
 BARE_ARGN = re.compile(r"^\s*[A-Z][A-Z0-9_]*_arg\d+\(")
 
 
@@ -675,6 +703,8 @@ def unexported(line):
     if BARE_ARGN.search(line):
         return True
     if fit_arity(line) is None:
+        return True
+    if bad_binding_call(line):
         return True
     return bool(known) and any(m not in known for m in UNKNOWN_CALL.findall(line))
 
@@ -722,6 +752,7 @@ def sanitize(lines):
                 a = a[:6] + ["None", "None", "None"] + a[6:]
                 l = l[:cm.start(1)] + ", ".join(a) + l[cm.end(1):]
         l = fit_types(l)
+        l = fit_macro_types(l)
         # sv_animcmd's value reads take (lua state, var): the dumps print the var alone, or after a
         # placeholder 0 where the state goes.
         l = re.sub(r"\bget_value_(float|int)\(([^()]*)\)", lambda m: "get_value_%s(%s)" % (
@@ -738,6 +769,7 @@ def sanitize(lines):
 
 
 _BINDINGS = None
+MODULE_FNS = {}   # binding namespace -> every function it has (binding_params fills it)
 
 
 def binding_params():
@@ -769,6 +801,8 @@ def binding_params():
             stack.append((fm.group(1), depth))
         elif fm.group(2):
             params = [x.split(":", 1)[1].strip() for x in fm.group(3).split(",") if ":" in x]
+            if stack:
+                MODULE_FNS.setdefault(stack[-1][0], set()).add(fm.group(2))
             if stack and stack[-1][0].endswith("Module") and params and "BattleObjectModuleAccessor" in params[0]:
                 _BINDINGS.setdefault("%s::%s" % (stack[-1][0], fm.group(2)), [t.split("::")[-1] for t in params[1:]])
         elif fm.group(0) == "{":
@@ -814,6 +848,23 @@ def fit_types(line):
         out.append(line[pos:m.end()] + ", ".join(fixed) + ")")
         pos = i
     return "".join(out) + line[pos:] if out else line
+
+
+def fit_macro_types(line):
+    """A macro's whole-number literal where its signature takes f32 gets its .0
+    (ATK_SET_SHIELD_SETOFF_MUL_arg5(agent, 0, 1, 2, 3, 6): the multiplier is f32)."""
+    m = MACRO_CALL.search(line)
+    if not m:
+        return line
+    known_macros()
+    types = _MACRO_TYPES.get(m.group(2))
+    if not types:
+        return line
+    args = split_args(m.group(3) or "")
+    fixed = [a + ".0" if k < len(types) and types[k] == "f32" and re.fullmatch(r"-?\d+", a) else a for k, a in enumerate(args)]
+    if fixed == args:
+        return line
+    return line[:m.start()] + m.group(1) + ", ".join(fixed) + m.group(4)
 
 
 def raw_hash40(text):
