@@ -315,11 +315,18 @@ def body_lines(fn_text):
     return lines[1:-1]
 
 
+# Modules only one fighter has: called on another fighter's object they reach nothing that exists.
+OWN_MODULES = {"InkPaintModule": "inkling"}
+
+
 def foreign(line, host):
     # FighterSpecializer_<Fighter>:: reads and writes that fighter's own module layout; run on
     # another fighter's object it is a wild access, not a port.
     if re.search(r"\bFighterSpecializer_[A-Za-z]+::", line):
         return True
+    for module, owner in OWN_MODULES.items():
+        if owner != host and re.search(r"\b%s::" % module, line):
+            return True
     for ns in NAMESPACES:
         if ns == host.upper():
             continue
@@ -574,8 +581,6 @@ API_FIXES = [
     # (lua2cpp_gamewatch: ItemModule__set_attach_item_visibility_impl(boma, visible, 0xff)).
     (re.compile(r"ItemModule::set_attach_item_visibility\(agent\.module_accessor, (true|false)\);"),
      r"ItemModule::set_attach_item_visibility(agent.module_accessor, \1, 0xff);"),
-    # sv_animcmd's value reads take the lua state first; the dumps print them without it.
-    (re.compile(r"\b(get_value_(?:float|int))\((?!\s*agent\.lua_state_agent)"), r"\1(agent.lua_state_agent, "),
     # A flip given as the bare lua const: smash_script's *_FLIP macros take it as i32.
     (re.compile(r"(?<![*\w])(EF_FLIP_[A-Z0-9_]+)\b"), r"*\1"),
     # VisibilityModule::set_int64 takes the two hashes as u64.
@@ -636,7 +641,8 @@ def known_macros():
     return names
 
 
-MACRO_CALL = re.compile(r"(\bmacros::([A-Za-z0-9_]+)\(agent,\s*)(.*)(\);\s*)$")
+# `(agent, args...)` or a bare `(agent)`: the dumps print a macro whose arguments they lost that way.
+MACRO_CALL = re.compile(r"(\bmacros::([A-Za-z0-9_]+)\(agent(?:,\s*|(?=\))))(.*)(\);\s*)$")
 
 
 def fit_arity(line):
@@ -649,7 +655,7 @@ def fit_arity(line):
     want = macro_arity(m.group(2))
     if want is None:
         return line
-    args = split_args(m.group(3))
+    args = split_args(m.group(3) or "")
     if len(args) == want:
         return line
     if len(args) > want:
@@ -716,6 +722,10 @@ def sanitize(lines):
                 a = a[:6] + ["None", "None", "None"] + a[6:]
                 l = l[:cm.start(1)] + ", ".join(a) + l[cm.end(1):]
         l = fit_types(l)
+        # sv_animcmd's value reads take (lua state, var): the dumps print the var alone, or after a
+        # placeholder 0 where the state goes.
+        l = re.sub(r"\bget_value_(float|int)\(([^()]*)\)", lambda m: "get_value_%s(%s)" % (
+            m.group(1), ", ".join(["agent.lua_state_agent"] + split_args(m.group(2))[-1:])), l)
         # A sound macro given a raw hash, where every PLAY_* macro takes a Hash40: named when
         # ParamLabels knows the label (so sound_keep can judge it), else wrapped as the raw hash.
         l = re.sub(r"(macros::PLAY_[A-Z_]+\(agent,\s*)(0x[0-9a-f]{6,12})\b", lambda m: m.group(1) + raw_hash40(m.group(2)), l)
@@ -842,6 +852,9 @@ def port_script(src_text, src_name, new_name, category, host, ratio, bones, rep,
         if looped:
             rep.warn(slot, "%s: its loop, flattened by the dump, restored (tools/restore-loop.awk)" % src_name)
     lines = sanitize(body_lines(fn))
+    for name in ("frame", "wait"):
+        if any(re.search(r"\blet\s+(?:mut\s+)?%s\b" % name, l) for l in lines):
+            lines = [re.sub(r"\b%s\b(?!\s*\()" % name, name + "_now", l) for l in lines]
     n_unk = sum(1 for l in lines if unexported(l))
     if n_unk:
         missing = sorted({m for l in lines for m in UNKNOWN_CALL.findall(l) if m not in known_macros()})
