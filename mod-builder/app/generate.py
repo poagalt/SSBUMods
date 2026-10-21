@@ -1539,6 +1539,9 @@ def generate(spec, db=None, progress=None):
                   else "pub fn clone_id(_n: usize) -> i32 { -1 }"),
                  "/// The status kinds that run a source's code here: the article guard acts inside them.",
                  "pub static NATIVE_KINDS: &[i32] = &[%s];" % ", ".join("0x%x" % k for k in sorted({k for p in native_ports for k in p["kinds"]})),
+                 "/// Which source each native status here belongs to, for status remapping.",
+                 "pub static NATIVE_SOURCE: &[(i32, usize)] = &[%s];" % ", ".join(
+                     "(0x%x, %d)" % (k, sources.index(p["source"])) for p in native_ports for k in p["kinds"]),
                  "/// (source, its status number, the number it is installed at here): status remapping.",
                  "pub static REMAP: &[(usize, i32, i32)] = &[%s];" % ", ".join(
                      "(%d, 0x%x, 0x%x)" % (sources.index(p["source"]), a, b) for p in native_ports for a, b in p.get("remap", [])),
@@ -1882,8 +1885,10 @@ def remap_statuses(host, slot_id, need, plan, native_ports, native_needs):
     in_use = {v for v, (_name, slot) in hk.items() if slot not in replaced}
     taken = {k for p in native_ports for k in p["kinds"]}
     own = sorted({st["value"] for st in need.get("statuses", []) if st.get("own") and st.get("value") is not None})
-    top = max([c.get("FIGHTER_%s_STATUS_KIND_NUM" % host.upper(), 0)] + list(hk) + list(taken) + own +
-              [h for p in native_ports for _s, h in p.get("remap", [])]) + 1
+    # The first free number is the host's status COUNT (FIGHTER_<HOST>_STATUS_KIND_NUM, Fox's 0x1EA),
+    # where the community numbers custom statuses from, or past anything already in use.
+    top = max([c.get("FIGHTER_%s_STATUS_KIND_NUM" % host.upper(), 0)] +
+              [k + 1 for k in list(hk) + list(taken) + own + [h for p in native_ports for _s, h in p.get("remap", [])]])
     remap = []
     for v in own:
         if v in in_use or v in taken:

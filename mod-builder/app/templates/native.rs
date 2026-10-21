@@ -333,8 +333,9 @@ pub unsafe fn run(fighter: &mut L2CFighterCommon, source: usize, f: unsafe exter
 //   * the inline reads of globalTable[0xb] (the status kind, the NEXT one inside an end line) and
 //     [0xa] (the previous), which no hook sees: 409 fighter status functions compare those with
 //     their own kinds. They are swapped for the call and put back after.
-// Only inside the source's own functions (INSIDE): the host's per-frame code asking status_kind
-// during a remapped status must see the real number, or a colliding number would read as its own.
+// Within the source's functions and statuses only (`context`). Outside them the host's code sees the
+// real numbers. The one exposure left: the host's own per-frame code asking `status_kind` while this
+// fighter is in a remapped status sees the source's number, which can equal one of the host's own.
 // A host status whose number equals one of the source's remapped ones is shown to the source as
 // ALIAS + number, so its comparisons cannot mistake it for its own.
 
@@ -346,33 +347,45 @@ static mut SOURCE: usize = 0;
 static mut RAW: bool = false;
 const ALIAS: i32 = 0x4000;
 
-unsafe fn translating(boma: *mut BattleObjectModuleAccessor) -> bool {
-    !RAW && !REMAP.is_empty() && INSIDE == boma as usize && ours(boma)
+/// Whose numbering this fighter's status calls are in right now: Some(source) inside one of the
+/// source's functions called through `run`/`script`, AND while the fighter is in one of the
+/// source's statuses at all -- because a status's main usually just registers its main loop, and
+/// the engine then calls that loop every frame directly, where no wrapper is. None otherwise.
+unsafe fn context(boma: *mut BattleObjectModuleAccessor) -> Option<usize> {
+    if RAW || REMAP.is_empty() || !ours(boma) {
+        return None;
+    }
+    if INSIDE == boma as usize {
+        return Some(SOURCE);
+    }
+    RAW = true;
+    let k = StatusModule::status_kind(boma);
+    RAW = false;
+    NATIVE_SOURCE.iter().find(|(h, _)| *h == k).map(|(_, src)| *src)
 }
 
-/// The running source's (source number, number here) pairs.
-unsafe fn moved() -> impl Iterator<Item = (i32, i32)> {
-    let source = SOURCE;
+/// Source `source`'s (its number, the number here) pairs.
+fn moved(source: usize) -> impl Iterator<Item = (i32, i32)> {
     REMAP.iter().filter(move |r| r.0 == source).map(|r| (r.1, r.2))
 }
 
-/// The number the source's code should see for a status here.
-unsafe fn to_source(kind: i32) -> i32 {
-    if let Some((s, _)) = moved().find(|(_, h)| *h == kind) {
+/// The number source `source`'s code should see for a status here.
+fn to_source(source: usize, kind: i32) -> i32 {
+    if let Some((s, _)) = moved(source).find(|(_, h)| *h == kind) {
         return s;
     }
-    if moved().any(|(s, _)| s == kind) {
+    if moved(source).any(|(s, _)| s == kind) {
         return ALIAS + kind;
     }
     kind
 }
 
-/// The status here that a number from the source's code means.
-unsafe fn to_here(kind: i32) -> i32 {
-    if let Some((_, h)) = moved().find(|(s, _)| *s == kind) {
+/// The status here that a number from source `source`'s code means.
+fn to_here(source: usize, kind: i32) -> i32 {
+    if let Some((_, h)) = moved(source).find(|(s, _)| *s == kind) {
         return h;
     }
-    if kind >= ALIAS && moved().any(|(s, _)| s == kind - ALIAS) {
+    if kind >= ALIAS && moved(source).any(|(s, _)| s == kind - ALIAS) {
         return kind - ALIAS;
     }
     kind
@@ -391,7 +404,7 @@ unsafe fn set_slot(slot: &mut L2CValue, value: i32) {
 unsafe fn present_source(fighter: &mut L2CFighterCommon) -> [i32; 2] {
     let saved = [fighter.global_table[GT_STATUS_KIND].get_i32(), fighter.global_table[GT_PREV_STATUS_KIND].get_i32()];
     for (i, idx) in [GT_STATUS_KIND, GT_PREV_STATUS_KIND].iter().enumerate() {
-        let s = to_source(saved[i]);
+        let s = to_source(SOURCE, saved[i]);
         if s != saved[i] {
             set_slot(&mut fighter.global_table[*idx], s);
         }
@@ -410,48 +423,48 @@ unsafe fn restore(fighter: &mut L2CFighterCommon, saved: [i32; 2]) {
 #[skyline::hook(replace = StatusModule::status_kind)]
 unsafe fn status_kind(boma: *mut BattleObjectModuleAccessor) -> i32 {
     let k = original!()(boma);
-    if translating(boma) { to_source(k) } else { k }
+    match context(boma) { Some(src) => to_source(src, k), None => k }
 }
 
 #[skyline::hook(replace = StatusModule::prev_status_kind)]
 unsafe fn prev_status_kind(boma: *mut BattleObjectModuleAccessor, n: u32) -> i32 {
     let k = original!()(boma, n);
-    if translating(boma) { to_source(k) } else { k }
+    match context(boma) { Some(src) => to_source(src, k), None => k }
 }
 
 #[skyline::hook(replace = StatusModule::status_kind_next)]
 unsafe fn status_kind_next(boma: *mut BattleObjectModuleAccessor) -> i32 {
     let k = original!()(boma);
-    if translating(boma) { to_source(k) } else { k }
+    match context(boma) { Some(src) => to_source(src, k), None => k }
 }
 
 #[skyline::hook(replace = StatusModule::status_kind_interrupt)]
 unsafe fn status_kind_interrupt(boma: *mut BattleObjectModuleAccessor) -> u64 {
     let k = original!()(boma);
-    if translating(boma) { to_source(k as i32) as u64 } else { k }
+    match context(boma) { Some(src) => to_source(src, k as i32) as u64, None => k }
 }
 
 #[skyline::hook(replace = StatusModule::change_status_request_from_script)]
 unsafe fn change_status_request_from_script(boma: *mut BattleObjectModuleAccessor, kind: i32, arg: bool) -> u64 {
-    let k = if translating(boma) { to_here(kind) } else { kind };
+    let k = match context(boma) { Some(src) => to_here(src, kind), None => kind };
     original!()(boma, k, arg)
 }
 
 #[skyline::hook(replace = StatusModule::change_status_request)]
 unsafe fn change_status_request(boma: *mut BattleObjectModuleAccessor, kind: i32, arg: bool) -> u64 {
-    let k = if translating(boma) { to_here(kind) } else { kind };
+    let k = match context(boma) { Some(src) => to_here(src, kind), None => kind };
     original!()(boma, k, arg)
 }
 
 #[skyline::hook(replace = StatusModule::change_status_force)]
 unsafe fn change_status_force(boma: *mut BattleObjectModuleAccessor, kind: i32, arg: bool) -> u64 {
-    let k = if translating(boma) { to_here(kind) } else { kind };
+    let k = match context(boma) { Some(src) => to_here(src, kind), None => kind };
     original!()(boma, k, arg)
 }
 
 #[skyline::hook(replace = StatusModule::set_status_kind_interrupt)]
 unsafe fn set_status_kind_interrupt(boma: *mut BattleObjectModuleAccessor, kind: i32) {
-    let k = if translating(boma) { to_here(kind) } else { kind };
+    let k = match context(boma) { Some(src) => to_here(src, kind), None => kind };
     original!()(boma, k)
 }
 
