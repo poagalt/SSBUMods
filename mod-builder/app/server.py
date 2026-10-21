@@ -138,24 +138,31 @@ def fetch_vanilla(job, spec):
     """The game's own files the character needs, pulled from the RUNNING game (tools/arc-fetch.sh,
     which resumes and skips what is on disk). Smash must be open with libarc_network installed."""
     need = generate.vanilla_needed(spec)
-    if not need:
+    fx = generate.effects_needed(spec)
+    if not need and not fx:
         job.log("every file is on disk already")
         return {"ok": True, "fetched": 0}
     lst = os.path.join(generate.OUT_ROOT, spec["id"], "work", "vanilla-needed.txt")
     os.makedirs(os.path.dirname(lst), exist_ok=True)
-    open(lst, "w", encoding="utf-8", newline="\n").write("\n".join(need) + "\n")
     bash = shutil.which("bash") or next((b for b in ("C:/Program Files/Git/bin/bash.exe", "C:/Program Files (x86)/Git/bin/bash.exe")
                                          if os.path.isfile(b)), None)
     if not bash:
         return {"ok": False, "errors": ["bash (Git for Windows) is needed to run tools/arc-fetch.sh"]}
-    job.log("pulling %d file(s) from the running game into work/builder/vanilla" % len(need))
-    p = subprocess.Popen([bash, "tools/arc-fetch.sh", lst, os.path.relpath(generate.VANILLA, ROOT).replace(os.sep, "/")],
-                         cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
-                         env=dict(os.environ, MSYS_NO_PATHCONV="1"))
-    for line in p.stdout:
-        job.log(line.rstrip("\n"))
-    rc = p.wait()
-    left = generate.vanilla_needed(spec)
+    rc = 0
+    # One pull at a time, the vanilla files and then the effect archives, each into its own tree.
+    for files, out in ((need, generate.VANILLA), (fx, os.path.join(ROOT, "work", "effects", "arc"))):
+        if not files:
+            continue
+        part = lst + (".fx" if out != generate.VANILLA else "")
+        open(part, "w", encoding="utf-8", newline="\n").write("\n".join(files) + "\n")
+        job.log("pulling %d file(s) from the running game into %s" % (len(files), os.path.relpath(out, ROOT)))
+        p = subprocess.Popen([bash, "tools/arc-fetch.sh", part, os.path.relpath(out, ROOT).replace(os.sep, "/")],
+                             cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                             env=dict(os.environ, MSYS_NO_PATHCONV="1"))
+        for line in p.stdout:
+            job.log(line.rstrip("\n"))
+        rc = rc or p.wait()
+    left = generate.vanilla_needed(spec) + generate.effects_needed(spec)
     if left:
         return {"ok": False, "errors": ["%d file(s) still missing (rc %d): is Smash running, with libarc_network in the "
                                         "skyline plugins? Generate again once they are in." % (len(left), rc)]}

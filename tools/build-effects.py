@@ -56,6 +56,11 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # instead of stopping (the builder's effects are an option, not a requirement).
 _ap = argparse.ArgumentParser(description="Build a smashline effect transplant from the plugin source's donor effects.")
 _ap.add_argument("--src", default=os.path.join(ROOT, "pikachu-moveset", "plugin", "src"))
+# A weapon the plugin clones whose effects come with it (mod-builder/app's cloned articles):
+# "donor:article". Every donor-prefixed effect its own scripts name is carried -- Mii Gunner's
+# forward-air bullet is nothing but `miigunner_atk_air_bullet`, which the donor_article prefix
+# test below would miss.
+_ap.add_argument("--weapon", action="append", default=[])
 _ap.add_argument("--ship", default=os.path.join(ROOT, "pikachu-moveset", "ship"))
 _ap.add_argument("--fighter", default="pikachu", help="the host, whose own effects are not donors")
 _ap.add_argument("--name", default="ratofdoom", help="the transplant folder and archive name (ef_<name>.eff)")
@@ -140,6 +145,22 @@ def wanted_names(donors):
                     if n.startswith("tex_"):
                         trails.add(n)
                     elif n.split("_")[0] in donors and n.split("_")[0] != HOST:
+                        names.add(n)
+    for spec in ARGS.weapon:
+        donor, _, article = spec.partition(":")
+        scripts = os.path.join(ROOT, "vendor", "SSBU-Dumped-Scripts", "smashline", "lua2cpp_%s" % donor,
+                               "%s_%s" % (donor, article))
+        if donor not in donors or not os.path.isdir(scripts):
+            continue
+        for f in sorted(os.listdir(scripts)):
+            text = open(os.path.join(scripts, f), encoding="utf-8").read()
+            for m in call.finditer(text):
+                depth, i = 1, m.end()
+                while i < len(text) and depth:
+                    depth += {"(": 1, ")": -1}.get(text[i], 0)
+                    i += 1
+                for n in re.findall(r'Hash40::new\("([a-z0-9_]+)"\)', text[m.end():i]):
+                    if n.startswith(donor + "_"):
                         names.add(n)
     for donor, article in cloned_articles():
         scripts = os.path.join(ROOT, "vendor", "SSBU-Dumped-Scripts", "smashline", "lua2cpp_%s" % donor,

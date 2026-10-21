@@ -1446,9 +1446,12 @@ def generate(spec, db=None, progress=None):
         if not opts.get("_effect_donors"):
             rep.warn("effects", "no donor effect archive is on this machine (work/effects/arc); sys_* only")
         else:
+            # The cloned articles' own effects come too (a pure-effect projectile is invisible
+            # without them): --weapon donor:article for each clone.
+            weapon_args = [x for cl in clones for x in ("--weapon", "%s:%s" % (cl["src"], cl["art"]))]
             r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "build-effects.py"),
                                 "--src", os.path.join(plugin, "src"), "--ship", mod, "--fighter", host,
-                                "--name", name_id, "--no-articles", "--lenient"], capture_output=True, text=True)
+                                "--name", name_id, "--no-articles", "--lenient"] + weapon_args, capture_output=True, text=True)
             if r.returncode != 0:
                 rep.warn("effects", "the transplant did not build, so donor effects will not show: %s"
                          % (r.stderr or r.stdout).strip()[-300:])
@@ -1613,6 +1616,18 @@ def vanilla_needed(spec, db=None):
                 if plan.get("ok_but_files"):
                     need += [p for p in plan["files"] if not os.path.isfile(os.path.join(VANILLA, *p.split("/")))]
     return sorted(set(need))
+
+
+def effects_needed(spec, db=None):
+    """The effect archives a spec's character needs and does not have, for the fetch (into
+    work/effects/arc): with the source-effects option, each source's, and each cloned article's donor's."""
+    if (spec.get("options") or {}).get("effects") != "source":
+        return []
+    have = local_effect_donors()
+    arc = set(arc_list())
+    want = {src for src in (spec.get("moves") or {}).values() if isinstance(src, str) and src != spec.get("host")}
+    return sorted("effect/fighter/%s/ef_%s.eff" % (f, f) for f in want
+                  if f not in have and "effect/fighter/%s/ef_%s.eff" % (f, f) in arc)
 
 
 ARTICLE_AUDIT = os.path.join(ROOT, "work", "builder", "article-audit.json")
