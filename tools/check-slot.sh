@@ -167,14 +167,33 @@ fi
 
 # ---- 4. config.json declares only the rat's costume ---------------------------------------------
 if [ -f "$MOD/config.json" ]; then
-    bad=$(grep -oE '"fighter/pikachu/c[0-9]{2,3}"' "$MOD/config.json" | tr -d '"' | sed 's|.*/||' | sort -u | grep -vxF "$rats" || true)
+    # PIKACHU'S OWN COSTUMES MAY CARRY THE ADDED ARTICLES AND NOTHING ELSE (2026-10-21). Every
+    # Pikachu preloads the models of every article his kind owns, the cloned ones included, so
+    # gen-config.py declares those in c00-c07 too -- and that crash is why. Anything else in a
+    # vanilla costume key (a body file, a sound bank) would be Rat of Doom reaching vanilla
+    # Pikachu, which is what this check is for.
+    vanilla_keys=$(grep -oE '"fighter/pikachu/c[0-9]{2,3}"' "$MOD/config.json" | tr -d '"' | sed 's|.*/||' | sort -u | grep -vxF "$rats" || true)
+    bad=$(python -I - "$MOD/config.json" $vanilla_keys <<'PY'
+import json, re, sys
+cfg = json.load(open(sys.argv[1]))
+vanilla_art = {"body", "dengeki", "dengekidama", "kaminari", "monsterball", "cloud", "specialupdummy",
+               "thunder", "thunderjolt", "vortex"}
+for c in sys.argv[2:]:
+    for p in cfg["new-dir-files"].get("fighter/pikachu/" + c, []):
+        m = re.match(r"^fighter/pikachu/(model|motion)/([a-z0-9_]+)/%s/" % c, p)
+        if not m or m.group(2) in vanilla_art:
+            print("%s: %s" % (c, p))
+            break
+PY
+)
     if [ -n "$bad" ]; then
-        echo "  FAIL config.json has new-dir-files key(s) for a costume that is not the rat's:"
-        printf '%s\n' "$bad" | sed 's/^/         fighter\/pikachu\//'
+        echo "  FAIL config.json declares something other than the added articles in Pikachu's own costumes:"
+        printf '%s\n' "$bad" | sed 's/^/         /'
         echo "         run python tools/gen-config.py"
         rc=1
     else
-        echo "  ok  config.json declares Rat of Doom's $(echo $rats | wc -w) colour(s), $(echo $rats), and no other costume"
+        echo "  ok  config.json declares Rat of Doom's $(echo $rats | wc -w) colour(s), $(echo $rats), and in Pikachu's own"
+        echo "      costumes ($(echo $vanilla_keys)) only the added articles every Pikachu preloads"
     fi
 else
     echo "  FAIL no $MOD/config.json"

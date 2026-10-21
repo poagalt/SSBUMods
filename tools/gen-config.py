@@ -318,6 +318,32 @@ for k, colour in enumerate(others, start=1):
         if q not in shipped:
             share_to_added.setdefault(x, []).append(q)
 
+# ---- the added articles, for every one of the host's own costumes -----------------------------
+#
+# THE CRASH THIS IS FOR (2026-10-21: "the game crashed when trying to load into a game with both
+# pikachu and rat of doom"). When a fighter is set up for a fight, the game preloads the model of
+# EVERY article its kind owns, for that fighter's costume (main 0x17eeaa0 -> 0x17eeee0 -> 0x17dde90
+# -> 0x35c2890, from smashline's fighter_initialize_object_data). The articles this mod clones
+# (rope, bow, parachute, spikeball, rescue and the fusion sword) are added to the PIKACHU kind, so
+# a vanilla Pikachu preloads them too, at c00 -- where nothing existed, and the model lookup read
+# a null entry. A fighter that really owned these articles would have them in every costume, so
+# that is what is declared: each added article's files in each of the host's own costumes,
+# shared from the first colour's copy. A vanilla Pikachu loads them and never spawns them.
+vanilla_dirs = {m.group(1) for m in (re.match(r"^fighter/%s/((?:model|motion)/[a-z0-9_]+)/" % FIGHTER, x) for x in arc) if m}
+host_costumes = sorted({m.group(1) for m in (re.match(r"^fighter/%s/[^/]+/[^/]+/(c0[0-7])/" % FIGHTER, x) for x in arc) if m})
+n_articles = 0
+added_articles = set()
+for x in sorted(shipped):
+    m = re.match(r"^fighter/%s/((?:model|motion)/[a-z0-9_]+)/%s/(.+)$" % (FIGHTER, rat), x)
+    if not m or m.group(1) in vanilla_dirs:
+        continue
+    added_articles.add(m.group(1))
+    for c in host_costumes:
+        q = "fighter/%s/%s/%s/%s" % (FIGHTER, m.group(1), c, m.group(2))
+        new_dir_files.setdefault("fighter/%s/%s" % (FIGHTER, c), []).append(q)
+        share_to_added.setdefault(x, []).append(q)
+        n_articles += 1
+
 # ---- the CSS art, shared rather than shipped ---------------------------------------------------
 #
 # THE ROW'S PORTRAITS ARE NAMED AFTER THE ROW. `ui/replace/chara/chara_N/chara_N_<name>_<colour>
@@ -380,6 +406,9 @@ print("  wrote %s for slots %s: %d declared path(s) across %d directory/ies, "
       % (os.path.relpath(OUT, ROOT), "-".join(sorted({rat, "c%02d" % costumes[-1]})), n_decl, len(new_dir_files), n_ship, rat, len(share_to_added)))
 print("    %d other colour(s) share %s's files; %d per-colour file(s) are their own; %d come from %s's matching costume, "
       "%d more exist only in it" % (len(others), rat, n_own, from_host, FIGHTER, n_host_only))
+print("    added articles (%s): %d file(s) declared in %s's own costumes %s"
+      % (", ".join(sorted(a.split("/")[1] for a in added_articles if a.startswith("model/"))) or "none",
+         n_articles, FIGHTER, "-".join(host_costumes[::len(host_costumes) - 1]) if host_costumes else "-"))
 print("    CSS art: %d portrait(s) shared from %s's matching costumes as chara_*_%s_NN.bntx"
       % (ui_shared, FIGHTER, NAME_ID))
 print("    effect transplant: %d file(s) declared under fighter/%s/cmn" % (len(transplant), FIGHTER))
