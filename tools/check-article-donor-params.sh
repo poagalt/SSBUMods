@@ -270,6 +270,22 @@ else:
     print("  ok  controls: spikeball %d unguarded read(s), chrom_sword clean with %d guarded"
           % (sum(u for _, u in ctl_bad['unguarded']), ctl_ok['guarded']))
 
+# ---- any list of weapons, for mod-builder/app (AUDIT_IN / AUDIT_OUT) -----------------------------
+# The same audit, the same controls, for weapons that are not Rat of Doom's rows: AUDIT_IN names a
+# JSON list of [donor fighter, WEAPON_KIND_*] pairs, AUDIT_OUT receives the verdicts. Only after the
+# controls have passed, so a broken scan cannot hand the builder a clean bill.
+import os as _os, json as _json
+if _os.environ.get('AUDIT_IN'):
+    _res = {}
+    for _donor, _wk in _json.load(open(_os.environ['AUDIT_IN'])):
+        _k = wkind.get(_wk)
+        _r = audit(_k, _donor) if _k is not None else None
+        _res['%s:%s' % (_donor, _wk)] = None if _r is None else {
+            'clean': not _r['unguarded'], 'unguarded_fns': len(_r['unguarded']), 'fns': _r['fns'],
+            'dirty_slots': _r['dirty_slots']}
+    _json.dump({'controls_ok': rc == 0, 'verdicts': _res}, open(_os.environ['AUDIT_OUT'], 'w'), indent=1)
+    raise SystemExit(rc)
+
 # ---- the table ----------------------------------------------------------------------------------
 if not rows:
     print("  FAIL no Candidate rows found in %s" % art_rs.split('/')[-1]); rc = 1

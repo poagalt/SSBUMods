@@ -470,6 +470,10 @@ function optionsPanel() {
       h("input", { type: "checkbox", checked: !!o.native_specials, onchange: (e) => setOpt("native_specials", e.target.checked ? true : undefined) }),
       "Run the source's own code (experimental)"),
       "A special with its own status machine (class 3) normally keeps the host's move. On: when the move is self-contained and its statuses land on nothing this character still uses, its source fighter's own compiled status code runs on this character, with the source's params. Each move's fit is shown in the move browser. Not yet proven on hardware."),
+    field("Objects the moves spawn", h("label", { class: "row" },
+      h("input", { type: "checkbox", checked: !!o.clone_articles, onchange: (e) => setOpt("clone_articles", e.target.checked ? true : undefined) }),
+      "Clone them from their sources (experimental)"),
+      "Off: a projectile or prop a ported move spawns is left out. On: each one whose own code passes the donor-param audit is cloned from its source (smashline's clone_weapon, Rat of Doom's rules), its files shipped in every one of the host's costumes. Objects made only of effects hit but cannot be seen. Not yet proven on hardware."),
     field("Size correction", h("label", { class: "row" },
       h("input", { type: "checkbox", checked: o.scale_hitboxes !== false, onchange: (e) => setOpt("scale_hitboxes", e.target.checked ? undefined : false) }),
       "Scale each move to this body"),
@@ -1710,10 +1714,12 @@ function hostFilesPanel(c) {
   api("/api/vanilla/" + c.id).then((v) => {
     body.innerHTML = "";
     const ok = v.total && !v.missing;
+    const articleMissing = (v.missing || 0) - (v.body_missing || 0);
     body.appendChild(h("div", { class: "row", style: { flexWrap: "wrap", gap: "10px" } },
       h("span", { class: "badge " + (ok ? "ok" : "warn") }, ok ? "body shipped" : "body shared"),
       h("span", {}, ok ? `all ${v.total} of ${fname(c.host)}'s model files for these colours are on disk: the body ships as this character's own.`
-        : `${v.missing} of ${v.total} of ${fname(c.host)}'s model files are not on disk, so the body is shared from ${fname(c.host)}'s costumes, and a skin over ${fname(c.host)} on the console can break it.`),
+        : (v.body_missing ? `${v.body_missing} of ${v.total} of ${fname(c.host)}'s model files are not on disk, so the body is shared from ${fname(c.host)}'s costumes, and a skin over ${fname(c.host)} on the console can break it. ` : "")
+          + (articleMissing > 0 ? `${articleMissing} file(s) of the articles to clone are not on disk yet.` : "")),
       ok ? null : h("button", { class: "primary small", title: "Smash must be running, with libarc_network in the skyline plugins (tools/arc-fetch.sh)",
         onclick: () => runJob("fetch") }, "Fetch from the running game")));
   }).catch((e) => { body.innerHTML = ""; body.appendChild(h("div", { class: "msg warn" }, e.message)); });

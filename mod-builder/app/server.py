@@ -467,7 +467,9 @@ class Handler(BaseHTTPRequestHandler):
                 # How many of the game's own files this character needs are on disk (generate.body_files).
                 spec = json.load(open(os.path.join(CHARS, m.group(1) + ".json"), encoding="utf-8"))
                 b = generate.body_files(spec["host"], int(spec.get("colours") or 1))
-                return self.send(200, {"total": len(b["paths"]), "missing": len(b["missing"])})
+                # The body's files, and the cloned articles' (generate.vanilla_needed has both).
+                return self.send(200, {"total": len(b["paths"]), "missing": len(generate.vanilla_needed(spec, db())),
+                                       "body_missing": len(b["missing"])})
             if path == "/api/effect-donors":
                 # Fighters whose effect archive is local, so the source-effects option can carry theirs.
                 return self.send(200, sorted(generate.local_effect_donors()))
