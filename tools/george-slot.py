@@ -94,10 +94,19 @@ def ftp():
     return curl, url
 
 
-def listing(curl, url, path):
-    """(size, relative path) for every file under `path` on the card."""
+def listing(curl, url, path, missing_ok=False):
+    """(size, relative path) for every file under `path` on the card.
+
+    A FAILED LISTING IS NOT AN EMPTY ONE. The first dry run of `deploy` listed the original folder
+    as empty because FTP was down while Smash ran, and `--go` would then have skipped moving it
+    aside and uploaded George beside it. So an unreachable card stops the script; `missing_ok`
+    only allows a folder the server reports as absent (curl 9, access denied; 78, not found)."""
     out = []
     r = curl([url(path.rstrip("/") + "/")])
+    if r.returncode != 0:
+        if missing_ok and r.returncode in (9, 78):
+            return []
+        die("could not list %s on the card (curl rc %d) -- is FTP up?" % (path, r.returncode))
     for line in r.stdout.decode("utf-8", "replace").splitlines():
         f = line.split(None, 8)
         if len(f) < 9:
@@ -200,8 +209,18 @@ def deploy(go):
     if not os.path.isfile(NRO):
         die("no rebuilt plugin at %s" % NRO)
     curl, url = ftp()
-    now = listing(curl, url, ORIGINAL)
-    print("  1. RENAME %s\n        -> %s   (%d file(s))" % (ORIGINAL, PARKED, len(now)))
+    now = listing(curl, url, ORIGINAL, missing_ok=True)
+    parked = listing(curl, url, PARKED, missing_ok=True)
+    if not now and not parked:
+        die("the original is neither at %s nor parked at %s" % (ORIGINAL, PARKED))
+    if now and parked:
+        die("the original is both at %s and parked at %s -- sort that out by hand first" % (ORIGINAL, PARKED))
+    if listing(curl, url, TARGET, missing_ok=True):
+        die("%s already exists on the card -- move it aside by hand first" % TARGET)
+    if now:
+        print("  1. RENAME %s\n        -> %s   (%d file(s))" % (ORIGINAL, PARKED, len(now)))
+    else:
+        print("  1. the original is already parked at %s (%d file(s))" % (PARKED, len(parked)))
     print("  2. upload work/george/ship -> %s" % TARGET)
     print("  3. RENAME %s/plugin.nro -> %s/plugin.nro; upload libgeorge_moveset.nro" % (PLUGINS, PLUGIN_PARKED))
     if not go:
