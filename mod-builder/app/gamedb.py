@@ -43,7 +43,7 @@ SSBH = os.path.join(ROOT, "vendor", "ssbh_lib", "ssbh_data_json.exe")
 SCALES = os.path.join(ROOT, "tools", "scales.tsv")
 ARCMAP = os.path.join(ROOT, "work", "acquire", "arc-paths.txt")
 STATUS_ROOT = os.path.join(ROOT, "vendor", "ssbu-status-all", "ghidra_scripts")
-VERSION = 10
+VERSION = 11
 
 # THE CLASS-3 TEST IS ONE `ls` (handbook/porting-a-move.md): a move whose source has its own
 # status/<Status>/ directory is a status machine, not a script. Which directories belong to a slot,

@@ -62,7 +62,11 @@ CAVEAT_HOST = {
     "nana": "the Ice Climbers are two fighters; Nana runs her own copy of every script",
     "koopag": "Giga Bowser is not selectable on the roster",
 }
-REFUSED_SOURCE = {"miifighter", "miiswordsman", "miigunner"}
+# No fighter is refused as a SOURCE any more. The Mii fighters were, on the grounds that "a Mii's
+# moveset is built per Mii" -- true of their specials, which the move index does not even list, and
+# not of their 28 normals each, which are fixed sets like anyone's (Mii Gunner's forward air is the
+# same move on every Mii). Their normals port like any other fighter's.
+REFUSED_SOURCE = set()
 
 # The movelist. Each slot: (id, label, group, the HOST motion kinds it occupies, the source ACMD
 # scripts that define it, the source motion kinds whose animation it plays).
