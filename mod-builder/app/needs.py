@@ -280,6 +280,9 @@ def collisions(host, ports):
     return out
 
 
+# How many L2CValue arguments a line takes after the fighter (smashline's markers, builder.rs).
+LINE_ARGS = {"check_damage": 1, "notify_event_gimmick": 1, "check_attack": 2, "on_change_lr": 2, "leave_stop": 2}
+
 # A status line's smashline marker (smashline::StatusLine), by the decompile's file name.
 LINE_RUST = {"pre": "Pre", "main": "Main", "end": "End", "init": "Init", "exec": "Exec", "exec_stop": "ExecStop",
              "post": "Post", "exit": "Exit", "map_correction": "MapCorrection", "fix_camera": "FixCamera",
@@ -298,6 +301,17 @@ def lines_by_value(fighter):
         if name in c:
             out[(c[name], line)] = addr
     return out
+
+
+def common_nonspecial(fighter, status_dir):
+    """Whether a fighter's status directory is its override of a common status that is not a
+    special or a Final Smash (Landing, Fall, CliffCatch, Dead): one that runs on any host, with the
+    host's code."""
+    name, _value = kind_const(fighter, status_dir)
+    if not name or not name.startswith("FIGHTER_STATUS_KIND_"):
+        return False
+    rest = name[len("FIGHTER_STATUS_KIND_"):]
+    return not rest.startswith(("SPECIAL_", "FINAL"))
 
 
 def native_plan(src, slot, host, need, clone_articles=False):
@@ -343,9 +357,15 @@ def native_plan(src, slot, host, need, clone_articles=False):
             plan["problems"].append("instance work %s has no value" % w)
             continue
         kind = m.group(1)
-        if w in need.get("work_outside", {}):
+        # SHARED WITH ANOTHER OF THE SOURCE'S STATUSES matters only through one that runs on this
+        # character with code other than the source's: a common status the source overrides
+        # (Landing resetting a landing-lag frame, Fall a cancel flag). The source's own statuses, its
+        # other specials and its Final Smash never run here unless they are ported natively from it,
+        # and then they share the same side table, as on the source.
+        harmful = [d for d in need.get("work_outside", {}).get(w, []) if common_nonspecial(src, d)]
+        if harmful:
             plan["problems"].append("its %s is also used by %s's %s" % (
-                w.split("_INSTANCE_WORK_ID_")[-1].lower(), src, ", ".join(need["work_outside"][w][:3])))
+                w.split("_INSTANCE_WORK_ID_")[-1].lower(), src, ", ".join(harmful[:3])))
             continue
         hostmine = host_work(host, kind)
         if v in hostmine:

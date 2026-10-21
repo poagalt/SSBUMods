@@ -3,6 +3,7 @@
     python -I mod-builder/app/selftest.py               # 12 hosts, generate only (~1 min)
     python -I mod-builder/app/selftest.py --build       # and compile each (minutes per new crate)
     python -I mod-builder/app/selftest.py --seed 3 --hosts mario,fox
+    python -I mod-builder/app/selftest.py --native --seed 5   # random NATIVE specials, every option on
 
 Each character puts a random class-2 move of a random source in every slot of a host, so the
 generator meets script shapes no hand-picked character would. A pass is a character that generates
@@ -25,6 +26,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import gamedb  # noqa: E402
 import generate  # noqa: E402
+import needs  # noqa: E402
 
 HOSTS = ["mario", "koopa", "kirby", "littlemac", "samus", "link", "ness", "inkling", "cloud", "dedede", "shizue", "pikmin"]
 
@@ -56,7 +58,11 @@ def main():
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--hosts", default=",".join(HOSTS))
     ap.add_argument("--build", action="store_true")
+    ap.add_argument("--native", action="store_true",
+                    help="instead: per host, a random special that runs natively in each special slot, every option on, built")
     args = ap.parse_args()
+    if args.native:
+        sys.exit(native_run(args))
     db = gamedb.load()
     rnd = random.Random(args.seed)
     srcs = [f["id"] for f in db["fighters"] if f["source"] == "ok"]
@@ -111,6 +117,51 @@ def main():
                 print("  ok   %s compiles in one pass (%.0fs)" % (what, time.time() - t0))
     print("\n%d character(s), %d failed, %d script(s) quarantined in all" % (len(args.hosts.split(",")), failed, quarantines))
     sys.exit(1 if failed else 0)
+
+
+NATIVE_HOSTS = ["fox", "mario", "pikachu", "link", "samus", "kirby"]
+
+
+def native_run(args):
+    """Random native specials: per host, one special per slot chosen among those whose own code can
+    run there (needs.native_plan, cloning and remapping counted), built with every option on. The
+    native path's code is generated per move, so the moves it meets matter as the script shapes do."""
+    db = gamedb.load()
+    rnd = random.Random(args.seed)
+    failed = 0
+    for n, host in enumerate(NATIVE_HOSTS):
+        moves = {}
+        for slot in ("neutralb", "sideb", "upb", "downb"):
+            fits = []
+            for src, ms in sorted(db["moves"].items()):
+                m = ms.get(slot)
+                if src == host or not m or m.get("klass") != 3:
+                    continue
+                need = needs.analyse(src, slot, m)
+                if not needs.native_plan(src, slot, host, need, clone_articles=True)["problems"]:
+                    fits.append(src)
+            if fits:
+                moves[slot] = rnd.choice(fits)
+        cid = "native%d" % n
+        spec = {"id": cid, "name": "Native %d" % n, "name_id": cid, "host": host, "base": 40 + n, "colours": 1,
+                "moves": moves, "stats": {}, "options": {"native_specials": True, "remap_statuses": True,
+                                                        "clone_articles": True, "effects": "source"}}
+        qpath = os.path.join(generate.OUT_ROOT, cid, "quarantine.json")
+        if os.path.isfile(qpath):
+            os.remove(qpath)
+        t0 = time.time()
+        r = generate.generate(spec, db, progress=lambda m: None)
+        b = generate.build(spec, db) if r.get("ok") else {"ok": False, "errors": r.get("errors")}
+        q = b.get("quarantined") or []
+        native = [k for k, v in (r.get("slots") or {}).items() if v.get("native")]
+        what = "%-8s %s; native: %s" % (host, ", ".join("%s %s" % kv for kv in sorted(moves.items())), ", ".join(sorted(native)) or "none")
+        if not b.get("ok") or q:
+            failed += 1
+            print("  FAIL %s: %s" % (what, b.get("errors") or "quarantined %s" % ", ".join(q)))
+        else:
+            print("  ok   %s (%.0fs)" % (what, time.time() - t0))
+    print("\n%d native character(s), %d failed" % (len(NATIVE_HOSTS), failed))
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

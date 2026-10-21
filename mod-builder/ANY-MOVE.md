@@ -105,9 +105,14 @@ Each stage is proven on hardware before the next widens the set.
    * Ids the host uses for its own meaning (since 2026-10-21) go to the side table only while the
      source's code or one of its statuses runs, and the host's slot answers everywhere else
      (`SHIM_CTX`).
-   * On Fox that and remapping together take the native ports from 60 to 125 of the 329 specials
-     (38%). The next blockers are fighter-system calls (34), instance work the source's other
-     statuses also touch (33), grabs (27), and changes to statuses outside the move (17).
+   * Instance work the source's other statuses also touch is refused only when one of those is a
+     common, non-special status it overrides (Landing, Fall, CliffCatch, Dead). That status runs
+     here with the host's code, so the source's reset would be missing. Its own statuses, other
+     specials and Final Smash never run here unless ported from it, and then they share the table.
+   * A move also takes the source's own statuses it changes to (`needs.closure_dirs`).
+   * On Fox all of that plus remapping takes the native ports from 60 to 150 of the 329 specials
+     (46%). The next blockers are fighter-system calls (36), grabs (30), instance work shared with
+     a common status override (15), and changes to statuses outside the move (13).
 3. **Status-kind remapping** (built 2026-10-21, the `remap_statuses` option; awaiting its hardware
    test, "Remap Test": Fox with Captain Falcon's side special, Marth's down special and Meta
    Knight's up special, all three collision-blocked before). A colliding status is installed at a

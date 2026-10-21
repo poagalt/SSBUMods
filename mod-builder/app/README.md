@@ -75,6 +75,7 @@ compiler's own error lines, left out, and the character generated again. The rep
 python -I mod-builder/app/parity.py        # the reference preset against Rat of Doom, box by box
 python -I mod-builder/app/selftest.py --build   # 12 random characters: generate and compile in one pass
 python -I mod-builder/app/selftest.py --build --seed 23   # another twelve; any seed is a new draw
+python -I mod-builder/app/selftest.py --native --seed 5   # six hosts, a random NATIVE special per slot, every option on
 ```
 
 The target is 0 quarantined scripts. When a seed finds a new script shape, give it a rule in
@@ -89,7 +90,12 @@ the build has to quarantine is counted and named, and a character that does not 
 fails the run. With `--build` it also builds three fixed characters that use the options together:
 native specials with a cloned article and donor params, status remapping, and a source's override
 of a shared status. Those options' code is generated only when a move needs it, so a random draw
-rarely meets them together.
+rarely meets them together. `--native` builds characters whose four specials all run natively,
+each chosen at random among those that fit the host: the native path generates code per move (each
+line's own signature, the dumped scripts kept as fallbacks), so its moves need a draw of their own.
+Its first run found three generator gaps (2026-10-21): lines with arguments (`CheckAttack` takes two
+L2CValues), a macro printed bare (`AREA_WIND_2ND_RAD(...)`), and a misprinted hash
+(`Hash40::new("virtualguardianb)"`).
 
 ## Seeing a move before you pick it
 

@@ -288,6 +288,24 @@ pub unsafe fn function(source: usize, offset: usize) -> Option<unsafe extern "C"
     Some(std::mem::transmute::<usize, unsafe extern "C" fn(&mut L2CFighterCommon) -> L2CValue>(b as usize + offset))
 }
 
+/// A line function taking one L2CValue (CheckDamage, NotifyEventGimmick), as the source registered it.
+pub unsafe fn function1(source: usize, offset: usize) -> Option<unsafe extern "C" fn(&mut L2CFighterCommon, &L2CValue) -> L2CValue> {
+    let b = base(source);
+    if b == 0 {
+        return None;
+    }
+    Some(std::mem::transmute::<usize, unsafe extern "C" fn(&mut L2CFighterCommon, &L2CValue) -> L2CValue>(b as usize + offset))
+}
+
+/// A line function taking two (CheckAttack, OnChangeLr, LeaveStop).
+pub unsafe fn function2(source: usize, offset: usize) -> Option<unsafe extern "C" fn(&mut L2CFighterCommon, &L2CValue, &L2CValue) -> L2CValue> {
+    let b = base(source);
+    if b == 0 {
+        return None;
+    }
+    Some(std::mem::transmute::<usize, unsafe extern "C" fn(&mut L2CFighterCommon, &L2CValue, &L2CValue) -> L2CValue>(b as usize + offset))
+}
+
 /// The source's compiled script at `offset`, called as the engine calls a registered script, or
 /// false when its module is not loaded (the caller then runs the dumped port).
 pub unsafe fn script(source: usize, offset: usize, agent: &mut smash::lua2cpp::L2CAgentBase) -> bool {
@@ -308,11 +326,16 @@ pub unsafe fn script(source: usize, offset: usize, agent: &mut smash::lua2cpp::L
 
 /// Source `source`'s status function, called with its own status numbering in view (`REMAP`).
 pub unsafe fn run(fighter: &mut L2CFighterCommon, source: usize, f: unsafe extern "C" fn(&mut L2CFighterCommon) -> L2CValue) -> L2CValue {
+    run_with(fighter, source, |fighter| f(fighter))
+}
+
+/// The same for a line of any signature: `call` makes the call.
+pub unsafe fn run_with(fighter: &mut L2CFighterCommon, source: usize, call: impl FnOnce(&mut L2CFighterCommon) -> L2CValue) -> L2CValue {
     let outer = (INSIDE, SOURCE);
     INSIDE = fighter.module_accessor as usize;
     SOURCE = source;
     let swapped = if REMAP.is_empty() { None } else { Some(present_source(fighter)) };
-    let r = f(fighter);
+    let r = call(fighter);
     if let Some(saved) = swapped {
         restore(fighter, saved);
     }
@@ -448,32 +471,60 @@ unsafe fn status_kind_interrupt(boma: *mut BattleObjectModuleAccessor) -> u64 {
     match context(boma) { Some(src) => to_source(src, k as i32) as u64, None => k }
 }
 
+/// The status a request from the source's code means here, the first REMAP_LOG_MAX translations
+/// logged (LOG_PATH): the evidence, after a hardware test, that the source's requests were seen.
+static mut REMAP_LOGGED: usize = 0;
+const REMAP_LOG_MAX: usize = 16;
+
+unsafe fn request_here(boma: *mut BattleObjectModuleAccessor, kind: i32, via: &str) -> i32 {
+    let Some(src) = context(boma) else { return kind };
+    let k = to_here(src, kind);
+    if k != kind && REMAP_LOGGED < REMAP_LOG_MAX {
+        REMAP_LOGGED += 1;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(LOG_PATH) {
+            use std::io::Write;
+            let _ = writeln!(f, "remap: {} {} 0x{:x} -> 0x{:x}", SOURCES[src].name, via, kind, k);
+        }
+    }
+    k
+}
+
 #[skyline::hook(replace = StatusModule::change_status_request_from_script)]
 unsafe fn change_status_request_from_script(boma: *mut BattleObjectModuleAccessor, kind: i32, arg: bool) -> u64 {
-    let k = match context(boma) { Some(src) => to_here(src, kind), None => kind };
+    let k = request_here(boma, kind, "change_status_request_from_script");
     original!()(boma, k, arg)
 }
 
 #[skyline::hook(replace = StatusModule::change_status_request)]
 unsafe fn change_status_request(boma: *mut BattleObjectModuleAccessor, kind: i32, arg: bool) -> u64 {
-    let k = match context(boma) { Some(src) => to_here(src, kind), None => kind };
+    let k = request_here(boma, kind, "change_status_request");
     original!()(boma, k, arg)
 }
 
 #[skyline::hook(replace = StatusModule::change_status_force)]
 unsafe fn change_status_force(boma: *mut BattleObjectModuleAccessor, kind: i32, arg: bool) -> u64 {
-    let k = match context(boma) { Some(src) => to_here(src, kind), None => kind };
+    let k = request_here(boma, kind, "change_status_force");
     original!()(boma, k, arg)
 }
 
 #[skyline::hook(replace = StatusModule::set_status_kind_interrupt)]
 unsafe fn set_status_kind_interrupt(boma: *mut BattleObjectModuleAccessor, kind: i32) {
-    let k = match context(boma) { Some(src) => to_here(src, kind), None => kind };
+    let k = request_here(boma, kind, "set_status_kind_interrupt");
     original!()(boma, k)
 }
 
 /// A line the source's status does not have.
 pub unsafe extern "C" fn blank(_fighter: &mut L2CFighterCommon) -> L2CValue {
+    0.into()
+}
+
+/// The same, for the lines that take arguments (smashline's markers): CheckDamage and
+/// NotifyEventGimmick one L2CValue, CheckAttack, OnChangeLr and LeaveStop two.
+pub unsafe extern "C" fn blank1(_fighter: &mut L2CFighterCommon, _a: &L2CValue) -> L2CValue {
+    0.into()
+}
+
+pub unsafe extern "C" fn blank2(_fighter: &mut L2CFighterCommon, _a: &L2CValue, _b: &L2CValue) -> L2CValue {
     0.into()
 }
 

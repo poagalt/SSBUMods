@@ -870,7 +870,17 @@ def raw_unknown_macro(line):
     (an integer literal as an integer, a decimal one as f32), then the sv_animcmd call. A call
     whose value is used (IS_RANDOM in a condition) is not a statement, and stays dropped."""
     m = MACRO_CALL.search(line)
-    if not m or m.group(2) in known_macros() or m.group(2) not in sv_animcmd_fns():
+    if not m:
+        # THE BARE FORM: `AREA_WIND_2ND_RAD(1, 1.8, 0.02, 1000, 1, 0, 4, 42);` with neither `macros::`
+        # nor the agent (Wario's down special): an sv_animcmd function the dump printed with the
+        # values it pushes as arguments.
+        b = BARE_SV_CALL.match(line)
+        if not b or b.group(2) in known_macros() or b.group(2) not in sv_animcmd_fns():
+            return line
+        m = re.match(r"^(\s*)(%s)\((.*)\)(;\s*)$" % re.escape(b.group(2)), line)
+        args = [a.strip() for a in split_args(m.group(3) or "")] if (m.group(3) or "").strip() else []
+        return m.group(1) + raw_sv_block(m.group(2), args) + m.group(4)[1:]
+    if m.group(2) in known_macros() or m.group(2) not in sv_animcmd_fns():
         return line
     if line[:m.start()].strip() not in ("",):
         return line
@@ -881,8 +891,31 @@ def raw_unknown_macro(line):
     # the game pushed. The nearest macro the crate does have with the same arguments says it
     # (EFFECT_FOLLOW for EFFECT_FOLLOW_NO_SCALE): its f32 and ToF32 parameters are floats. Without
     # one, every number of an effect, flash or quake is a float, as in all of the crate's own.
-    types = sibling_types(m.group(2), len(args))
-    floaty = re.search(r"EFFECT|FLASH|QUAKE|LIGHT", m.group(2)) is not None
+    return line[:m.start()] + raw_sv_block(m.group(2), args) + m.group(4)[2:]
+
+
+BARE_SV_CALL = re.compile(r"^(\s*)([A-Z][A-Z0-9_]+)\(")
+
+
+def bare_to_macro(line):
+    """`AREA_WIND_2ND_RAD(1, 1.8, ...);` -- a macro the dump printed without `macros::` and without the
+    agent (Wario's down special) -- as the macro call it is, when the crate has the macro and it takes
+    exactly those arguments."""
+    m = re.match(r"^(\s*)([A-Z][A-Z0-9_]+)\((.*)\)(;\s*)$", line)
+    if not m or m.group(2) not in known_macros():
+        return line
+    args = [a.strip() for a in split_args(m.group(3))] if m.group(3).strip() else []
+    if macro_arity(m.group(2)) != len(args):
+        return line
+    return "%smacros::%s(agent%s)%s" % (m.group(1), m.group(2), "".join(", " + a for a in args), m.group(4))
+
+
+def raw_sv_block(name, args):
+    """{ the lua stack pushed with `args`, then sv_animcmd::name }, for raw_unknown_macro."""
+    if any("macros::" in a or not a for a in args):
+        return "/* not a statement the crate can make: %s */" % name
+    types = sibling_types(name, len(args))
+    floaty = re.search(r"EFFECT|FLASH|QUAKE|LIGHT", name) is not None
     pushes = []
     for k, a in enumerate(args):
         t = types[k] if types else None
@@ -892,8 +925,8 @@ def raw_unknown_macro(line):
             else:
                 a = a.split(".")[0] + ("u64" if t == "u64" else "i32")
         pushes.append("agent.push_lua_stack(&mut (%s).into());" % a)
-    return line[:m.start()] + "{ agent.clear_lua_stack(); %s smash::app::sv_animcmd::%s(agent.lua_state_agent); agent.clear_lua_stack(); }" % (
-        " ".join(pushes), m.group(2)) + m.group(4)[2:]
+    return "{ agent.clear_lua_stack(); %s smash::app::sv_animcmd::%s(agent.lua_state_agent); agent.clear_lua_stack(); }" % (
+        " ".join(pushes), name)
 
 
 def unexported(line):
@@ -913,9 +946,15 @@ def unexported(line):
 INT_MUL = re.compile(r"(\b[A-Z][A-Za-z]*Module::[a-z_]*(?:mul|rate|scale)[a-z_]*\(agent\.module_accessor, )(-?\d+)(\s*[,)])")
 
 
+# The dump's misprinted hash: `Hash40::new("virtualguardianb)"`, the call's closing parenthesis inside
+# the string (Pit's down special, Kazuya's jab, Cloud's Final Smash).
+MISQUOTED_HASH = re.compile(r'Hash40::new\("([a-z0-9_]+)\)"')
+
+
 def sanitize(lines):
     out = []
     for l in lines:
+        l = MISQUOTED_HASH.sub(r'Hash40::new("\1")', l)
         # A COSTUME-COLOUR BRANCH takes the source's c00 branch (tools/port-effects.py): this
         # character's colours are 120 and up, which match none of the source's own eight.
         l = COLOUR_READ.sub("0", l)
@@ -1144,6 +1183,7 @@ def port_script(src_text, src_name, new_name, category, host, ratio, bones, rep,
             lines = [re.sub(r"\b%s\b(?!\s*\()" % name, name + "_now", l) for l in lines]
     # A call to a macro the crate lacks but sv_animcmd has survives, and is written out raw at the
     # end (raw_unknown_macro), after the effect and sound rules have read it as the macro it is.
+    lines = [fit_macro_types(bare_to_macro(l)) if bare_to_macro(l) != l else l for l in lines]
     dropped = lambda l: unexported(l) and raw_unknown_macro(l) == l
     n_unk = sum(1 for l in lines if dropped(l))
     if n_unk:
@@ -1710,20 +1750,27 @@ def generate(spec, db=None, progress=None):
             for kind, line, offset in p["lines"]:
                 marker = needs.LINE_RUST[line]
                 name = "native_%s_%s_%x_%s" % (p["slot"], p["source"], kind, line)
+                # The line's own signature (smashline's markers): a CheckAttack takes two L2CValues.
+                n_args = needs.LINE_ARGS.get(line, 0)
+                params = "".join(", a%d: &L2CValue" % i for i in range(n_args))
+                args = "".join(", a%d" % i for i in range(n_args))
+                suffix = str(n_args) if n_args else ""
                 native_fns.append(
                     "// %s's own %s line of status 0x%x, at +0x%x in lua2cpp_%s.nro\n"
-                    "unsafe extern \"C\" fn %s(fighter: &mut L2CFighterCommon) -> L2CValue {\n"
-                    "    match crate::native::function(%d, 0x%x) {\n"
-                    "        Some(f) => crate::native::run(fighter, %d, f),\n"
+                    "unsafe extern \"C\" fn %s(fighter: &mut L2CFighterCommon%s) -> L2CValue {\n"
+                    "    match crate::native::function%s(%d, 0x%x) {\n"
+                    "        Some(f) => crate::native::run_with(fighter, %d, |fighter| f(fighter%s)),\n"
                     "        None => %s,\n"
-                    "    }\n}\n" % (p["source"], line, kind, offset, p["source"], name, si, offset, si,
+                    "    }\n}\n" % (p["source"], line, kind, offset, p["source"], name, params, suffix, si, offset, si, args,
                                    # A remapped status exists only here: with no module there is no
                                    # host line to fall back on (and nothing enters it but the source).
-                                   "crate::native::blank(fighter)" if kind in {b for _a, b in p.get("remap", [])}
-                                   else "smashline::original_status(%s, fighter, 0x%x)(fighter)" % (marker, kind)))
+                                   "crate::native::blank%s(fighter%s)" % (suffix, args) if kind in {b for _a, b in p.get("remap", [])}
+                                   else "smashline::original_status(%s, fighter, 0x%x)(fighter%s)" % (marker, kind, args)))
                 native_regs.append("        .status(%s, 0x%x, %s)" % (marker, kind, name))
             for kind, line in p["blank"]:
-                native_regs.append("        .status(%s, 0x%x, crate::native::blank) // not a line of %s's status" % (needs.LINE_RUST[line], kind, p["source"]))
+                n_args = needs.LINE_ARGS.get(line, 0)
+                native_regs.append("        .status(%s, 0x%x, crate::native::blank%s) // not a line of %s's status" % (
+                    needs.LINE_RUST[line], kind, str(n_args) if n_args else "", p["source"]))
         native_regs.append("        .on_start(crate::native::on_start)")
     with open(os.path.join(plugin, "src", "lib.rs"), "w", encoding="utf-8", newline="\n") as fh:
         header = PLUGIN_HEADER % {"costumes": ", ".join(map(str, costumes)), "crate": crate}
