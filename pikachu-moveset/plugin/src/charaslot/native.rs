@@ -101,11 +101,6 @@ const SET_CHARA_COLOR_UI: usize = 0x3238a70;
 const CHARA_NXX_INDEX: usize = 0x3263540;
 /// `set_chara_cxx_index` [0x32648c0]: (database, ui_chara, colour) -> that colour's cNN_index.
 const CHARA_CXX_INDEX: usize = 0x3264e70;
-/// The announcer's label getter [0x3266830]: (database, want_article, ui_chara, colour) -> the
-/// row's `characall_label[_article]_cNN`. See `narration_label`.
-const NARRATION_LABEL: usize = 0x3266830;
-/// The tag byte above a ui_chara hash; the 16 bits under it are the game's row-index hint.
-const TAG_MASK: u64 = 0xff00_0000_0000_0000;
 
 /// One instruction this module rewrites.
 struct Patch {
@@ -136,7 +131,6 @@ const SITES: &[(usize, u32)] = &[
     (0x3238a70, 0xd106c3ff), (0x3238a74, 0xa91667fc), (0x3238aac, 0x7100b85f),
     (0x3263540, 0xd10243ff), (0x3263544, 0xa9055ff8), (0x3263670, 0xb0008720), (0x3263674, 0x9121f800),
     (0x3264e70, 0xd10243ff), (0x3264e74, 0xa9055ff8), (0x3264fa0, 0xd0008040), (0x3264fa4, 0x91112c00),
-    (0x3266830, 0xd10383ff), (0x3266834, 0xa90967fa), (0x3266864, 0x97fff337),
 ];
 
 extern "C" {
@@ -147,10 +141,7 @@ extern "C" {
 /// The ui_chara each of the eight players last picked, as `record_player_chara` saw it.
 static mut PLAYER_CHARA: [u64; 8] = [0; 8];
 /// How many times each hook has logged, so a CSS session cannot flood the log.
-static mut LOGGED: [u32; 5] = [0; 5];
-/// Whether ui_chara_db took Rat of Doom's row. The announcer redirect points the getter at it, so
-/// without the row it would find nothing and say nothing, where vanilla at least says "Pikachu".
-static mut CHARA_ROW_ADDED: bool = false;
+static mut LOGGED: [u32; 4] = [0; 4];
 
 fn is_rat_row(ui_chara: u64) -> bool {
     ui_chara & HASH_MASK == UI_CHARA_RATOFDOOM
@@ -235,28 +226,6 @@ unsafe fn set_chara_color_ui(ui_chara: u64, colour: i32, mode: i32, a3: u64, a4:
         colour = shown;
     }
     call_original!(ui_chara, colour, mode, a3, a4, a5, a6, a7)
-}
-
-/// THE RESULTS SCREEN ASKS PIKACHU'S ROW (2026-10-20: "pikachu wins" played at the end of a game).
-/// It reads the winner's call through this getter with the fighter's own (ui_chara_pikachu, 120),
-/// the same in-battle pair `set_chara_color_ui` sees in mode 2. So it gets Pikachu's label, not
-/// this row's. The answer is CSK's mode-2 rule applied here too: (ui_chara_pikachu, a Rat
-/// costume) is this row at its own colour, where `is_article` picks the victory call. The
-/// row-index hint under the tag byte is cleared, so the getter finds the row by its hash.
-#[skyline::hook(offset = NARRATION_LABEL)]
-unsafe fn narration_label(db: *mut u8, want_article: i32, ui_chara: u64, colour: u32, a4: u64, a5: u64, a6: u64, a7: u64) -> u64 {
-    let mut ui_chara = ui_chara;
-    let mut colour = colour;
-    if CHARA_ROW_ADDED && ui_chara & HASH_MASK == UI_CHARA_PIKACHU && RAT_COSTUMES.contains(&(colour as usize)) {
-        let shown = ui_colour(colour);
-        note(3, format!(
-            "[rat] CHARASLOT announcer (ui_chara_pikachu, {colour}) -> (ui_chara_ratofdoom, {shown}), want_article {want_article}"));
-        ui_chara = (ui_chara & TAG_MASK) | UI_CHARA_RATOFDOOM;
-        colour = shown;
-    } else if is_rat_row(ui_chara) {
-        note(4, format!("[rat] CHARASLOT announcer asked for ui_chara_ratofdoom colour {colour}, want_article {want_article}"));
-    }
-    call_original!(db, want_article, ui_chara, colour, a4, a5, a6, a7)
 }
 
 #[skyline::hook(offset = CHARA_NXX_INDEX)]
@@ -441,11 +410,7 @@ fn on_worker(hash: u64, data: *mut u8, length: usize, out_size: &mut usize, name
 }
 
 extern "C" fn chara_db_callback(hash: u64, data: *mut u8, length: usize, out_size: &mut usize) -> bool {
-    let added = on_worker(hash, data, length, out_size, "ui_chara_db", edit_chara_db);
-    if added {
-        unsafe { CHARA_ROW_ADDED = true };
-    }
-    added
+    on_worker(hash, data, length, out_size, "ui_chara_db", edit_chara_db)
 }
 
 extern "C" fn layout_db_callback(hash: u64, data: *mut u8, length: usize, out_size: &mut usize) -> bool {
@@ -484,14 +449,13 @@ pub fn install() {
                 Err(_) => crate::telemetry::sink::diag(format!("[rat] CHARASLOT native: PATCH FAILED {}", p.what)),
             }
         }
-        skyline::install_hooks!(record_player_chara, pre_process_player_info, set_chara_color_ui, chara_nxx_index, chara_cxx_index,
-                                narration_label);
+        skyline::install_hooks!(record_player_chara, pre_process_player_info, set_chara_color_ui, chara_nxx_index, chara_cxx_index);
         arcrop_register_callback(UI_CHARA_DB, UI_CHARA_DB_MAX, chara_db_callback);
         arcrop_register_callback(UI_LAYOUT_DB, UI_LAYOUT_DB_MAX, layout_db_callback);
         // The labels above name the calls; the sound label table is what makes them playable.
         super::sli::install();
         crate::telemetry::sink::diag(format!(
-            "[rat] CHARASLOT native: {} words verified against 13.0.5; 5 patches, 6 hooks, 2 database callbacks in. \
+            "[rat] CHARASLOT native: {} words verified against 13.0.5; 5 patches, 5 hooks, 2 database callbacks in. \
              ui_chara_ratofdoom ({UI_CHARA_RATOFDOOM:#x}) clones ui_chara_pikachu with {} colour(s) -> costume(s) {RAT_COSTUMES:?}",
             SITES.len(), RAT_COSTUMES.len()));
     }

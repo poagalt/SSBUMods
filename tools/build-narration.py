@@ -24,6 +24,7 @@ and with its sample count set to the new clip's, so the call plays at the announ
 group and priority. THE AUDIO is encoded by tools/dspadpcm.py to the same 48 kHz mono IDSP the bank's
 own calls use, and loudness-matched to Pikachu's call: the source clips sit about 10 dB under and
 10 dB over it, and the victory clip clips. Set MATCH_LOUDNESS = False to ship them as they are.
+On top of that match goes the user's VOLUME (2.5x), with peaks rounded under the ceiling where a clip has no room.
 
 One more input: the copies of this .nus3audio that other card mods ship (MERGED below), whose
 changed calls are carried in so that this file can replace theirs without silencing them.
@@ -56,6 +57,13 @@ CALLS = [
 ]
 MATCH_LOUDNESS = True
 PEAK_LIMIT = 32000
+# THE USER'S VOLUME (2026-10-20, after hearing both calls in game: "increase the volume on both by
+# 250%", read as 2.5 times what shipped, +8.0 dB). It is applied on top of the loudness match.
+# "BOX PIKACHU" has the headroom for it. "pikachu busted" already peaked at full scale, as
+# Pikachu's own call does, so plain 2.5x would clip about 2% of its samples. saturate() rounds
+# those peaks under the ceiling instead: +7.0 dB of the +8.0, the most it has room for.
+VOLUME = 2.5
+KNEE = 0.8
 
 # OTHER MODS ON THE CARD THAT REPLACE THIS SAME .nus3audio, folded in (2026-10-20). ARCropolis
 # serves ONE file per path: a second mod shipping vc_narration_characall.nus3audio is a conflict
@@ -107,6 +115,29 @@ def write_tones_rs(template_tone, calls):
     if old != text:
         with open(TONES_RS, "w", encoding="utf-8", newline="") as fh:
             fh.write(text)
+
+
+def saturate(pcm, gain, ceiling):
+    """pcm times gain, with everything past KNEE of the ceiling bent smoothly (tanh) under it.
+
+    Measured on "pikachu busted" at 2.5x, against the alternatives:
+    - A look-ahead peak limiter came out only +3.8 to +4.8 dB louder. The clip is dense with
+      full-scale peaks, so the limiter held the gain down most of the time.
+    - Hard clipping came out +7.1 dB louder, but cut 2.35% of the samples flat.
+    - This came out +7.0 dB louder, with 4.7% of the samples rounded instead of cut.
+    Below the knee it is plain gain, so a clip with the headroom gets exactly VOLUME.
+    Returns the samples and how many were bent."""
+    k = KNEE * ceiling
+    out = []
+    bent = 0
+    for v in pcm:
+        x = v * gain
+        a = abs(x)
+        if a > k:
+            bent += 1
+            a = k + (ceiling - k) * math.tanh((a - k) / (ceiling - k))
+        out.append(dsp.clamp16(int(round(math.copysign(a, x)))))
+    return out, bent
 
 
 def die(msg):
@@ -195,13 +226,17 @@ for label, clip, what in CALLS:
         level = rms(pcm)
         peak = max(abs(x) for x in pcm) or 1
         gain = min(target / level if level > 0 else 1.0, PEAK_LIMIT / peak)
-        pcm = [dsp.clamp16(int(round(x * gain))) for x in pcm]
+    matched = rms(pcm) * gain
+    pcm, touched = saturate(pcm, gain * VOLUME, PEAK_LIMIT)
+    louder = 20 * math.log10(rms(pcm) / matched) if matched > 0 else 0.0
     blob, n, snr = dsp.idsp(pcm)
     rec = set_count(renamed(template_rec, label), t_rate, t_count, n)
     records.append(rec)
     names.append(label)
     out.append(dict(entries[ti], id=len(out), name=label, data=blob, key=((1 << 40) + len(out), len(blob))))
-    report.append("%s <- %s (%.2f s, gain %+.1f dB, SNR %.1f dB)" % (label, clip, n / dsp.RATE, 20 * math.log10(gain), snr))
+    report.append("%s <- %s (%.2f s, match %+.1f dB, then x%g: %+.1f dB louder, %.2f%% of samples rounded, peak %d, SNR %.1f dB)"
+                  % (label, clip, n / dsp.RATE, 20 * math.log10(gain), VOLUME, louder, 100.0 * touched / max(1, len(pcm)),
+                     max(abs(v) for v in pcm), snr))
 
 new_bank = blib.build(bank, records)
 back = blib.tones(new_bank)
