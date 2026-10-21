@@ -55,7 +55,11 @@ compiler's own error lines, left out, and the character generated again. The rep
 
 - **Class-3 moves** (a special with its own status machine, or a normal like DK's cargo throw) keep
   the host's move. Rat of Doom's four specials were transcribed by hand for this reason
-  (`mod-builder/PLAN.md`, "the hard class").
+  (`mod-builder/PLAN.md`, "the hard class"). For each one the builder writes a **transcription
+  scaffold** beside the plugin, `out/<id>/scaffold/<slot>_<source>/`: one `.rs` per status the
+  source really has, one function per line (pre, main, end... from the decompile's own file list),
+  the game's decompiled C inline, and a README of the motions, the source's own constants and the
+  params it names (resolved through ParamLabels). The Build report links each one.
 - **Articles** a move spawns (projectiles, swords) are stripped: the move ships without its object.
 - **Fighter effects** of the source are dropped by default (`sys_*` only, ADR 0002). With the
   **Effects: the sources' own** option they are kept for every source whose effect archive is on
@@ -75,7 +79,19 @@ python -I mod-builder/app/selftest.py --build   # 12 random characters: generate
 `parity.py` compares every generated game script of the Rat of Doom preset with the hand-built,
 hardware-measured port (31 of 31 match as of 2026-10-21). `selftest.py` puts a random move in every
 slot of twelve hosts, so the generator meets script shapes no hand-picked character would; a script
-the build would have to quarantine counts as a failure there.
+the build has to quarantine is counted and named, and a character that does not compile even then
+fails the run.
+
+## Seeing a move before you pick it
+
+The move browser (Moves → any slot) and the Overview's **moveset reel** play a move on its source
+fighter's own skeleton with its own animation (`pose.py`): the skeleton from `model.nusktb`, each
+frame from the `.nuanmb` decoded by `vendor/ssbh_lib/ssbh_data_json.exe`, every hitbox placed on
+the bone it is anchored to (spheres and capsules, coloured by id, launch angle drawn), the body's
+hurtboxes from `vl.prc` `hit_data` (blue while intangible), and optionally a grey ghost of the
+host's own move for reach. Frames are the move index's script frames; script frame N is game frame
+N+1. FT_MOTION_RATE is shown, not applied, so a move that changes its rate plays at the
+animation's own pace.
 
 ## Files
 
@@ -86,6 +102,7 @@ the build would have to quarantine counts as a failure there.
 | `catalog.py` | names only: fighters, slots, stat groups, support tiers |
 | `generate.py` | a spec -> the mod tree, the plugin crate, the roster row |
 | `deploy.py` | FTP to the console: dry run first, nothing deleted, everything verified |
+| `pose.py` | a motion posed frame by frame, its hitboxes and hurtboxes on their bones |
 | `parity.py` | the reference preset against Rat of Doom's port |
 | `selftest.py` | random characters, generated and compiled |
 | `web/` | the GUI |
