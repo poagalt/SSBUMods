@@ -280,3 +280,11 @@ pre.code { background: var(--bg2); border: 1px solid var(--line); border-radius:
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
 @media (max-width: 820px) { .layout { grid-template-columns: 1fr; } .sidebar { display: none; } .steps { grid-template-columns: 1fr 1fr; } .hero { grid-template-columns: 1fr; } }
+
+/* ---- library favourites, job progress ---- */
+.star { cursor: pointer; color: var(--faint); font-size: 16px; padding: 0 4px; transition: transform var(--speed), color var(--speed); }
+.star:hover { transform: scale(1.25); color: var(--accent2); }
+.star.on { color: var(--accent2); }
+.progress { height: 4px; border-radius: 999px; background: var(--bg2); overflow: hidden; margin: 0 0 10px; }
+.progress > div { height: 100%; width: 35%; border-radius: 999px; background: linear-gradient(90deg, var(--accent), var(--accent2)); animation: sweep 1.2s ease-in-out infinite; }
+@keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(300%); } }

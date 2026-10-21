@@ -155,13 +155,22 @@ function renderLibrary() {
   const q = $("#lib-search").value.trim().toLowerCase();
   const sort = $("#lib-sort").value;
   const hostFilter = S.ui.libHost || "";
-  let list = S.chars.filter((c) => (!q || [c.name, c.name_id, fname(c.host), ...(c.tags || [])].join(" ").toLowerCase().includes(q)) && (!hostFilter || c.host === hostFilter));
-  list.sort((a, b) => sort === "name" ? (a.name || "").localeCompare(b.name || "")
+  const tagFilter = S.ui.libTag || "";
+  let list = S.chars.filter((c) => (!q || [c.name, c.name_id, fname(c.host), ...(c.tags || [])].join(" ").toLowerCase().includes(q))
+    && (!hostFilter || c.host === hostFilter) && (!tagFilter || (tagFilter === "★" ? c.favourite : (c.tags || []).includes(tagFilter))));
+  list.sort((a, b) => (b.favourite ? 1 : 0) - (a.favourite ? 1 : 0) || (sort === "name" ? (a.name || "").localeCompare(b.name || "")
     : sort === "host" ? fname(a.host).localeCompare(fname(b.host)) || (a.name || "").localeCompare(b.name || "")
     : sort === "moves" ? charMoves(b) - charMoves(a)
-    : (b._saved || 0) - (a._saved || 0));
+    : sort === "generated" ? (b._generated || 0) - (a._generated || 0)
+    : (b._saved || 0) - (a._saved || 0)));
   const lib = $("#library");
   lib.innerHTML = "";
+  const tags = [...new Set(S.chars.flatMap((c) => c.tags || []))].sort();
+  if (tags.length || S.chars.some((c) => c.favourite)) {
+    lib.appendChild(h("div", { class: "row", style: { padding: "0 4px 6px", gap: "4px" } },
+      ["★", ...tags].map((t) => h("span", { class: "badge" + (tagFilter === t ? " ok" : ""), style: { cursor: "pointer" },
+        title: t === "★" ? "favourites" : "tag", onclick: () => { S.ui.libTag = tagFilter === t ? "" : t; renderLibrary(); } }, t))));
+  }
   const hosts = [...new Set(S.chars.map((c) => c.host))];
   if (hosts.length > 1) {
     lib.appendChild(h("div", { class: "row", style: { padding: "0 4px 8px", gap: "4px" } },
@@ -170,6 +179,15 @@ function renderLibrary() {
   }
   if (!list.length) lib.appendChild(h("div", { class: "faint", style: { padding: "10px" } }, q ? "No character matches." : "No characters yet."));
   list.forEach((c, i) => {
+    const star = h("span", { class: "star" + (c.favourite ? " on" : ""), title: c.favourite ? "Unpin" : "Pin to the top",
+      onclick: async (e) => {
+        e.stopPropagation();
+        const spec = await api("/api/characters/" + c.id);
+        spec.favourite = !spec.favourite;
+        await api("/api/characters/" + c.id, { method: "PUT", body: spec });
+        if (S.cur && S.cur.id === c.id) S.cur.favourite = spec.favourite;
+        await loadLibrary();
+      } }, c.favourite ? "★" : "☆");
     const item = h("div", { class: "lib-item" + (S.cur && S.cur.id === c.id ? " active" : ""), style: { animationDelay: (i * 18) + "ms" }, onclick: () => openChar(c.id) },
       charAvatar(c),
       h("div", { class: "meta" },
@@ -178,7 +196,7 @@ function renderLibrary() {
         h("div", { class: "badges" },
           c._generated ? h("span", { class: "badge ok" }, "generated") : h("span", { class: "badge" }, "draft"),
           c._built ? h("span", { class: "badge ok" }, "built") : null,
-          (c.tags || []).slice(0, 2).map((t) => h("span", { class: "badge" }, t)))));
+          (c.tags || []).slice(0, 2).map((t) => h("span", { class: "badge" }, t)))), star);
     lib.appendChild(item);
   });
 }
@@ -999,9 +1017,54 @@ function tabOverview() {
         h("select", { onchange: (e) => { S.ui.compare = e.target.value; renderTab(); } },
           h("option", { value: "" }, "Compare with…"), S.db.fighters.filter((f) => f.has_stats).sort((a, b) => a.name.localeCompare(b.name)).map((f) => h("option", { value: f.id, selected: S.ui.compare === f.id }, f.name)))),
       radar(c, S.ui.compare))),
+    h("div", { class: "panel", style: { marginTop: "16px" } }, h("h3", {}, "Speed against power, slot by slot"), scatter(c)),
     h("div", { class: "grid2", style: { marginTop: "16px" } },
       h("div", { class: "panel" }, h("h3", {}, "Key stats"), h("div", { class: "legend" }, h("span", {}, h("i", { style: { background: "var(--text)", width: "3px" } }), fname(c.host) + " (marker)"), h("span", {}, h("i", { style: { background: "var(--accent)" } }), c.name), h("span", {}, "scale: the roster's min to max")), bars),
       h("div", { class: "panel" }, h("h3", {}, "Moveset"), moves)));
+}
+function scatter(c) {
+  const pts = [];
+  for (const slot of S.db.slots) {
+    const src = (c.moves || {})[slot.id];
+    const ported = src && src !== c.host;
+    const hm = moveOf(c.host, slot.id), m = moveOf(ported ? src : c.host, slot.id);
+    if (m && typeof m.first_active === "number" && typeof m.max_damage === "number")
+      pts.push({ slot, m, hm, ported, src });
+  }
+  if (!pts.length) return h("p", { class: "muted" }, "No move with both a startup and a damage to plot.");
+  const xs = pts.flatMap((p) => [p.m.first_active, p.hm && typeof p.hm.first_active === "number" ? p.hm.first_active : p.m.first_active]);
+  const ys = pts.flatMap((p) => [p.m.max_damage, p.hm && typeof p.hm.max_damage === "number" ? p.hm.max_damage : p.m.max_damage]);
+  const W = 900, H = 300, L = 46, B = 34, T = 10, R = 14;
+  const x0 = 0, x1 = Math.max(10, ...xs) * 1.08, y0 = 0, y1 = Math.max(10, ...ys) * 1.1;
+  const X = (v) => L + ((v - x0) / (x1 - x0)) * (W - L - R), Y = (v) => H - B - ((v - y0) / (y1 - y0)) * (H - B - T);
+  const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, width: "100%", role: "img", "aria-label": "startup against damage" });
+  for (let v = 0; v <= x1; v += x1 > 40 ? 10 : 5) {
+    svg.appendChild(s("line", { x1: X(v), x2: X(v), y1: T, y2: H - B, stroke: "var(--line)" }));
+    svg.appendChild(s("text", { x: X(v), y: H - B + 16, fill: "var(--faint)", "font-size": 11, "text-anchor": "middle" }, v));
+  }
+  for (let v = 0; v <= y1; v += y1 > 30 ? 10 : 5) {
+    svg.appendChild(s("line", { x1: L, x2: W - R, y1: Y(v), y2: Y(v), stroke: "var(--line)" }));
+    svg.appendChild(s("text", { x: L - 8, y: Y(v) + 4, fill: "var(--faint)", "font-size": 11, "text-anchor": "end" }, v + "%"));
+  }
+  svg.appendChild(s("text", { x: W - R, y: H - 4, fill: "var(--muted)", "font-size": 11, "text-anchor": "end" }, "startup frame → (left is faster)"));
+  svg.appendChild(s("text", { x: L, y: T + 2, fill: "var(--muted)", "font-size": 11 }, "↑ damage"));
+  for (const p of pts) {
+    if (p.ported && p.hm && typeof p.hm.first_active === "number" && typeof p.hm.max_damage === "number") {
+      svg.appendChild(s("line", { x1: X(p.hm.first_active), y1: Y(p.hm.max_damage), x2: X(p.m.first_active), y2: Y(p.m.max_damage),
+        stroke: "var(--accent)", "stroke-dasharray": "3 3", opacity: .55 }));
+      svg.appendChild(s("circle", { cx: X(p.hm.first_active), cy: Y(p.hm.max_damage), r: 4, fill: "none", stroke: "var(--muted)" },
+        s("title", {}, `${p.slot.label}, ${fname(c.host)}'s: frame ${p.hm.first_active}, ${p.hm.max_damage}%`)));
+    }
+    const dot = s("circle", { cx: X(p.m.first_active), cy: Y(p.m.max_damage), r: p.ported ? 6 : 4, fill: p.ported ? "var(--accent)" : "var(--line2)",
+      stroke: "var(--bg)", "stroke-width": 1.5, style: "cursor:pointer" },
+      s("title", {}, `${p.slot.label}: ${fname(p.src)}'s, frame ${p.m.first_active}, ${p.m.max_damage}%`));
+    dot.addEventListener("click", () => { setTab("moves"); openBrowser(p.slot.id); });
+    svg.appendChild(dot);
+  }
+  return h("div", {}, h("div", { class: "legend" },
+    h("span", {}, h("i", { style: { background: "var(--accent)" } }), "ported (yours)"),
+    h("span", {}, h("i", { style: { background: "transparent", border: "1px solid var(--muted)" } }), fname(c.host) + "'s, where replaced"),
+    h("span", {}, h("i", { style: { background: "var(--line2)" } }), "kept from the host"), h("span", { class: "faint" }, "click a dot to browse that slot")), svg);
 }
 function optionBadges(c) {
   const o = c.options || {}, out = [];
@@ -1063,7 +1126,8 @@ function tabBuild() {
   const job = S.activeJob[c.id];
   const log = h("div", { class: "log", id: "job-log" }, job ? job.lines.map(logLine) : h("span", { class: "faint" }, "No job yet for this character."));
   wrap.appendChild(h("div", { class: "panel", style: { marginTop: "14px" } },
-    h("h3", {}, job ? `${job.kind} — ${job.state}${job.state === "running" ? "" : " in " + job.elapsed + "s"}` : "Log", job && job.state === "running" ? h("span", { class: "spinner", style: { marginLeft: "8px" } }) : null), log));
+    h("h3", {}, job ? `${job.kind} — ${job.state}${job.state === "running" ? "" : " in " + job.elapsed + "s"}` : "Log", job && job.state === "running" ? h("span", { class: "spinner", style: { marginLeft: "8px" } }) : null),
+    job && job.state === "running" ? h("div", { class: "progress" }, h("div")) : null, log));
   setTimeout(() => { const l = $("#job-log"); if (l) l.scrollTop = l.scrollHeight; }, 0);
   if (rep && rep.ok) wrap.appendChild(reportPanel(rep));
   if (genAt && c.host === "pikachu") wrap.appendChild(parityPanel(c.id));
