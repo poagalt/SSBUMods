@@ -492,11 +492,14 @@ BOX = re.compile(r'(macros::(ATTACK|CATCH|SEARCH)\(agent,\s*)(.*)(\);\s*)$')
 
 
 def split_args(s):
+    # Braces too: a struct literal argument (`&Vector3f{x: -1.0, y: 0.0, z: 0.0}`) has commas of its
+    # own, and splitting on them made Mii Gunner's forward-air recoil look like four arguments to a
+    # two-argument binding, which dropped it (2026-10-21).
     args, depth, cur = [], 0, ""
     for c in s:
-        if c in "([":
+        if c in "([{":
             depth += 1
-        elif c in ")]":
+        elif c in ")]}":
             depth -= 1
         if c == "," and depth == 0:
             args.append(cur.strip())
