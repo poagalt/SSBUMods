@@ -20,11 +20,7 @@
 //!   check that a table tone id is a bank tone index.
 //! - Anything unexpected leaves the file exactly as loaded.
 use super::narration_tones::{CALLS, TEMPLATE_LABEL, TEMPLATE_TONE};
-
-extern "C" {
-    fn arcrop_register_callback(hash: u64, length: usize, cb: extern "C" fn(u64, *mut u8, usize, &mut usize) -> bool);
-    fn arcrop_load_file(hash: u64, buffer: *mut u8, length: usize, out_size: &mut usize) -> bool;
-}
+use super::native::{arcrop_load_file, arcrop_register_callback};
 
 /// hash40("sound/param/soundlabelinfo.sli").
 const SOUNDLABELINFO: u64 = 0x1e4a449a96;

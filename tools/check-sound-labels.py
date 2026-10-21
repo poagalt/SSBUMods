@@ -41,9 +41,14 @@ def key(label):
     return (len(b), zlib.crc32(b))
 
 
-slot_bank = [f for f in os.listdir(os.path.join(SHIP, "fighter")) if f.startswith("se_pikachu_c") and f.endswith(".tonelabel")]
-if len(slot_bank) != 1:
-    sys.exit("  FAIL expected one shipped se_pikachu_cNNN.tonelabel, found %s" % slot_bank)
+slot_bank = sorted(f for f in os.listdir(os.path.join(SHIP, "fighter")) if f.startswith("se_pikachu_c") and f.endswith(".tonelabel"))
+if not slot_bank:
+    sys.exit("  FAIL no shipped se_pikachu_cNNN.tonelabel")
+# One bank per colour (build-sound-bank.py), and they must be the same bank: a colour whose labels
+# differ would play a different sound for the same script.
+copies = {open(os.path.join(SHIP, "fighter", f), "rb").read() for f in slot_bank}
+if len(copies) != 1:
+    sys.exit("  FAIL the %d per-colour se_pikachu banks are not byte-identical: %s" % (len(slot_bank), slot_bank))
 se = labels_in(os.path.join(SHIP, "fighter", slot_bank[0]))
 vc_path = os.path.join(ARC, "fighter_voice", "vc_pikachu_c00.tonelabel")
 vc = labels_in(vc_path) if os.path.isfile(vc_path) else None

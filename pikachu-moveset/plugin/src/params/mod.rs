@@ -40,6 +40,7 @@
 // Pikachu's own keys are untouched -- every one of his is `special_s_*_` with a trailing
 // underscore and none collides with Incineroar's -- and any key not in these tables falls through
 // to the game.
+mod probe;
 mod ptooie;
 mod rope;
 mod table;
@@ -245,6 +246,7 @@ unsafe fn get_param_float_hook(
     object: u64,
     key: u64,
 ) -> f32 {
+    probe::param_object(boma);
     if object == PARAM_SPIKEBALL && is_rat_spikeball(boma) {
         if let Some(value) = spikeball(key) {
             return value;

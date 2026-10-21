@@ -1,5 +1,8 @@
 #!/usr/bin/env python3
-"""Writes the shipped tree's config.json: the ARCropolis declaration of Rat of Doom's added slot.
+"""Writes the shipped tree's config.json: the ARCropolis declaration of Rat of Doom's added slots.
+
+The first colour (RAT_COSTUME, c120) holds the files; every other colour in RAT_COSTUMES shares
+them. See "the other colours" below.
 
 WHY THIS REPLACED gen-config.sh. The old generator emitted two keys -- `new-dir-files` and
 `share-to-added` -- because the mod replaced Pikachu's own costumes and a replacement needs no
@@ -38,7 +41,15 @@ rather than a fallback, because an added slot declared from a partial list is a 
 it, and the symptom is a crash on load rather than a missing animation.
 
 Regenerate with:  python tools/gen-config.py
+
+ANOTHER MOD'S ROW (2026-10-20, George's slot on Diddy Kong): the same rules declare any added
+row. The fighter, the costume list's name in charaslot/mod.rs, the row's name_id, and a listing of
+the mod's files stand in for Rat of Doom's defaults:
+
+    python tools/gen-config.py --fighter diddy --costumes GEORGE_COSTUMES --name george \
+        --listing work/george/ship.txt --out work/george/ship/config.json
 """
+import argparse
 import json
 import os
 import re
@@ -48,8 +59,15 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 SHIP = os.path.join(ROOT, "pikachu-moveset", "ship")
 ARCMAP = os.path.join(ROOT, "work", "acquire", "arc-paths.txt")
 CHARASLOT = os.path.join(ROOT, "pikachu-moveset", "plugin", "src", "charaslot", "mod.rs")
-OUT = os.path.join(SHIP, "config.json")
-FIGHTER = "pikachu"
+ap = argparse.ArgumentParser(description="Declare an added row's slots for ARCropolis.")
+ap.add_argument("--fighter", default="pikachu")
+ap.add_argument("--costumes", default="RAT_COSTUMES", help="the costume list's const in charaslot/mod.rs")
+ap.add_argument("--name", default="ratofdoom", help="the row's name_id, which names its portraits")
+ap.add_argument("--listing", help="the mod's files, one relative path per line, instead of walking ship/")
+ap.add_argument("--out", help="where to write config.json (default: ship/config.json)")
+args = ap.parse_args()
+OUT = args.out or os.path.join(SHIP, "config.json")
+FIGHTER = args.fighter
 
 
 def die(msg):
@@ -70,7 +88,18 @@ if not m:
 slot = int(m.group(1))
 if slot > 127:
     die("RAT_COSTUME is %d; 0-127 only" % slot)
+# THE COLOURS (2026-10-20: several players may pick Rat of Doom). The first holds the files; the
+# rest share them, as Sans's c121-c127 share his c120.
+m = re.search(r"^pub const %s: &\[usize\] = &\[([0-9, ]+)\];" % re.escape(args.costumes), src, re.M)
+if not m:
+    die("no one-line `pub const %s: &[usize] = &[...];` in plugin/src/charaslot/mod.rs" % args.costumes)
+costumes = [int(x) for x in m.group(1).split(",") if x.strip()]
+if args.costumes != "RAT_COSTUMES":
+    slot = costumes[0] if costumes else -1
+if not costumes or costumes[0] != slot or any(c > 127 for c in costumes) or len(set(costumes)) != len(costumes):
+    die("%s %s must start at its slot (%d), be distinct, and stay within 0-127" % (args.costumes, costumes, slot))
 rat = "c%02d" % slot
+others = ["c%02d" % c for c in costumes[1:]]
 
 if not os.path.isfile(ARCMAP) or os.path.getsize(ARCMAP) == 0:
     die("no archive map at work/acquire/arc-paths.txt -- an added slot cannot be declared from the "
@@ -146,14 +175,20 @@ for p in arc:
     need[b][tgt] = p
 
 # ---- what we actually ship --------------------------------------------------------------------
-if not os.path.isdir(os.path.join(SHIP, "fighter", FIGHTER)):
-    die("no shipped tree at %s -- run tools/relocate-slot.sh first" % SHIP)
 shipped = set()
-for base, _dirs, files in os.walk(SHIP):
-    for f in files:
-        rel = os.path.relpath(os.path.join(base, f), SHIP).replace(os.sep, "/")
-        if rel != "config.json":
+if args.listing:
+    for line in open(args.listing, encoding="utf-8"):
+        rel = line.strip().lstrip("/")
+        if rel and rel != "config.json":
             shipped.add(rel)
+else:
+    if not os.path.isdir(os.path.join(SHIP, "fighter", FIGHTER)):
+        die("no shipped tree at %s -- run tools/relocate-slot.sh first" % SHIP)
+    for base, _dirs, files in os.walk(SHIP):
+        for f in files:
+            rel = os.path.relpath(os.path.join(base, f), SHIP).replace(os.sep, "/")
+            if rel != "config.json":
+                shipped.add(rel)
 
 # A shipped path under the slot that vanilla has no c00 counterpart for is a genuinely NEW file --
 # the grafted articles (bow, cshot, fusionsword, parachute) are all of them. It still has to be
@@ -188,6 +223,51 @@ for name, _ in BUCKETS:
         if tgt not in shipped:
             share_to_added.setdefault(van, []).append(tgt)
 
+# ---- the other colours ----------------------------------------------------------------------------
+#
+# EVERY OTHER COLOUR IS THE FIRST ONE AGAIN, DECLARED AND SHARED. Each gets the same directories
+# and the same paths, and each path is shared from wherever the first colour gets it: the first
+# colour's own shipped file, or the vanilla c00 file the first colour already shares. That is how
+# Sans's c121-c127 hold three files each.
+#
+# A FILE SHIPPED FOR A COLOUR IS NOT SHARED TO IT. The sound bank is the case that needs this:
+# ARCropolis gives an ADDED bank a fresh ID, and a shared copy keeps its source's, so two Rats of
+# Doom in different colours in one match would be two banks claiming one ID. build-sound-bank.py
+# ships one per colour, and this declares each colour's own.
+def to_other(path, colour):
+    q = path.replace("/%s/" % rat, "/%s/" % colour, 1)
+    if q == path:
+        q = re.sub(r"_%s(\.[A-Za-z0-9]+)$" % rat, r"_%s\1" % colour, path, count=1)
+    return q
+
+
+van_of = {tgt: van for name in need for tgt, van in need[name].items()}
+first_dirs = dict(new_dir_files)
+n_own = 0
+for colour in others:
+    infos.append("fighter/%s/%s" % (FIGHTER, colour))
+    for name, _ in BUCKETS:
+        if name:
+            infos.append("fighter/%s/%s/%s" % (FIGHTER, name, colour))
+    for sub in ("camera", "cmn"):
+        bases["fighter/%s/%s/%s" % (FIGHTER, colour, sub)] = "fighter/%s/c00/%s" % (FIGHTER, sub)
+    for sub in ("cmn", "bodymotion", "sound"):
+        bases["fighter/%s/kirbycopy/%s/%s" % (FIGHTER, colour, sub)] = \
+            "fighter/%s/kirbycopy/c00/%s" % (FIGHTER, sub)
+    for key, paths in first_dirs.items():
+        new_dir_files[key[:-len(rat)] + colour] = [to_other(x, colour) for x in paths]
+        for x in paths:
+            q = to_other(x, colour)
+            if q == x:
+                die("%s has no colour in it to move to %s" % (x, colour))
+            if q in shipped:
+                n_own += 1
+                continue
+            source = x if x in shipped else van_of.get(x)
+            if source is None:
+                die("%s is neither shipped nor shared from c00, so %s has nothing to share" % (x, q))
+            share_to_added.setdefault(source, []).append(q)
+
 # ---- the CSS art, shared rather than shipped ---------------------------------------------------
 #
 # THE ROW'S PORTRAITS ARE NAMED AFTER THE ROW. `ui/replace/chara/chara_N/chara_N_<name>_<colour>
@@ -206,13 +286,16 @@ for name, _ in BUCKETS:
 # WHICH chara_N EXIST IS ASKED, NOT ASSUMED. Pikachu has chara_0 through chara_7 for colour 00 but
 # only some of them for his other colours, and the set differs per fighter -- hardcoding "0..7"
 # would declare a path the archive does not have.
-NAME_ID = "ratofdoom"
+NAME_ID = args.name
 ui_shared = 0
 for p in sorted(arc):
     m = re.match(r"^(ui/replace(?:_patch)?/chara/chara_\d+/chara_\d+_)%s_00(\.bntx)$" % FIGHTER, p)
     if m:
-        share_to_added.setdefault(p, []).append("%s%s_00%s" % (m.group(1), NAME_ID, m.group(2)))
-        ui_shared += 1
+        # One portrait per colour of the row, all the host's _00: every colour of these rows is the
+        # same model (Rat of Doom's eight, and George's eight identical copies).
+        for k in range(len(costumes)):
+            share_to_added.setdefault(p, []).append("%s%s_%02d%s" % (m.group(1), NAME_ID, k, m.group(2)))
+            ui_shared += 1
 
 # ---- the transplanted effect archive (tools/build-effects.py) ------------------------------------
 #
@@ -240,11 +323,13 @@ with open(OUT, "w", encoding="utf-8", newline="\n") as fh:
 
 n_decl = sum(len(v) for v in new_dir_files.values())
 n_ship = sum(1 for p in shipped if slot_dir in p)
-print("  wrote ship/config.json for slot %s: %d declared path(s) across %d directory/ies, "
-      "%d shipped, %d shared from c00"
-      % (rat, n_decl, len(new_dir_files), n_ship, len(share_to_added)))
-print("    CSS art: %d portrait(s) shared from Pikachu's own as chara_*_%s_00.bntx"
-      % (ui_shared, NAME_ID))
+print("  wrote %s for slots %s: %d declared path(s) across %d directory/ies, "
+      "%d shipped for %s, %d shared source file(s)"
+      % (os.path.relpath(OUT, ROOT), "-".join(sorted({rat, "c%02d" % costumes[-1]})), n_decl, len(new_dir_files), n_ship, rat, len(share_to_added)))
+print("    %d other colour(s) share %s's files; %d per-colour file(s) are their own"
+      % (len(others), rat, n_own))
+print("    CSS art: %d portrait(s) shared from %s's own as chara_*_%s_NN.bntx"
+      % (ui_shared, FIGHTER, NAME_ID))
 print("    effect transplant: %d file(s) declared under fighter/%s/cmn" % (len(transplant), FIGHTER))
 if unbucketed:
     print("  NOTE %d pikachu c00 path(s) matched no bucket and were left out:" % len(unbucketed))

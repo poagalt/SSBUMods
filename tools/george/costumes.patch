@@ -1,0 +1,188 @@
+diff --git a/Cargo.toml b/Cargo.toml
+index 99ec4e8..b10f4f9 100644
+--- a/Cargo.toml
++++ b/Cargo.toml
+@@ -11,11 +11,23 @@ titleid = "01006A800016E000"
+ crate-type = ["cdylib"]
+ 
+ [dependencies]
+-skyline = { git = "https://github.com/ultimate-research/skyline-rs.git" }
+-skyline_smash = { git = "https://github.com/blu-dev/skyline-smash.git", features = ["weak_l2cvalue"] }
+-smash_script = { git = "https://github.com/blu-dev/smash-script.git", branch = "development" }
+-smashline = { git = "https://github.com/hdr-development/smashline.git" }
+-smash_singletons = { git = "https://github.com/WuBoytH/smash_singletons.git" }
++# PINNED TO THE SAME REVISIONS AS pikachu-moveset/plugin (Cargo.toml + Cargo.lock), which builds
++# and runs against Smash 13.0.5 on the card. smashline is game-version-specific (hardcoded `main`
++# offsets), not an ABI shim: 94e813ec = the v1.6.8 runtime, Smash 13.0.5. Change this line AND the
++# runtime .nro on the card together.
++#
++# `skyline` and `skyline_smash` CANNOT take a `rev` here. smashline, smash_script and
++# smash_singletons each depend on them by bare URL, and cargo treats `url?rev=X` and `url` as two
++# different sources, so a rev here compiles two copies of skyline_smash (type errors across the
++# crates). They are pinned by Cargo.lock instead, copied from pikachu-moveset/plugin:
++#   skyline       6b52d321275639f26c2371d8142550ba0013a5e4
++#   skyline_smash 315e4e8bebb460ebb9f02f30f07b0f13883ba3d6
++# KEEP Cargo.lock WITH THE SOURCE. Deleting it lets both float to master.
++skyline = { git = "https://github.com/ultimate-research/skyline-rs" }
++skyline_smash = { git = "https://github.com/ultimate-research/skyline-smash", features = ["weak_l2cvalue"] }
++smash_script = { git = "https://github.com/WuBoytH/smash-script", rev = "24c5b69b79c7d7b041c3993ecd766ceccf950c2b" }
++smashline = { git = "https://github.com/HDR-Development/smashline", rev = "94e813ec178551a4fc0dfdd80c5953f719ae1510" }
++smash_singletons = { git = "https://github.com/WuBoytH/smash_singletons.git", rev = "f58673f12794d45e5abedab2e8283d2fb3ad808b" }
+ 
+ [profile.dev]
+ panic = "abort"
+diff --git a/src/aerials/mod.rs b/src/aerials/mod.rs
+index 191894d..1c0c260 100644
+--- a/src/aerials/mod.rs
++++ b/src/aerials/mod.rs
+@@ -207,6 +207,7 @@ unsafe extern "C" fn diddy_effect_attackairhi(agent: &mut L2CAgentBase) {
+ 
+ pub fn install() {
+     Agent::new("diddy")
++        .set_costume(crate::GEORGE_COSTUMES.to_vec())
+         .game_acmd("game_attackairb", diddy_game_attackairb, Default)
+         .effect_acmd("effect_attackairb", diddy_effect_attackairb, Default)
+         .game_acmd("game_attackairlw", diddy_game_attackairlw, Default)
+diff --git a/src/lib.rs b/src/lib.rs
+index 80b386d..c4f081b 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,5 +1,4 @@
+ #![feature(
+-    concat_idents,
+     proc_macro_hygiene
+ )]
+ #![allow(
+@@ -19,6 +18,12 @@ mod aerials;
+ mod throws;
+ mod specials;
+ 
++// George has his own roster slot on Diddy Kong's added costumes 120-127; vanilla Diddy keeps
++// costumes 0-7 and must stay untouched. EVERY smashline `Agent` in this plugin is installed
++// under this list (`.set_costume(crate::GEORGE_COSTUMES.to_vec())`), which gates the ACMD,
++// status and line installs alike, so no other Diddy sees any of it.
++pub const GEORGE_COSTUMES: [usize; 8] = [120, 121, 122, 123, 124, 125, 126, 127];
++
+ #[skyline::main(name = "george_moveset")]
+ pub fn main() {
+ 	normals::install();
+diff --git a/src/normals/mod.rs b/src/normals/mod.rs
+index c4dc372..40ac5ae 100644
+--- a/src/normals/mod.rs
++++ b/src/normals/mod.rs
+@@ -231,6 +231,7 @@ unsafe extern "C" fn diddy_effect_attackhi3(agent: &mut L2CAgentBase) {
+ 
+ pub fn install() {
+     Agent::new("diddy")
++        .set_costume(crate::GEORGE_COSTUMES.to_vec())
+         .game_acmd("game_attackdash", diddy_game_attackdash, Default)
+         .effect_acmd("effect_attackdash", diddy_effect_attackdash, Default)
+         .game_acmd("game_attacklw3", diddy_game_attacklw3, Default)
+diff --git a/src/smashes/mod.rs b/src/smashes/mod.rs
+index 6f9b633..b8e6d76 100644
+--- a/src/smashes/mod.rs
++++ b/src/smashes/mod.rs
+@@ -161,6 +161,7 @@ unsafe extern "C" fn diddy_effect_attacks4charge(agent: &mut L2CAgentBase) {
+ 
+ pub fn install() {
+     Agent::new("diddy")
++        .set_costume(crate::GEORGE_COSTUMES.to_vec())
+         .game_acmd("game_attacklw4", diddy_game_attacklw4, Default)
+         .effect_acmd("effect_attacklw4", diddy_effect_attacklw4, Default)
+         .effect_acmd("effect_attacklw4charge", diddy_effect_attacklw4charge, Default)
+diff --git a/src/specials/acmd/mod.rs b/src/specials/acmd/mod.rs
+index 4cfa5fe..24489f3 100644
+--- a/src/specials/acmd/mod.rs
++++ b/src/specials/acmd/mod.rs
+@@ -142,6 +142,7 @@ unsafe extern "C" fn diddy_effect_specialnspeed(agent: &mut L2CAgentBase) {
+ 
+ pub fn install() {
+     Agent::new("diddy")
++        .set_costume(crate::GEORGE_COSTUMES.to_vec())
+         .game_acmd("game_specialhi", diddy_game_specialhi, Default)
+         .game_acmd("game_specialairhi", diddy_game_specialairhi, Default)
+         .effect_acmd("effect_specialnbuster", diddy_effect_specialnbuster, Default)
+diff --git a/src/specials/frame/mod.rs b/src/specials/frame/mod.rs
+index 169d5f1..968cee2 100644
+--- a/src/specials/frame/mod.rs
++++ b/src/specials/frame/mod.rs
+@@ -210,6 +210,7 @@ unsafe extern "C" fn diddy_frame(fighter: &mut L2CFighterCommon) {
+ 
+ pub fn install() {
+     Agent::new("diddy")
++        .set_costume(crate::GEORGE_COSTUMES.to_vec())
+         .on_line(Main, diddy_frame)
+         .install();
+ }
+diff --git a/src/specials/specialhi/mod.rs b/src/specials/specialhi/mod.rs
+index 8e3df50..3bddc42 100644
+--- a/src/specials/specialhi/mod.rs
++++ b/src/specials/specialhi/mod.rs
+@@ -116,6 +116,7 @@ unsafe extern "C" fn diddy_specialhi_end(fighter: &mut L2CFighterCommon) -> L2CV
+ 
+ pub fn install() {
+     Agent::new("diddy")
++        .set_costume(crate::GEORGE_COSTUMES.to_vec())
+         .status(Pre, *FIGHTER_STATUS_KIND_SPECIAL_HI, diddy_specialhi_pre)
+         .status(Init, *FIGHTER_STATUS_KIND_SPECIAL_HI, diddy_specialhi_init)
+         .status(Main, *FIGHTER_STATUS_KIND_SPECIAL_HI, diddy_specialhi_main)
+diff --git a/src/specials/specialhiclose/mod.rs b/src/specials/specialhiclose/mod.rs
+index 061a572..0c2f22b 100644
+--- a/src/specials/specialhiclose/mod.rs
++++ b/src/specials/specialhiclose/mod.rs
+@@ -76,6 +76,7 @@ unsafe extern "C" fn diddy_specialhiclose_end(fighter: &mut L2CFighterCommon) ->
+ 
+ pub fn install() {
+     Agent::new("diddy")
++        .set_costume(crate::GEORGE_COSTUMES.to_vec())
+         .status(Pre, *FIGHTER_DIDDY_STATUS_KIND_SPECIAL_HI_CHARGE, diddy_specialhiclose_pre)
+         .status(Main, *FIGHTER_DIDDY_STATUS_KIND_SPECIAL_HI_CHARGE, diddy_specialhiclose_main)
+         .status(End, *FIGHTER_DIDDY_STATUS_KIND_SPECIAL_HI_CHARGE, diddy_specialhiclose_end)
+diff --git a/src/specials/specialhifall/mod.rs b/src/specials/specialhifall/mod.rs
+index b4367d6..7af2040 100644
+--- a/src/specials/specialhifall/mod.rs
++++ b/src/specials/specialhifall/mod.rs
+@@ -116,6 +116,7 @@ unsafe extern "C" fn diddy_specialhifall_end(fighter: &mut L2CFighterCommon) ->
+ 
+ pub fn install() {
+     Agent::new("diddy")
++        .set_costume(crate::GEORGE_COSTUMES.to_vec())
+         .status(Pre, *FIGHTER_DIDDY_STATUS_KIND_SPECIAL_HI_CHARGE_DAMAGE, diddy_specialhifall_pre)
+         .status(Init, *FIGHTER_DIDDY_STATUS_KIND_SPECIAL_HI_CHARGE_DAMAGE, diddy_specialhifall_init)
+         .status(Main, *FIGHTER_DIDDY_STATUS_KIND_SPECIAL_HI_CHARGE_DAMAGE, diddy_specialhifall_main)
+diff --git a/src/specials/specialn/mod.rs b/src/specials/specialn/mod.rs
+index 352c5d0..7c67e21 100644
+--- a/src/specials/specialn/mod.rs
++++ b/src/specials/specialn/mod.rs
+@@ -180,6 +180,7 @@ unsafe extern "C" fn diddy_specialn_end(fighter: &mut L2CFighterCommon) -> L2CVa
+ 
+ pub fn install() {
+     Agent::new("diddy")
++        .set_costume(crate::GEORGE_COSTUMES.to_vec())
+         .status(Pre, *FIGHTER_STATUS_KIND_SPECIAL_N, diddy_specialn_pre)
+         .status(Main, *FIGHTER_STATUS_KIND_SPECIAL_N, diddy_specialn_main)
+         .status(End, *FIGHTER_STATUS_KIND_SPECIAL_N, diddy_specialn_end)
+diff --git a/src/specials/specialnaction/mod.rs b/src/specials/specialnaction/mod.rs
+index b4c45b0..ce9a025 100644
+--- a/src/specials/specialnaction/mod.rs
++++ b/src/specials/specialnaction/mod.rs
+@@ -194,6 +194,7 @@ unsafe extern "C" fn diddy_specialnaction_end(fighter: &mut L2CFighterCommon) ->
+ 
+ pub fn install() {
+     Agent::new("diddy")
++        .set_costume(crate::GEORGE_COSTUMES.to_vec())
+         .status(Pre, *FIGHTER_DIDDY_STATUS_KIND_SPECIAL_N_CHARGE, diddy_specialnaction_pre)
+         .status(Main, *FIGHTER_DIDDY_STATUS_KIND_SPECIAL_N_CHARGE, diddy_specialnaction_main)
+         .status(End, *FIGHTER_DIDDY_STATUS_KIND_SPECIAL_N_CHARGE, diddy_specialnaction_end)
+diff --git a/src/throws/mod.rs b/src/throws/mod.rs
+index 3905859..d0e94d8 100644
+--- a/src/throws/mod.rs
++++ b/src/throws/mod.rs
+@@ -345,6 +345,7 @@ unsafe extern "C" fn diddy_effect_throwlw(agent: &mut L2CAgentBase) {}
+ 
+ pub fn install() {
+     Agent::new("diddy")
++        .set_costume(crate::GEORGE_COSTUMES.to_vec())
+         .game_acmd("game_catch", diddy_game_catch, Default)
+         .game_acmd("game_catchdash", diddy_game_catchdash, Default)
+         .game_acmd("game_catchturn", diddy_game_catchturn, Default)

@@ -47,6 +47,13 @@ if ! [[ "$slot" =~ ^[0-9]+$ ]] || [ "$slot" -gt 127 ]; then
     exit 1
 fi
 rat=$(printf "c%02d" "$slot")
+# Every colour of the row (2026-10-20: eight). The first ships the files, the rest share them, and
+# all of them are the rat's -- the checks below reject any OTHER costume.
+rats=$(grep '^pub const RAT_COSTUMES' "$CHARASLOT" | grep -oE '[0-9]+' | awk '{printf "c%02d\n", $1}')
+if [ -z "$rats" ] || [ "$(printf '%s\n' "$rats" | head -1)" != "$rat" ]; then
+    echo "  FAIL RAT_COSTUMES must be one line that starts at RAT_COSTUME ($rat); got: $(echo $rats)"
+    rc=1
+fi
 if [ "$slot" -lt 8 ]; then
     echo "  FAIL RAT_COSTUME is $slot, which is one of Pikachu's OWN eight colours. That design"
     echo "       was tried and the first hardware test found its wart: the colour stays reachable"
@@ -103,7 +110,7 @@ done
 
 # ---- 3. no shipped file under another costume's directory --------------------------------------
 stray=$(find "$MOD/fighter" -type d -regextype posix-extended -regex ".*/c[0-9]{2,3}$" 2>/dev/null \
-        | sed -E 's#.*/(c[0-9]{2,3})$#\1#;' | sort -u | grep -v "^$rat$" || true)
+        | sed -E 's#.*/(c[0-9]{2,3})$#\1#;' | sort -u | grep -vxF "$rats" || true)
 if [ -n "$stray" ]; then
     echo "  FAIL the tree ships costume directory/ies that are not the rat's:"
     for c in $stray; do
@@ -160,14 +167,14 @@ fi
 
 # ---- 4. config.json declares only the rat's costume ---------------------------------------------
 if [ -f "$MOD/config.json" ]; then
-    bad=$(grep -oE '"fighter/pikachu/c[0-9]{2,3}"' "$MOD/config.json" | tr -d '"' | sed 's|.*/||' | sort -u | grep -v "^$rat$" || true)
+    bad=$(grep -oE '"fighter/pikachu/c[0-9]{2,3}"' "$MOD/config.json" | tr -d '"' | sed 's|.*/||' | sort -u | grep -vxF "$rats" || true)
     if [ -n "$bad" ]; then
         echo "  FAIL config.json has new-dir-files key(s) for a costume that is not the rat's:"
         printf '%s\n' "$bad" | sed 's/^/         fighter\/pikachu\//'
         echo "         run python tools/gen-config.py"
         rc=1
     else
-        echo "  ok  config.json declares fighter/pikachu/$rat and no other costume"
+        echo "  ok  config.json declares Rat of Doom's $(echo $rats | wc -w) colour(s), $(echo $rats), and no other costume"
     fi
 else
     echo "  FAIL no $MOD/config.json"

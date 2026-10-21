@@ -51,7 +51,7 @@ use std::io::Cursor;
 use prc::hash40::Hash40;
 use prc::{ParamKind, ParamList, ParamStruct};
 
-use super::{NAME_ID, RAT_COSTUMES, UI_CHARA_PIKACHU, UI_CHARA_RATOFDOOM, UI_LAYOUT_PIKACHU_00, UI_LAYOUT_RATOFDOOM_00};
+use super::{Row, ROWS};
 
 /// `ui/param/database/ui_chara_db.prc`.
 const UI_CHARA_DB: u64 = 0x2100e411d9;
@@ -81,10 +81,6 @@ const CHARACALL_LABEL_ARTICLE: [u64; 8] = [
     0x1b8b13e500, 0x1bfc14d596, 0x1b651d842c, 0x1b121ab4ba, 0x1b8c7e2119, 0x1bfb79118f, 0x1b62704035, 0x1b157770a3,
 ];
 const IS_ARTICLE: u64 = 0xa140688ae;
-/// hash40("vc_narration_characall_ratofdoom") and its `_article` form: Rat of Doom's own calls,
-/// appended to the global narration bank by tools/build-narration.py.
-const CALL_CSS: u64 = super::narration_tones::CALLS[0].0;
-const CALL_VICTORY: u64 = super::narration_tones::CALLS[1].0;
 
 /// A ui_chara hash as the game passes it: the low 40 bits, under a tag byte.
 const HASH_MASK: u64 = 0xff_ffff_ffff;
@@ -134,8 +130,8 @@ const SITES: &[(usize, u32)] = &[
 ];
 
 extern "C" {
-    fn arcrop_register_callback(hash: u64, length: usize, cb: extern "C" fn(u64, *mut u8, usize, &mut usize) -> bool);
-    fn arcrop_load_file(hash: u64, buffer: *mut u8, length: usize, out_size: &mut usize) -> bool;
+    pub(super) fn arcrop_register_callback(hash: u64, length: usize, cb: extern "C" fn(u64, *mut u8, usize, &mut usize) -> bool);
+    pub(super) fn arcrop_load_file(hash: u64, buffer: *mut u8, length: usize, out_size: &mut usize) -> bool;
 }
 
 /// The ui_chara each of the eight players last picked, as `record_player_chara` saw it.
@@ -143,30 +139,39 @@ static mut PLAYER_CHARA: [u64; 8] = [0; 8];
 /// How many times each hook has logged, so a CSS session cannot flood the log.
 static mut LOGGED: [u32; 4] = [0; 4];
 
-fn is_rat_row(ui_chara: u64) -> bool {
-    ui_chara & HASH_MASK == UI_CHARA_RATOFDOOM
+/// The added row this ui_chara is, if it is one.
+fn row_of(ui_chara: u64) -> Option<&'static Row> {
+    ROWS.iter().copied().find(|r| r.ui_chara == ui_chara & HASH_MASK)
+}
+
+/// The added row whose fight costume this is: (host ui_chara, one of the row's costumes).
+fn row_of_costume(ui_chara: u64, colour: i32) -> Option<&'static Row> {
+    if colour < 0 {
+        return None;
+    }
+    ROWS.iter().copied().find(|r| r.host == ui_chara & HASH_MASK && r.costumes.contains(&(colour as usize)))
 }
 
 /// The colour the FIGHT gets for a colour this row was given. The CSS hands out 0..color_num;
 /// anything already a Rat costume is kept, and anything else -- a stale CSS value -- is the first
 /// costume rather than a slot with no files behind it.
-fn battle_costume(colour: u8) -> u8 {
+fn battle_costume(row: &Row, colour: u8) -> u8 {
     let c = colour as usize;
-    if c < RAT_COSTUMES.len() {
-        RAT_COSTUMES[c] as u8
-    } else if RAT_COSTUMES.contains(&c) {
+    if c < row.costumes.len() {
+        row.costumes[c] as u8
+    } else if row.costumes.contains(&c) {
         colour
     } else {
-        RAT_COSTUMES[0] as u8
+        row.costumes[0] as u8
     }
 }
 
 /// The colour the UI gets: the inverse of `battle_costume`, clamped into 0..color_num.
-fn ui_colour(colour: u32) -> u32 {
+fn ui_colour(row: &Row, colour: u32) -> u32 {
     let c = colour as usize;
-    if let Some(i) = RAT_COSTUMES.iter().position(|&k| k == c) {
+    if let Some(i) = row.costumes.iter().position(|&k| k == c) {
         i as u32
-    } else if c < RAT_COSTUMES.len() {
+    } else if c < row.costumes.len() {
         colour
     } else {
         0
@@ -195,11 +200,11 @@ unsafe fn record_player_chara(object: *const u8, index: u32, a2: u64, a3: u64, a
 #[skyline::hook(offset = PRE_PROCESS_PLAYER_INFO)]
 unsafe fn pre_process_player_info(info: *mut u8, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64) -> u64 {
     let index = *info.add(0xa7) as usize;
-    if index < 8 && PLAYER_CHARA[index] == UI_CHARA_RATOFDOOM {
+    if let Some(row) = if index < 8 { row_of(PLAYER_CHARA[index]) } else { None } {
         let at = info.add(0x19);
         let picked = *at;
-        *at = battle_costume(picked);
-        note(0, format!("[rat] CHARASLOT player {index} picked Rat of Doom colour {picked} -> costume {}", *at));
+        *at = battle_costume(row, picked);
+        note(0, format!("[rat] CHARASLOT player {index} picked {} colour {picked} -> costume {}", row.name, *at));
     }
     call_original!(info, a1, a2, a3, a4, a5, a6, a7)
 }
@@ -213,16 +218,16 @@ unsafe fn pre_process_player_info(info: *mut u8, a1: u64, a2: u64, a3: u64, a4: 
 unsafe fn set_chara_color_ui(ui_chara: u64, colour: i32, mode: i32, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64) -> u64 {
     let mut ui_chara = ui_chara;
     let mut colour = colour;
-    if colour >= 0 && is_rat_row(ui_chara) {
-        let shown = ui_colour(colour as u32) as i32;
+    if let Some(row) = if colour >= 0 { row_of(ui_chara) } else { None } {
+        let shown = ui_colour(row, colour as u32) as i32;
         if shown != colour {
-            note(1, format!("[rat] CHARASLOT UI colour {colour} -> {shown} (mode {mode})"));
+            note(1, format!("[rat] CHARASLOT UI {} colour {colour} -> {shown} (mode {mode})", row.name));
         }
         colour = shown;
-    } else if colour >= 0 && mode == 2 && ui_chara & HASH_MASK == UI_CHARA_PIKACHU && RAT_COSTUMES.contains(&(colour as usize)) {
-        let shown = ui_colour(colour as u32) as i32;
-        note(2, format!("[rat] CHARASLOT UI (ui_chara_pikachu, {colour}) -> (ui_chara_ratofdoom, {shown}), mode 2"));
-        ui_chara = (ui_chara & !HASH_MASK) | UI_CHARA_RATOFDOOM;
+    } else if let Some(row) = if mode == 2 { row_of_costume(ui_chara, colour) } else { None } {
+        let shown = ui_colour(row, colour as u32) as i32;
+        note(2, format!("[rat] CHARASLOT UI ({:#x}, {colour}) -> ({}, {shown}), mode 2", ui_chara & HASH_MASK, row.name));
+        ui_chara = (ui_chara & !HASH_MASK) | row.ui_chara;
         colour = shown;
     }
     call_original!(ui_chara, colour, mode, a3, a4, a5, a6, a7)
@@ -230,13 +235,13 @@ unsafe fn set_chara_color_ui(ui_chara: u64, colour: i32, mode: i32, a3: u64, a4:
 
 #[skyline::hook(offset = CHARA_NXX_INDEX)]
 unsafe fn chara_nxx_index(db: *mut u8, ui_chara: u64, colour: u32, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64) -> u64 {
-    let colour = if is_rat_row(ui_chara) { ui_colour(colour) } else { colour };
+    let colour = row_of(ui_chara).map_or(colour, |row| ui_colour(row, colour));
     call_original!(db, ui_chara, colour, a3, a4, a5, a6, a7)
 }
 
 #[skyline::hook(offset = CHARA_CXX_INDEX)]
 unsafe fn chara_cxx_index(db: *mut u8, ui_chara: u64, colour: u32, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64) -> u64 {
-    let colour = if is_rat_row(ui_chara) { ui_colour(colour) } else { colour };
+    let colour = row_of(ui_chara).map_or(colour, |row| ui_colour(row, colour));
     call_original!(db, ui_chara, colour, a3, a4, a5, a6, a7)
 }
 
@@ -349,25 +354,48 @@ unsafe fn patch_database(hash: u64, data: *mut u8, length: usize, out_size: &mut
 /// and `is_article` turns the second on. The two round-narration callers (0x1c37088, 0x1cf9d50)
 /// pass 2 and so take the victory call too, in modes that announce rounds.
 fn edit_chara_db(root: &mut ParamStruct) -> Result<(), String> {
-    let mut edits = vec![
-        (NAME_ID_FIELD, ParamKind::Str(NAME_ID.to_string())),
-        (COLOR_NUM, ParamKind::U8(RAT_COSTUMES.len() as u8)),
-        (IS_ARTICLE, ParamKind::Bool(true)),
-    ];
-    for i in 0..8 {
-        edits.push((CHARACALL_LABEL[i], ParamKind::Hash(Hash40(CALL_CSS))));
-        edits.push((CHARACALL_LABEL_ARTICLE[i], ParamKind::Hash(Hash40(CALL_VICTORY))));
+    each_row(|row| {
+        let mut edits = vec![
+            (NAME_ID_FIELD, ParamKind::Str(row.name_id.to_string())),
+            (COLOR_NUM, ParamKind::U8(row.costumes.len() as u8)),
+        ];
+        if let Some((css, victory)) = row.calls {
+            edits.push((IS_ARTICLE, ParamKind::Bool(true)));
+            for i in 0..8 {
+                edits.push((CHARACALL_LABEL[i], ParamKind::Hash(Hash40(css))));
+                edits.push((CHARACALL_LABEL_ARTICLE[i], ParamKind::Hash(Hash40(victory))));
+            }
+        }
+        append_clone(root, UI_CHARA_ID, row.host, row.ui_chara, &edits)
+    })
+}
+
+/// Runs `add` for every row. One row failing costs that row only, and is logged; the file is
+/// written if any row went in.
+fn each_row(mut add: impl FnMut(&Row) -> Result<(), String>) -> Result<(), String> {
+    let mut failed = Vec::new();
+    for row in ROWS {
+        if let Err(e) = add(row) {
+            failed.push(format!("{}: {e}", row.name));
+        }
     }
-    append_clone(root, UI_CHARA_ID, UI_CHARA_PIKACHU, UI_CHARA_RATOFDOOM, &edits)
+    if !failed.is_empty() {
+        crate::telemetry::sink::diag(format!("[rat] CHARASLOT row(s) NOT added: {}", failed.join("; ")));
+    }
+    if failed.len() == ROWS.len() {
+        Err("no row added".into())
+    } else {
+        Ok(())
+    }
 }
 
 /// THE LAYOUT ROW IS NOT OPTIONAL. `ui_chara_db` says the slot exists; `ui_layout_db` says what the
 /// CSS draws for it. Cloning Pikachu's `_00` keeps his portrait geometry, which is right because
 /// the model is his.
 fn edit_layout_db(root: &mut ParamStruct) -> Result<(), String> {
-    append_clone(root, UI_LAYOUT_ID, UI_LAYOUT_PIKACHU_00, UI_LAYOUT_RATOFDOOM_00, &[
-        (UI_CHARA_ID, ParamKind::Hash(Hash40(UI_CHARA_RATOFDOOM))),
-    ])
+    each_row(|row| append_clone(root, UI_LAYOUT_ID, row.host_layout, row.layout, &[
+        (UI_CHARA_ID, ParamKind::Hash(Hash40(row.ui_chara))),
+    ]))
 }
 
 /// THE WORK RUNS ON ITS OWN THREAD, AND THE FIRST BUILD CRASHED THE GAME AT BOOT FOR NOT DOING SO.
@@ -454,9 +482,12 @@ pub fn install() {
         arcrop_register_callback(UI_LAYOUT_DB, UI_LAYOUT_DB_MAX, layout_db_callback);
         // The labels above name the calls; the sound label table is what makes them playable.
         super::sli::install();
+        let rows: Vec<String> = ROWS
+            .iter()
+            .map(|r| format!("{} ({:#x}) clones {:#x} with {} colour(s) -> costume(s) {:?}", r.name, r.ui_chara, r.host, r.costumes.len(), r.costumes))
+            .collect();
         crate::telemetry::sink::diag(format!(
-            "[rat] CHARASLOT native: {} words verified against 13.0.5; 5 patches, 5 hooks, 2 database callbacks in. \
-             ui_chara_ratofdoom ({UI_CHARA_RATOFDOOM:#x}) clones ui_chara_pikachu with {} colour(s) -> costume(s) {RAT_COSTUMES:?}",
-            SITES.len(), RAT_COSTUMES.len()));
+            "[rat] CHARASLOT native: {} words verified against 13.0.5; 5 patches, 5 hooks, 2 database callbacks in. Rows: {}",
+            SITES.len(), rows.join("; ")));
     }
 }

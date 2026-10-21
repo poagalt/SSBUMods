@@ -83,6 +83,11 @@ const UI_LAYOUT_RATOFDOOM_00: u64 = 0x154939732d;
 const UI_CHARA_PIKACHU: u64 = 0x105cf985ed;
 /// `ui_chara_pikachu_00`.
 const UI_LAYOUT_PIKACHU_00: u64 = 0x134291d3d9;
+/// `ui_chara_george`, `ui_chara_george_00`, `ui_chara_diddy`, `ui_chara_diddy_00`.
+const UI_CHARA_GEORGE: u64 = 0xf1579750d;
+const UI_LAYOUT_GEORGE_00: u64 = 0x12127761ad;
+const UI_CHARA_DIDDY: u64 = 0xe4b869623;
+const UI_LAYOUT_DIDDY_00: u64 = 0x1178f545bb;
 /// `color_start_index`, stated by the wiki.
 const COLOR_START_INDEX: u64 = 0x11895f00fc;
 /// `original_ui_chara_hash`, stated by the wiki.
@@ -105,11 +110,62 @@ const ORIGINAL_UI_CHARA_HASH: u64 = 0x160ab9eb98;
 /// a save file remembers costumes by index.
 pub const RAT_COSTUME: usize = 120;
 
-/// The costume list every `Agent` in this plugin is installed under.
-///
-/// A one-element list today. It is a slice rather than a bare constant so that adding a second
-/// Rat of Doom colour later is an edit here and nowhere else.
-pub const RAT_COSTUMES: &[usize] = &[RAT_COSTUME];
+/// The costume list every `Agent` in this plugin is installed under: Rat of Doom's eight colours,
+/// c120-c127 (the user's call, 2026-10-20: "give rat of doom multiple options to be picked so
+/// multiple players can play rat of doom in one game"). c120 holds the files, and the other seven
+/// share them through config.json (tools/gen-config.py), as Sans's c121-c127 share his c120.
+/// Tools read this line, so keep it one literal list.
+pub const RAT_COSTUMES: &[usize] = &[120, 121, 122, 123, 124, 125, 126, 127];
+
+/// GEORGE'S SLOT (the user's call, 2026-10-20: "make the george mod its own slot"). George over
+/// Diddy Kong replaced all eight of Diddy's own costumes. Now he is a row of his own on Diddy's
+/// c120-c127, and Diddy Kong is vanilla again. George's moveset is its own plugin
+/// (libgeorge_moveset.nro, rebuilt from LilyLavender/ssbuGeorgeMoveset with every agent gated to
+/// these costumes). This plugin only gives him the row, because the CSS patches and colour hooks
+/// that make an added row work can have one owner only.
+pub const GEORGE_COSTUMES: &[usize] = &[120, 121, 122, 123, 124, 125, 126, 127];
+
+/// ONE ADDED ROSTER ROW: a character select entry of its own, cloned from a host fighter's row and
+/// played on costumes outside the host's eight. `native.rs` does for each what CSK did.
+pub struct Row {
+    /// For the log.
+    pub name: &'static str,
+    /// The row's `name_id`, which keys its CSS text labels (`nam_chr1_00_<name_id>` ...).
+    pub name_id: &'static str,
+    pub ui_chara: u64,
+    pub layout: u64,
+    /// The row it is cloned from, and the fighter it plays.
+    pub host: u64,
+    pub host_layout: u64,
+    /// The fight costumes its CSS colours 0..len map to.
+    pub costumes: &'static [usize],
+    /// Its own announcer calls, (select, victory). None keeps the host's.
+    pub calls: Option<(u64, u64)>,
+}
+
+pub const RAT: Row = Row {
+    name: "Rat of Doom",
+    name_id: NAME_ID,
+    ui_chara: UI_CHARA_RATOFDOOM,
+    layout: UI_LAYOUT_RATOFDOOM_00,
+    host: UI_CHARA_PIKACHU,
+    host_layout: UI_LAYOUT_PIKACHU_00,
+    costumes: RAT_COSTUMES,
+    calls: Some((narration_tones::CALLS[0].0, narration_tones::CALLS[1].0)),
+};
+
+pub const GEORGE: Row = Row {
+    name: "George",
+    name_id: "george",
+    ui_chara: UI_CHARA_GEORGE,
+    layout: UI_LAYOUT_GEORGE_00,
+    host: UI_CHARA_DIDDY,
+    host_layout: UI_LAYOUT_DIDDY_00,
+    costumes: GEORGE_COSTUMES,
+    calls: None,
+};
+
+pub const ROWS: [&Row; 2] = [&RAT, &GEORGE];
 
 /// Set false to leave the roster untouched without unpicking the module.
 pub const ENABLED: bool = true;
@@ -174,35 +230,36 @@ fn install_csk() {
     // `extern "C"` block -- there is no safe wrapper, so the call does not compile. The API's
     // notice that a missing libthe_csk_collection.nro crashes still stands, which is why this runs
     // LAST in lib.rs: if the plugin is absent, the moveset has already installed.
-    crate::telemetry::sink::diag(format!(
-        "[rat] CHARASLOT registering ui_chara_ratofdoom ({UI_CHARA_RATOFDOOM:#x}) redirecting to \
-         ui_chara_pikachu ({UI_CHARA_PIKACHU:#x}) at colour {RAT_COSTUME}; the moveset is installed \
-         on costume(s) {RAT_COSTUMES:?} and vanilla Pikachu holds the rest"
-    ));
-    csk::add_chara_db_entry_info(csk::CharacterDatabaseEntry {
-        ui_chara_id: UI_CHARA_RATOFDOOM,
-        clone_from_ui_chara_id: Some(UI_CHARA_PIKACHU),
-        // `StringType` wraps `CStrCSK`, not `String` -- the wiki example does not compile here.
-        name_id: csk::StringType::Overwrite(csk::CStrCSK::new(NAME_ID)),
-        color_num: csk::UnsignedByteType::Overwrite(RAT_COSTUMES.len() as u8),
-        extra_index_maps: csk::UnsignedByteMap::Overwrite(HashMap::from([(
-            COLOR_START_INDEX,
-            csk::UnsignedByteType::Overwrite(RAT_COSTUME as u8),
-        )])),
-        extra_hash_maps: csk::Hash40Map::Overwrite(HashMap::from([(
-            ORIGINAL_UI_CHARA_HASH,
-            csk::Hash40Type::Overwrite(UI_CHARA_PIKACHU),
-        )])),
-        ..Default::default()
-    });
+    for row in ROWS {
+        crate::telemetry::sink::diag(format!(
+            "[rat] CHARASLOT registering {} ({:#x}) redirecting to {:#x} from colour {}; its colours are costumes {:?}",
+            row.name, row.ui_chara, row.host, row.costumes[0], row.costumes
+        ));
+        csk::add_chara_db_entry_info(csk::CharacterDatabaseEntry {
+            ui_chara_id: row.ui_chara,
+            clone_from_ui_chara_id: Some(row.host),
+            // `StringType` wraps `CStrCSK`, not `String` -- the wiki example does not compile here.
+            name_id: csk::StringType::Overwrite(csk::CStrCSK::new(row.name_id)),
+            color_num: csk::UnsignedByteType::Overwrite(row.costumes.len() as u8),
+            extra_index_maps: csk::UnsignedByteMap::Overwrite(HashMap::from([(
+                COLOR_START_INDEX,
+                csk::UnsignedByteType::Overwrite(row.costumes[0] as u8),
+            )])),
+            extra_hash_maps: csk::Hash40Map::Overwrite(HashMap::from([(
+                ORIGINAL_UI_CHARA_HASH,
+                csk::Hash40Type::Overwrite(row.host),
+            )])),
+            ..Default::default()
+        });
 
-    // THE LAYOUT ROW IS NOT OPTIONAL. `ui_chara_db` says the slot exists; `ui_layout_db` says what
-    // the CSS draws for it. Cloning Pikachu's `_00` keeps his portrait geometry, which is correct
-    // here because the model is his.
-    csk::add_chara_layout_db_entry_info(csk::CharacterLayoutDatabaseEntry {
-        ui_layout_id: UI_LAYOUT_RATOFDOOM_00,
-        clone_from_ui_layout_id: Some(UI_LAYOUT_PIKACHU_00),
-        ui_chara_id: csk::Hash40Type::Overwrite(UI_CHARA_RATOFDOOM),
-        ..Default::default()
-    });
+        // THE LAYOUT ROW IS NOT OPTIONAL. `ui_chara_db` says the slot exists; `ui_layout_db` says
+        // what the CSS draws for it. Cloning the host's `_00` keeps its portrait geometry, which is
+        // correct for both rows: Rat of Doom's model is Pikachu's, and George's rides Diddy's rig.
+        csk::add_chara_layout_db_entry_info(csk::CharacterLayoutDatabaseEntry {
+            ui_layout_id: row.layout,
+            clone_from_ui_layout_id: Some(row.host_layout),
+            ui_chara_id: csk::Hash40Type::Overwrite(row.ui_chara),
+            ..Default::default()
+        });
+    }
 }

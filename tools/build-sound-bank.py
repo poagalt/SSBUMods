@@ -81,6 +81,15 @@ m = re.search(r"^pub const RAT_COSTUME: usize = (\d+);", src, re.M)
 if not m:
     die("no `pub const RAT_COSTUME: usize = N;` in plugin/src/charaslot/mod.rs")
 slot = "c%02d" % int(m.group(1))
+# EVERY COLOUR GETS ITS OWN COPY (2026-10-20, eight colours). A shared copy would keep the first
+# colour's bank ID (see the header), and two Rats of Doom in different colours in one match would
+# then be two banks claiming one ID. gen-config.py declares each colour's copy as its own.
+m = re.search(r"^pub const RAT_COSTUMES: &\[usize\] = &\[([0-9, ]+)\];", src, re.M)
+if not m:
+    die("no one-line `pub const RAT_COSTUMES: &[usize] = &[...];` in plugin/src/charaslot/mod.rs")
+colours = ["c%02d" % int(x) for x in m.group(1).split(",") if x.strip()]
+if not colours or colours[0] != slot:
+    die("RAT_COSTUMES must start at RAT_COSTUME (%s), got %s" % (slot, colours))
 
 base = {ext: os.path.join(ARC, "se_pikachu_c00.%s" % ext) for ext in ("nus3audio", "nus3bank", "tonelabel")}
 for p in base.values():
@@ -203,12 +212,13 @@ out_dir = os.path.join(SHIP, "sound", "bank", "fighter")
 if not os.path.isdir(os.path.join(SHIP, "fighter")):
     die("no shipped tree -- run tools/relocate-slot.sh first")
 os.makedirs(out_dir, exist_ok=True)
-for ext, data in (("nus3audio", audio), ("nus3bank", new_bank), ("tonelabel", label_file)):
-    with open(os.path.join(out_dir, "se_pikachu_%s.%s" % (slot, ext)), "wb") as fh:
-        fh.write(data)
+for colour in colours:
+    for ext, data in (("nus3audio", audio), ("nus3bank", new_bank), ("tonelabel", label_file)):
+        with open(os.path.join(out_dir, "se_pikachu_%s.%s" % (colour, ext)), "wb") as fh:
+            fh.write(data)
 donors = sorted({g[1] for g in grown})
 containers = [g for g in grown if g[2] > 1]
-print("  se_pikachu_%s: Pikachu's %d entries plus %d donor sound(s) under their own labels, %d tone(s) "
+print("  se_pikachu_%s (one copy per colour, %d): Pikachu's %d entries plus %d donor sound(s) under their own labels, %d tone(s) "
       "in all, from %d donor bank(s)%s"
-      % (slot, len(entries), len(grown), len(names), len(donors),
+      % (slot, len(colours), len(entries), len(grown), len(names), len(donors),
          "" if not containers else "; %d container(s) brought their children" % len(containers)))

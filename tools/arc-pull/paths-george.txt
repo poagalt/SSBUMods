@@ -1,0 +1,4 @@
+sound/bank/fighter/se_diddy_c00.nus3bank
+sound/bank/fighter/se_diddy_c00.tonelabel
+sound/bank/fighter_voice/vc_diddy_c00.nus3bank
+sound/bank/fighter_voice/vc_diddy_c00.tonelabel
