@@ -66,6 +66,10 @@
 //! which keeps this working unchanged the day a 13.0.5 CSK ships -- and otherwise `native.rs`,
 //! which does the five things CSK did for this row itself. Never both: each would add 120 to the
 //! colour.
+//!
+//! A 13.0.5 CSK shipped (5.0.7 pre-release, 2026-10-21), so the CSK route is live again. It now
+//! carries everything native.rs adds beyond the slot: the announcer labels and `is_article` in the
+//! row, and sli.rs's sound label entries.
 mod native;
 mod narration_tones;
 pub mod roster;
@@ -258,20 +262,34 @@ fn install_csk() {
             "[rat] CHARASLOT registering {} ({:#x}) redirecting to {:#x} from colour {}; its colours are costumes {:?}",
             row.name, row.ui_chara, row.host, row.costumes[0], row.costumes
         ));
+        // THE ANNOUNCER, AS native.rs's `edit_chara_db` SETS IT: the select call in every
+        // `characall_label_cNN`, the victory call in every `characall_label_article_cNN`, and
+        // `is_article` on so the victory screen reads the second. The API's `extra_hash_maps` is
+        // where those two field families go (its own comment on the struct says so), keyed by field
+        // hash like `original_ui_chara_hash`.
+        let mut hashes = HashMap::from([(ORIGINAL_UI_CHARA_HASH, csk::Hash40Type::Overwrite(row.host))]);
+        if let Some((css, victory)) = row.calls {
+            for i in 0..8 {
+                hashes.insert(native::CHARACALL_LABEL[i], csk::Hash40Type::Overwrite(css));
+                hashes.insert(native::CHARACALL_LABEL_ARTICLE[i], csk::Hash40Type::Overwrite(victory));
+            }
+        }
         csk::add_chara_db_entry_info(csk::CharacterDatabaseEntry {
             ui_chara_id: row.ui_chara,
             clone_from_ui_chara_id: Some(row.host),
             // `StringType` wraps `CStrCSK`, not `String` -- the wiki example does not compile here.
             name_id: csk::StringType::Overwrite(csk::CStrCSK::new(row.name_id)),
             color_num: csk::UnsignedByteType::Overwrite(row.costumes.len() as u8),
+            is_article: if row.calls.is_some() {
+                csk::BoolType::Overwrite(true)
+            } else {
+                csk::BoolType::default()
+            },
             extra_index_maps: csk::UnsignedByteMap::Overwrite(HashMap::from([(
                 COLOR_START_INDEX,
                 csk::UnsignedByteType::Overwrite(row.costumes[0] as u8),
             )])),
-            extra_hash_maps: csk::Hash40Map::Overwrite(HashMap::from([(
-                ORIGINAL_UI_CHARA_HASH,
-                csk::Hash40Type::Overwrite(row.host),
-            )])),
+            extra_hash_maps: csk::Hash40Map::Overwrite(hashes),
             ..Default::default()
         });
 
@@ -285,4 +303,9 @@ fn install_csk() {
             ..Default::default()
         });
     }
+    // The labels above name the calls; the sound label table makes them playable, on this path as
+    // on native.rs's. Not CSK's `add_new_sli_entry`: an entry needs the narration bank's id, which
+    // sli.rs reads from Pikachu's own entry in the table as loaded. Its ARCropolis callback loads
+    // through the rest of the chain, so it composes with any table edits CSK makes.
+    sli::install();
 }

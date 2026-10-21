@@ -74,10 +74,10 @@ const NAME_ID_FIELD: u64 = 0x771179cd6;
 const COLOR_NUM: u64 = 0x90ce65ae1;
 /// `characall_label_c00` .. `_c07` and `characall_label_article_c00` .. `_c07`, the announcer's
 /// call per colour; and `is_article`, which decides whether the article form is used.
-const CHARACALL_LABEL: [u64; 8] = [
+pub(super) const CHARACALL_LABEL: [u64; 8] = [
     0x1337fc912e, 0x1340fba1b8, 0x13d9f2f002, 0x13aef5c094, 0x1330915537, 0x13479665a1, 0x13de9f341b, 0x13a998048d,
 ];
-const CHARACALL_LABEL_ARTICLE: [u64; 8] = [
+pub(super) const CHARACALL_LABEL_ARTICLE: [u64; 8] = [
     0x1b8b13e500, 0x1bfc14d596, 0x1b651d842c, 0x1b121ab4ba, 0x1b8c7e2119, 0x1bfb79118f, 0x1b62704035, 0x1b157770a3,
 ];
 const IS_ARTICLE: u64 = 0xa140688ae;
