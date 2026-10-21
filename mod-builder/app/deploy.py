@@ -109,7 +109,8 @@ def deploy(spec, go, log):
     out = os.path.join(OUT_ROOT, spec["id"])
     mod = os.path.join(out, "mod")
     roster = os.path.join(out, "roster", spec["name_id"] + ".row")
-    nro = os.path.join(out, "plugin", "target", "aarch64-skyline-switch", "release", "libcustom_%s.nro" % spec["name_id"])
+    import generate
+    nro = generate.nro_path(spec)
     problems = [what for what, p in (("generate", os.path.join(mod, "config.json")), ("generate", roster), ("build", nro))
                 if not os.path.isfile(p)]
     if problems:

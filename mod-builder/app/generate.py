@@ -722,6 +722,13 @@ def port_animation(src_path, dst_path, ratio, host_bones, work):
     json.dump(d, open(j_out, "w", encoding="utf-8"))
     os.makedirs(os.path.dirname(dst_path), exist_ok=True)
     r = subprocess.run([SSBH, j_out, dst_path], capture_output=True, text=True)
+    # The JSON is ten to forty times the animation's size: once the .nuanmb is written it is
+    # deleted, or a character's work folder runs past 100 MB.
+    for j in (j_in, j_out):
+        try:
+            os.remove(j)
+        except OSError:
+            pass
     if r.returncode != 0 or not os.path.isfile(dst_path):
         return "ssbh could not write %s" % dst_path
     return None
@@ -1070,14 +1077,21 @@ def generate(spec, db=None, progress=None):
     return result
 
 
+# ONE TARGET DIRECTORY FOR EVERY CHARACTER. The crates share their whole dependency tree (skyline,
+# smash, smashline at Rat of Doom's pins), so with one target the first build compiles it and every
+# other character's builds in seconds (measured: 3 s against 1-2 minutes). cargo-skyline honours
+# CARGO_TARGET_DIR, and each crate's plugin keeps its own name (libcustom_<name_id>.nro).
+SHARED_TARGET = os.path.join(ROOT, "work", "builder", "target")
+
+
 def cargo_env():
     home = os.path.expanduser("~")
     path = os.pathsep.join([os.path.join(home, ".cargo", "bin"), os.environ.get("PATH", ""), os.path.join(home, "w64devkit", "bin")])
-    return shutil.which("cargo", path=path), dict(os.environ, PATH=path)
+    return shutil.which("cargo", path=path), dict(os.environ, PATH=path, CARGO_TARGET_DIR=SHARED_TARGET)
 
 
 def nro_path(spec):
-    return os.path.join(OUT_ROOT, spec["id"], "plugin", "target", "aarch64-skyline-switch", "release", "libcustom_%s.nro" % spec["name_id"])
+    return os.path.join(SHARED_TARGET, "aarch64-skyline-switch", "release", "libcustom_%s.nro" % spec["name_id"])
 
 
 def fn_at_lines(moves_rs, lines):

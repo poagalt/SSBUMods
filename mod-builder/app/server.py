@@ -256,9 +256,8 @@ def list_characters():
             rep = os.path.join(generate.OUT_ROOT, s.get("id", ""), "report.json")
             s["_generated"] = os.path.getmtime(rep) if os.path.isfile(rep) else None
             s["_saved"] = os.path.getmtime(os.path.join(CHARS, f))
-            nro = os.path.join(generate.OUT_ROOT, s.get("id", ""), "plugin", "target", "aarch64-skyline-switch", "release",
-                               "libcustom_%s.nro" % s.get("name_id", ""))
-            s["_built"] = os.path.getmtime(nro) if os.path.isfile(nro) else None
+            nro = generate.nro_path(s) if s.get("name_id") else ""
+            s["_built"] = os.path.getmtime(nro) if nro and os.path.isfile(nro) else None
             out.append(s)
     return out
 
@@ -363,7 +362,7 @@ class Handler(BaseHTTPRequestHandler):
                 spec = json.load(open(os.path.join(CHARS, m.group(1) + ".json"), encoding="utf-8"))
                 out = os.path.join(generate.OUT_ROOT, spec["id"])
                 mod = os.path.join(out, "mod")
-                nro = os.path.join(out, "plugin", "target", "aarch64-skyline-switch", "release", "libcustom_%s.nro" % spec["name_id"])
+                nro = generate.nro_path(spec)
                 row = os.path.join(out, "roster", spec["name_id"] + ".row")
                 missing = [w for w, p in (("generated", os.path.join(mod, "config.json")), ("built", nro), ("generated", row)) if not os.path.isfile(p)]
                 if missing:

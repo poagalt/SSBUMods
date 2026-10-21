@@ -91,4 +91,6 @@ the build would have to quarantine counts as a failure there.
 | `web/` | the GUI |
 
 Characters are saved as specs in `work/builder/characters/<id>.json` (a deleted one moves to
-`.trash/`); generated output goes to `work/builder/out/<id>/`.
+`.trash/`); generated output goes to `work/builder/out/<id>/`. Every character's plugin builds into
+one shared cargo target, `work/builder/target/`, so the first build compiles the dependencies once
+and every later character builds in seconds.
