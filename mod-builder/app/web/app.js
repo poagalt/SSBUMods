@@ -495,7 +495,11 @@ function tabMoves() {
           h("span", {}, "start ", h("b", {}, fmt(m.first_active))), h("span", {}, "faf ", h("b", {}, fmt(m.faf))), h("span", {}, "dmg ", h("b", {}, fmt(m.max_damage, 1))))
           : h("div", { class: "stats-line" }, h("span", {}, "the host has no such move"))));
     });
-    if (shown) wrap.appendChild(h("div", { class: "slot-group" }, h("h4", {}, group, h("span", { class: "pill" }, slots.filter((x) => (c.moves || {})[x.id] && c.moves[x.id] !== c.host).length + "/" + slots.length)), grid));
+    const groupFill = h("select", { class: "small", style: { padding: "2px 6px", fontSize: "12px" }, title: "Every slot of this group from one fighter",
+      onchange: (e) => { const f = e.target.value; e.target.value = ""; if (f) fillGroup(group, f); } },
+      h("option", { value: "" }, "Fill this group from…"),
+      S.db.fighters.filter((f) => f.source === "ok" && slots.some((x) => moveOf(f.id, x.id))).sort((a, b) => a.name.localeCompare(b.name)).map((f) => h("option", { value: f.id }, f.name)));
+    if (shown) wrap.appendChild(h("div", { class: "slot-group" }, h("h4", {}, group, h("span", { class: "pill" }, slots.filter((x) => (c.moves || {})[x.id] && c.moves[x.id] !== c.host).length + "/" + slots.length), h("span", { class: "spacer" }), groupFill), grid));
   }
   wrap.appendChild(h("div", { class: "panel" }, h("h3", {}, "What the classes mean"),
     h("p", { class: "muted" }, h("span", { class: "klass k2" }, "CLASS 2"), " the source's scripts and its own animation, generated: frame data, hitboxes and timing are the source's (ADR 0003). ",
@@ -516,6 +520,20 @@ function slotWarnings(slotId) {
   if ((m.overrides || []).length) w.push("the source overrides " + m.overrides.join(", ") + ": read the move before trusting it");
   if (!m.anim_local) w.push("an animation is not extracted locally");
   return w;
+}
+function fillGroup(group, f) {
+  let n = 0, skipped = 0;
+  edit((x) => {
+    x.moves = x.moves || {};
+    for (const slot of S.db.slots.filter((y) => y.group === group)) {
+      const m = moveOf(f, slot.id);
+      if (!m) continue;
+      if (m.klass === 3) { skipped++; continue; }
+      if (f === x.host) delete x.moves[slot.id]; else x.moves[slot.id] = f;
+      n++;
+    }
+  });
+  toast(`${group}: ${n} slot(s) from ${fname(f)}` + (skipped ? `, ${skipped} class-3 left alone` : ""), "good");
 }
 function fillFrom(f) {
   edit((x) => {
@@ -639,7 +657,7 @@ function suggestCombo(f) {
   const grp = S.db.stat_groups.find((g) => g.coupled === "combo");
   if (!grp) return;
   const src = hostStats(f);
-  const differs = grp.fields.some((k) => src[k] !== undefined && src[k] !== (S.cur.stats[k] ?? hostStats(S.cur.host)[k]));
+  const differs = grp.fields.some((k) => src[k] !== undefined && src[k] !== ((S.cur.stats || {})[k] ?? hostStats(S.cur.host)[k]));
   if (!differs) return;
   confirmBox("Copy " + fname(f) + "'s jab combo stats too?",
     "The jab combo window is read by native code from the stats table, so a ported jab drops or loops unless these match: " + grp.fields.join(", ") + ".",
@@ -918,6 +936,7 @@ function tabOverview() {
     h("div", { class: "bigname" }, c.name || "Unnamed"),
     h("div", { class: "on", style: { marginTop: "6px" } }, `${c.colours} colour${c.colours > 1 ? "s" : ""} · c${c.base}–c${c.base + c.colours - 1} · ${charMoves(c)} moves ported · ${Object.keys(c.stats || {}).length} stats changed`),
     (c.tags || []).length ? h("div", { class: "row", style: { marginTop: "10px" } }, c.tags.map((t) => h("span", { class: "badge", style: { color: "#fff", borderColor: "rgba(255,255,255,.5)" } }, t))) : null,
+    h("div", { class: "row", style: { marginTop: "10px", gap: "6px" } }, optionBadges(c).map((t) => h("span", { class: "badge", style: { color: "#fff", borderColor: "rgba(255,255,255,.5)" } }, t))),
     c.notes ? h("p", { style: { maxWidth: "420px", opacity: .9 } }, c.notes) : null);
   const bars = h("div", { class: "bars" });
   for (const [k, label] of KEY_STATS) {
@@ -946,6 +965,14 @@ function tabOverview() {
     h("div", { class: "grid2", style: { marginTop: "16px" } },
       h("div", { class: "panel" }, h("h3", {}, "Key stats"), h("div", { class: "legend" }, h("span", {}, h("i", { style: { background: "var(--text)", width: "3px" } }), fname(c.host) + " (marker)"), h("span", {}, h("i", { style: { background: "var(--accent)" } }), c.name), h("span", {}, "scale: the roster's min to max")), bars),
       h("div", { class: "panel" }, h("h3", {}, "Moveset"), moves)));
+}
+function optionBadges(c) {
+  const o = c.options || {}, out = [];
+  out.push(o.effects === "source" ? "source effects" : "engine effects");
+  if ((o.damage_mul ?? 1) !== 1) out.push("damage ×" + o.damage_mul);
+  if ((o.kbg_mul ?? 1) !== 1) out.push("knockback ×" + o.kbg_mul);
+  if (o.scale_hitboxes === false) out.push("no size correction");
+  return out;
 }
 function radar(c, other) {
   const axes = KEY_STATS.slice(0, 6).filter(([k]) => S.statRange[k]);
@@ -1002,6 +1029,7 @@ function tabBuild() {
     h("h3", {}, job ? `${job.kind} — ${job.state}${job.state === "running" ? "" : " in " + job.elapsed + "s"}` : "Log", job && job.state === "running" ? h("span", { class: "spinner", style: { marginLeft: "8px" } }) : null), log));
   setTimeout(() => { const l = $("#job-log"); if (l) l.scrollTop = l.scrollHeight; }, 0);
   if (rep && rep.ok) wrap.appendChild(reportPanel(rep));
+  if (genAt && c.host === "pikachu") wrap.appendChild(parityPanel(c.id));
   if (genAt) wrap.appendChild(h("div", { class: "row", style: { margin: "4px 0 12px" } },
     h("button", { onclick: () => showOutput(c.id, "plugin/src/moves.rs") }, "View the generated moveset code"),
     h("button", { onclick: () => showOutput(c.id, "roster/" + c.name_id + ".row") }, "View the roster row"),
@@ -1013,6 +1041,26 @@ function tabBuild() {
     h("p", { class: "muted" }, "On the card: ", h("span", { class: "mono" }, "/ultimate/mods/" + (c.name || "").replace(/[^A-Za-z0-9 ._()&'-]+/g, "")), ", ",
       h("span", { class: "mono" }, "skyline/plugins/libcustom_" + c.name_id + ".nro"), ", ", h("span", { class: "mono" }, "/ultimate/rat-roster/" + c.name_id + ".row"), ".")));
   return wrap;
+}
+function parityPanel(id) {
+  const body = h("div", {}, h("button", { onclick: async () => {
+    body.innerHTML = "";
+    body.appendChild(h("span", { class: "muted" }, h("span", { class: "spinner" }), " comparing…"));
+    const r = await api("/api/parity/" + id);
+    body.innerHTML = "";
+    if (!r.ok) { body.appendChild(h("div", { class: "msg warn" }, r.error)); return; }
+    const cmp = r.rows.filter((x) => x.match !== null), bad = cmp.filter((x) => !x.match);
+    body.appendChild(h("div", { class: "msg " + (bad.length ? "warn" : "ok") },
+      `${cmp.length} game script(s) compared box by box with Rat of Doom's hand-built port: ${bad.length ? bad.length + " differ" : "all match"}.` +
+      (r.rows.length - cmp.length ? ` ${r.rows.length - cmp.length} have no hand-built counterpart.` : "")));
+    const t = h("table", { class: "data" });
+    t.appendChild(h("thead", {}, h("tr", {}, ["Slot", "Source", "Script", "Result"].map((x) => h("th", {}, x)))));
+    t.appendChild(h("tbody", {}, r.rows.map((x) => h("tr", {}, h("td", {}, (S.slotById[x.slot] || {}).label || x.slot), h("td", {}, fname(x.source)),
+      h("td", { class: "mono" }, x.script), h("td", { style: { color: x.match ? "var(--good)" : x.match === false ? "var(--bad)" : "var(--faint)" } }, x.what)))));
+    body.appendChild(h("div", { class: "table-wrap", style: { maxHeight: "320px" } }, t));
+  } }, "Compare with Rat of Doom"),
+    h("span", { class: "muted", style: { marginLeft: "8px" } }, "Every generated game script against the hand-built, hardware-measured port, box by box."));
+  return h("div", { class: "panel" }, h("h3", {}, "Parity with Rat of Doom"), body);
 }
 async function showOutput(id, path) {
   $("#drawer-title").textContent = path ? path : "Generated files";
@@ -1142,6 +1190,7 @@ function delChar() {
   confirmBox("Delete " + c.name + "?", "The spec moves to work/builder/characters/.trash, and generated output stays where it is.", "Delete", async () => {
     await api("/api/characters/" + c.id, { method: "DELETE" });
     S.cur = null; S.dirty = false;
+    applyAccent(null);
     $("#editor").classList.add("hidden");
     $("#empty").classList.remove("hidden");
     await loadLibrary();
@@ -1177,6 +1226,9 @@ function palette() {
   if (S.cur) {
     for (const slot of S.db.slots) items.push({ label: slot.label, hint: "browse every fighter's", run: () => { setTab("moves"); openBrowser(slot.id); } });
     for (const t of ["identity", "moves", "stats", "overview", "build"]) items.push({ label: "Go to " + t, hint: "tab", run: () => setTab(t) });
+  }
+  for (const f of S.db.fighters) items.push({ label: f.name, hint: "fighter compendium · " + f.series, run: () => compendium(f.id) });
+  if (S.cur) {
     for (const f of S.db.stats.fields.filter((x) => !x.name.startsWith("0x"))) items.push({ label: f.name, hint: "stat" + (STAT_HELP[f.name] ? " · " + STAT_HELP[f.name] : ""), run: () => { S.ui.statSearch = f.name; setTab("stats"); } });
     for (const f of S.db.fighters.filter((x) => x.source === "ok")) items.push({ label: "Fill every slot from " + f.name, hint: "moves", run: () => fillFrom(f.id) });
     items.push({ label: "Generate", hint: "build", run: () => runJob("generate") }, { label: "Build plugin", hint: "build", run: () => runJob("build") });
@@ -1210,10 +1262,45 @@ function palette() {
   $("#modal").classList.remove("hidden");
   setTimeout(() => input.focus(), 0);
 }
+// ---- the compendium: any fighter, no character needed -------------------------------------------
+function compendium(fid) {
+  fid = fid || S.ui.compendium || (S.cur && S.cur.host) || "mario";
+  S.ui.compendium = fid;
+  const f = S.fighters[fid];
+  $("#drawer-title").textContent = "Fighter compendium";
+  const body = $("#drawer-body");
+  body.innerHTML = "";
+  const pick = h("select", { onchange: (e) => compendium(e.target.value) },
+    S.db.fighters.slice().sort((a, b) => a.name.localeCompare(b.name)).map((x) => h("option", { value: x.id, selected: x.id === fid }, x.name)));
+  const st = hostStats(fid);
+  body.appendChild(h("div", { class: "row", style: { marginBottom: "12px" } }, avatar(fid, "l"),
+    h("div", {}, h("div", { style: { fontSize: "20px", fontWeight: 800 } }, f.name), h("div", { class: "muted" }, `${f.series} · scale ${fmt(f.scale)} · ${f.bones.length} bones · ${(f.costumes || []).length} costumes`)),
+    h("span", { class: "spacer" }), pick,
+    S.cur ? h("button", { class: "primary", onclick: () => { fillFrom(fid); closeDrawer(); setTab("moves"); }, title: "Every class-2 slot of the open character from " + f.name }, "Use this whole moveset") : null,
+    S.cur ? h("button", { onclick: () => { copyAllFrom(fid); } }, "Use these stats") : null));
+  if (f.host_note) body.appendChild(h("div", { class: "msg warn" }, f.host_note));
+  body.appendChild(h("div", { class: "grid3", style: { marginBottom: "14px" } },
+    KEY_STATS.map(([k, label]) => kv(label, fmt(st[k], 3)))));
+  for (const group of S.db.slot_groups) {
+    const slots = S.db.slots.filter((x) => x.group === group && moveOf(fid, x.id));
+    if (!slots.length) continue;
+    const grid = h("div", { class: "slot-grid" });
+    for (const slot of slots) {
+      const m = moveOf(fid, slot.id);
+      grid.appendChild(h("div", { class: "slot-card" + (m.klass === 3 ? " class3" : " ported"), onclick: () => { if (S.cur) { closeDrawer(); setTab("moves"); openBrowser(slot.id); S.ui.browser.pick = fid; drawBrowser(); } } },
+        h("div", { class: "sl" }, h("span", {}, slot.label), h("span", { class: "klass " + (m.klass === 3 ? "k3" : "k2") }, "CLASS " + m.klass)),
+        h("div", { class: "stats-line", style: { marginTop: "6px" } }, h("span", {}, "start ", h("b", {}, fmt(m.first_active))), h("span", {}, "faf ", h("b", {}, fmt(m.faf))), h("span", {}, "dmg ", h("b", {}, fmt(m.max_damage, 1)))),
+        m.articles.length ? h("div", { class: "faint", style: { fontSize: "11px", marginTop: "4px" } }, "spawns " + m.articles.map((a) => a.split("_ARTICLE_").pop().toLowerCase()).join(", ")) : null));
+    }
+    body.appendChild(h("div", { class: "slot-group" }, h("h4", {}, group), grid));
+  }
+  $("#drawer").classList.remove("hidden");
+  $("#scrim").classList.remove("hidden");
+}
 function help() {
   modal("Shortcuts", h("div", {}, h("table", { class: "data" }, h("tbody", {},
     [["Ctrl+K", "jump to anything"], ["1–5", "switch tabs"], ["/", "search the library"], ["Ctrl+S", "save now"], ["Ctrl+Z / Ctrl+Y", "undo / redo"], ["N", "new character"],
-     ["J", "jobs"], ["T", "light / dark"], ["Esc", "close a panel"], ["Double-click a move", "use it at once"]].map(([k, v]) => h("tr", {}, h("td", {}, h("kbd", {}, k)), h("td", {}, v)))))),
+     ["F", "fighter compendium"], ["J", "jobs"], ["T", "light / dark"], ["Esc", "close a panel"], ["Double-click a move", "use it at once"]].map(([k, v]) => h("tr", {}, h("td", {}, h("kbd", {}, k)), h("td", {}, v)))))),
     [{ label: "Close" }]);
 }
 
@@ -1237,6 +1324,7 @@ function bind() {
   $("#btn-jobs").onclick = showJobs;
   $("#btn-help").onclick = help;
   $("#btn-palette").onclick = palette;
+  $("#btn-fighters").onclick = () => compendium();
   $("#btn-theme").onclick = () => theme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
   $("#drawer-close").onclick = closeDrawer;
   $("#scrim").onclick = closeDrawer;
@@ -1256,6 +1344,7 @@ function bind() {
     else if (S.cur && "12345".includes(e.key)) setTab(["identity", "moves", "stats", "overview", "build"][+e.key - 1]);
     else if (e.key === "n" || e.key === "N") newChar();
     else if (e.key === "j" || e.key === "J") showJobs();
+    else if (e.key === "f" || e.key === "F") compendium();
     else if (e.key === "t" || e.key === "T") $("#btn-theme").click();
     else if (e.key === "?") help();
   });

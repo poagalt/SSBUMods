@@ -37,11 +37,12 @@ def same(a, b):
         return a.replace(" ", "") == b.replace(" ", "")
 
 
-def main():
-    cid = sys.argv[1] if len(sys.argv) > 1 else "ratofdoomref"
+def compare(cid):
+    """[(slot, source, script, what, ok)] for every generated game script: ok True if it matches
+    Rat of Doom's, False if it differs, None if Rat of Doom has no such script."""
     gen_path = os.path.join(generate.OUT_ROOT, cid, "plugin", "src", "moves.rs")
     if not os.path.isfile(gen_path):
-        raise SystemExit("generate %s first" % cid)
+        raise FileNotFoundError("generate %s first" % cid)
     gen = open(gen_path, encoding="utf-8").read()
     rat = "\n".join(open(f, encoding="utf-8").read()
                     for f in glob.glob(os.path.join(ROOT, "pikachu-moveset", "plugin", "src", "**", "*.rs"), recursive=True))
@@ -53,11 +54,11 @@ def main():
         if not slot:
             continue
         rest = fn[len(slot) + 1:]
-        if "_game_" not in "_" + rest:
+        if "_game_" not in rest:
             continue
-        src, script = rest.split("_game_", 1) if "_game_" in rest else (rest.split("_", 1)[0], rest.split("_", 1)[1])
+        src, script = rest.split("_game_", 1)
         names.append((slot, src, "game_" + script))
-    rows, bad = [], 0
+    rows = []
     for slot, src, script in names:
         g = generate.extract_fn(gen, "%s_%s_%s" % (slot, src, script))
         r = generate.extract_fn(rat, "pikachu_" + script)
@@ -67,7 +68,6 @@ def main():
         gb, rb = boxes(g), boxes(r)
         if len(gb) != len(rb):
             rows.append((slot, src, script, "box count %d vs %d" % (len(gb), len(rb)), False))
-            bad += 1
             continue
         diffs = []
         for i, ((gc, ga), (rc, ra)) in enumerate(zip(gb, rb)):
@@ -77,15 +77,22 @@ def main():
             for j, (x, y) in enumerate(zip(ga, ra)):
                 if not same(x, y):
                     diffs.append("box %d arg %d: %s vs %s" % (i, j, x, y))
-        ok = not diffs
-        bad += 0 if ok else 1
-        rows.append((slot, src, script, "match (%d boxes)" % len(gb) if ok else "; ".join(diffs[:3]), ok))
+        rows.append((slot, src, script, "match (%d boxes)" % len(gb) if not diffs else "; ".join(diffs[:3]), not diffs))
+    return rows
+
+
+def main():
+    cid = sys.argv[1] if len(sys.argv) > 1 else "ratofdoomref"
+    try:
+        rows = compare(cid)
+    except FileNotFoundError as e:
+        raise SystemExit(str(e))
     for slot, src, script, what, ok in rows:
         mark = "  ok  " if ok else ("  --  " if ok is None else "  DIFF")
         print("%s %-10s %-10s %-28s %s" % (mark, slot, src, script, what))
-    compared = sum(1 for r in rows if r[4] is not None)
+    bad = sum(1 for r in rows if r[4] is False)
     print("\n%d game script(s) compared with Rat of Doom's, %d differ; %d have no hand-built counterpart"
-          % (compared, bad, sum(1 for r in rows if r[4] is None)))
+          % (sum(1 for r in rows if r[4] is not None), bad, sum(1 for r in rows if r[4] is None)))
     sys.exit(1 if bad else 0)
 
 

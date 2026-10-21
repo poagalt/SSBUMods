@@ -379,13 +379,22 @@ class Handler(BaseHTTPRequestHandler):
                             files.append({"path": extra, "bytes": os.path.getsize(full)})
                     return self.send(200, sorted(files, key=lambda x: x["path"]))
                 full = os.path.normpath(os.path.join(base, rel))
-                if not full.startswith(os.path.normpath(base)) or not os.path.isfile(full):
+                # Inside this character's folder: a sibling with the same prefix (test vs test2) is not.
+                if not full.startswith(os.path.normpath(base) + os.sep) or not os.path.isfile(full):
                     return self.send(404, {"error": "no such file"})
                 if not full.endswith((".rs", ".toml", ".json", ".row", ".txt", ".xmsbt")):
                     return self.send(200, {"path": rel, "binary": True, "bytes": os.path.getsize(full)})
                 raw = open(full, "rb").read()
                 text = raw.decode("utf-16") if raw[:2] == bytes([0xFF, 0xFE]) else raw.decode("utf-8", "replace")
                 return self.send(200, {"path": rel, "text": text[:400000], "bytes": len(raw)})
+            m = re.match(r"^/api/parity/([^/]+)$", path)
+            if m and SAFE_ID.match(m.group(1)):
+                import parity
+                try:
+                    rows = parity.compare(m.group(1))
+                except FileNotFoundError as e:
+                    return self.send(200, {"ok": False, "error": str(e), "rows": []})
+                return self.send(200, {"ok": True, "rows": [dict(zip(("slot", "source", "script", "what", "match"), r)) for r in rows]})
             if path == "/api/effect-donors":
                 # Fighters whose effect archive is local, so the source-effects option can carry theirs.
                 return self.send(200, sorted(generate.local_effect_donors()))
@@ -399,7 +408,7 @@ class Handler(BaseHTTPRequestHandler):
             # Static files.
             rel = "index.html" if path in ("/", "") else path.lstrip("/")
             full = os.path.normpath(os.path.join(WEB, rel))
-            if not full.startswith(WEB) or not os.path.isfile(full):
+            if not full.startswith(os.path.normpath(WEB) + os.sep) or not os.path.isfile(full):
                 return self.send(404, "not found", "text/plain")
             ctype = mimetypes.guess_type(full)[0] or "application/octet-stream"
             if ctype.startswith("text/") or ctype in ("application/javascript",):

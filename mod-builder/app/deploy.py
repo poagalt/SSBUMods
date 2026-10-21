@@ -134,6 +134,17 @@ def deploy(spec, go, log):
         return {"ok": False, "errors": [str(e)]}
     log("console %s, FTP as %s%s" % (card.host, card.user, ", card under /sdmc:" if card.root else ""))
     existing = card.listing(target)
+    if existing:
+        # ONLY OUR OWN FOLDER IS EVER MOVED ASIDE. A mod that merely shares the name -- a character
+        # called George next to the real George slot -- is someone else's, and is left alone.
+        probe = os.path.join(out, "work", "info.readback")
+        ours = card.get(target + "/info.toml", probe) and \
+            ('builder_id = "%s"' % spec["name_id"]) in open(probe, encoding="utf-8", errors="replace").read()
+        if not ours:
+            log("%s is on the card and is not this character's: nothing changed" % target)
+            return {"ok": False, "errors": ["%s already exists on the card and is not this character's (its info.toml "
+                                            "has no builder_id \"%s\"): rename the character, or move that folder yourself"
+                                            % (target, spec["name_id"])]}
     old_plugin = [rel for _s, rel in card.listing(PLUGINS) if rel == "libcustom_%s.nro" % spec["name_id"]]
     if existing:
         log("  %s holds %d file(s) now: it will be moved aside" % (target, len(existing)))
