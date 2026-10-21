@@ -458,6 +458,47 @@ API_FIXES = [
 COLOUR_READ = re.compile(r"WorkModule::get_int\(agent\.module_accessor, \*FIGHTER_INSTANCE_WORK_ID_INT_COLOR\)")
 
 
+_KNOWN_MACROS = None
+
+
+def known_macros():
+    """Every macros::NAME the generated crate can call: smash_script's, at the commit Rat of Doom's
+    Cargo.lock pins, plus the ones src/acmd_ext adds. Read from their source, not listed."""
+    global _KNOWN_MACROS
+    if _KNOWN_MACROS is not None:
+        return _KNOWN_MACROS
+    names = set()
+    lock = open(os.path.join(RAT_PLUGIN, "Cargo.lock"), encoding="utf-8").read()
+    m = re.search(r'name = "smash_script"\nversion = "[^"]+"\nsource = "git\+[^#]+#([0-9a-f]{7})', lock)
+    roots = []
+    git = os.path.join(os.path.expanduser("~"), ".cargo", "git", "checkouts")
+    if os.path.isdir(git):
+        for d in os.listdir(git):
+            if d.startswith("smash-script-"):
+                for rev in os.listdir(os.path.join(git, d)):
+                    if not m or rev.startswith(m.group(1)):
+                        roots.append(os.path.join(git, d, rev, "src", "macros.rs"))
+    roots.append(os.path.join(RAT_PLUGIN, "src", "acmd_ext", "mod.rs"))
+    for r in roots:
+        if os.path.isfile(r):
+            names |= set(re.findall(r"pub (?:unsafe )?fn ([A-Za-z0-9_]+)", open(r, encoding="utf-8").read()))
+    _KNOWN_MACROS = names
+    return names
+
+
+UNKNOWN_CALL = re.compile(r"\bmacros::([A-Za-z0-9_]+)\(")
+BARE_ARGN = re.compile(r"^\s*[A-Z][A-Z0-9_]*_arg\d+\(")
+
+
+def unexported(line):
+    """A statement calling a macro the crate does not export, or the dump's bare `NAME_argN(...)`
+    spelling: dropped with its block, as tools/reach deforeign drops them."""
+    known = known_macros()
+    if BARE_ARGN.search(line):
+        return True
+    return bool(known) and any(m not in known for m in UNKNOWN_CALL.findall(line))
+
+
 def sanitize(lines):
     out = []
     for l in lines:
@@ -479,6 +520,10 @@ def sanitize(lines):
             l = l.replace("physics(", "physics!(agent, ", 1)
         for pat, sub in API_FIXES:
             l = pat.sub(sub, l)
+        # VisibilityModule's *_int64 calls take the group and the state as u64 hashes, which the
+        # dumps write as Hash40 values. On the host they act only where a group of that name exists.
+        if "VisibilityModule::" in l and "int64(" in l:
+            l = l.replace("Hash40::new(", "hash40(")
         out.append(l)
     return out
 
@@ -514,6 +559,11 @@ def port_script(src_text, src_name, new_name, category, host, ratio, bones, rep,
         if looped:
             rep.warn(slot, "%s: its loop, flattened by the dump, restored (tools/restore-loop.awk)" % src_name)
     lines = sanitize(body_lines(fn))
+    n_unk = sum(1 for l in lines if unexported(l))
+    if n_unk:
+        missing = sorted({m for l in lines for m in UNKNOWN_CALL.findall(l) if m not in known_macros()})
+        lines = strip_statements(lines, unexported)
+        rep.warn(slot, "%s: %d call(s) the crate cannot make dropped (%s)" % (src_name, n_unk, ", ".join(missing) or "dump spelling"))
     n_res = sum(1 for l in lines if RESIDUE.search(l))
     if n_res:
         lines = strip_statements(lines, lambda l: RESIDUE.search(l) is not None)

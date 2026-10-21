@@ -1298,9 +1298,21 @@ function compendium(fid) {
   $("#scrim").classList.remove("hidden");
 }
 function help() {
-  modal("Shortcuts", h("div", {}, h("table", { class: "data" }, h("tbody", {},
-    [["Ctrl+K", "jump to anything"], ["1–5", "switch tabs"], ["/", "search the library"], ["Ctrl+S", "save now"], ["Ctrl+Z / Ctrl+Y", "undo / redo"], ["N", "new character"],
-     ["F", "fighter compendium"], ["J", "jobs"], ["T", "light / dark"], ["Esc", "close a panel"], ["Double-click a move", "use it at once"]].map(([k, v]) => h("tr", {}, h("td", {}, h("kbd", {}, k)), h("td", {}, v)))))),
+  const keys = [["Ctrl+K", "jump to anything"], ["1–5", "switch tabs"], ["/", "search the library"], ["Ctrl+S", "save now"],
+    ["Ctrl+Z / Ctrl+Y", "undo / redo"], ["N", "new character"], ["F", "fighter compendium"], ["J", "jobs"], ["T", "light / dark"],
+    ["Esc", "close a panel"], ["↑ ↓ Enter", "pick in the move browser"], ["Double-click a move", "use it at once"]];
+  const sec = (t, ...p) => h("div", { style: { margin: "10px 0" } }, h("b", {}, t), ...p.map((x) => h("p", { class: "muted", style: { margin: "4px 0" } }, x)));
+  modal("How the builder works", h("div", { style: { maxHeight: "65vh", overflow: "auto" } },
+    sec("A character is three things",
+      "Added costume slots on the host fighter (c120 and up, so the host's own eight are untouched); a moveset plugin gated to those costumes; and a roster row with its own stats.",
+      "That is exactly how George is built. The row and stats are data: Rat of Doom's plugin reads every .row file in /ultimate/rat-roster/ at boot and registers it, so Rat of Doom's plugin must be installed."),
+    sec("How a move is ported",
+      "Its source's own scripts, verbatim from the game's dumps, under the source's script names; its source's own animation, scaled to the host's size with foreign tracks trimmed; and its source's flags and timing in the motion list.",
+      "Checked against Rat of Doom's hand-built port: 31 of 31 game scripts match box for box."),
+    sec("What it cannot do (and says so)",
+      "Class-3 specials (own status machine) keep the host's move. Articles a move spawns are stripped. The sources' sounds are dropped, and their effects too unless the transplant option has their archive."),
+    sec("Keys"),
+    h("table", { class: "data" }, h("tbody", {}, keys.map(([k, v]) => h("tr", {}, h("td", {}, h("kbd", {}, k)), h("td", {}, v)))))),
     [{ label: "Close" }]);
 }
 

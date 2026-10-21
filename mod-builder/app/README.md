@@ -64,6 +64,18 @@ compiler's own error lines, left out, and the character generated again. The rep
 - **Animations** keep the host's own meshes and helper bones in their bind pose, which can look
   stiff (ears, tails); the hitboxes are where the source's are.
 
+## Checking a change to the generator
+
+```
+python -I mod-builder/app/parity.py        # the reference preset against Rat of Doom, box by box
+python -I mod-builder/app/selftest.py --build   # 12 random characters: generate and compile in one pass
+```
+
+`parity.py` compares every generated game script of the Rat of Doom preset with the hand-built,
+hardware-measured port (31 of 31 match as of 2026-10-21). `selftest.py` puts a random move in every
+slot of twelve hosts, so the generator meets script shapes no hand-picked character would; a script
+the build would have to quarantine counts as a failure there.
+
 ## Files
 
 | File | |
@@ -73,6 +85,8 @@ compiler's own error lines, left out, and the character generated again. The rep
 | `catalog.py` | names only: fighters, slots, stat groups, support tiers |
 | `generate.py` | a spec -> the mod tree, the plugin crate, the roster row |
 | `deploy.py` | FTP to the console: dry run first, nothing deleted, everything verified |
+| `parity.py` | the reference preset against Rat of Doom's port |
+| `selftest.py` | random characters, generated and compiled |
 | `web/` | the GUI |
 
 Characters are saved as specs in `work/builder/characters/<id>.json` (a deleted one moves to
