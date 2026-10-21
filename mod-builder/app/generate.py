@@ -96,6 +96,38 @@ def slugify(name):
     return s or "custom"
 
 
+# Fields that change nothing the generator writes: editing them does not make a tree stale.
+COSMETIC = ("notes", "tags", "color", "id")
+
+
+def spec_digest(spec):
+    """What a generated tree was made from: deploy and the GUI compare it with the spec as saved now,
+    so a tree generated before the last edit is never shipped as if it were current."""
+    keep = {k: v for k, v in spec.items() if not k.startswith("_") and k not in COSMETIC}
+    return hashlib.sha1(json.dumps(keep, sort_keys=True).encode("utf-8")).hexdigest()
+
+
+def generator_digest():
+    """The generator's own source: a quarantine recorded by another version of it is retried."""
+    return hashlib.sha1(open(os.path.abspath(__file__), "rb").read()).hexdigest()[:16]
+
+
+def load_quarantine(qpath):
+    """The scripts the last build of THIS generator could not compile. A list (the old format) or a
+    record from another generator version is stale: a since-fixed gap gets its script back."""
+    try:
+        q = json.load(open(qpath, encoding="utf-8"))
+    except (OSError, ValueError):
+        return set()
+    if isinstance(q, dict) and q.get("generator") == generator_digest():
+        return set(q.get("scripts") or [])
+    return set()
+
+
+def save_quarantine(qpath, scripts):
+    json.dump({"generator": generator_digest(), "scripts": sorted(scripts)}, open(qpath, "w", encoding="utf-8"), indent=1)
+
+
 def existing_rows(exclude_id=None):
     rows = list(FIXED_ROWS)
     chars = os.path.join(ROOT, "work", "builder", "characters")
@@ -117,9 +149,44 @@ def existing_rows(exclude_id=None):
     return rows
 
 
+# The game's own character-select entries (ui_chara_db), whose names a generated row must not take.
+UI_CHARA_DUMP = os.path.join(ROOT, "work", "george", "ui_chara_db.dump.txt")
+_VANILLA = None
+
+
+def vanilla_ids(db):
+    """Every name the game itself uses for a fighter or a CSS entry: a name_id among them would
+    rename that fighter's own labels (nam_chr1_00_<id>) and collide with its ui_chara hash."""
+    global _VANILLA
+    if _VANILLA is None:
+        names = set(catalog.FIGHTERS)
+        if os.path.isfile(UI_CHARA_DUMP):
+            names |= set(re.findall(r"ui_chara_([a-z0-9_]+)", open(UI_CHARA_DUMP, encoding="utf-8", errors="replace").read()))
+        _VANILLA = names
+    return _VANILLA | {f["id"] for f in db["fighters"]}
+
+
+# The host's own CSS entry where the fighter kind and the ui_chara differ (ui_chara_db has
+# ui_chara_ice_climber and ui_chara_element, and no ui_chara_popo, _nana, _eflame or _elight).
+HOST_UI_CHARA = {"popo": "ice_climber", "nana": "ice_climber", "eflame": "element", "elight": "element"}
+
+SPEC_SHAPES = (("moves", dict), ("options", dict), ("stats", dict), ("motion", dict), ("tags", list))
+
+
 def validate(spec, db):
     """Problems that stop generation, and warnings that do not. Shared with the GUI's live check."""
     errors, warnings = [], []
+    if not isinstance(spec, dict):
+        return ["the character is not a JSON object"], warnings
+    # An imported spec is untrusted: each part has the shape the generator reads, or it stops here.
+    for key, typ in SPEC_SHAPES:
+        if spec.get(key) is not None and not isinstance(spec[key], typ):
+            errors.append("'%s' must be a %s" % (key, "list" if typ is list else "set of name: value pairs"))
+    for key in ("host", "name", "name_id"):
+        if spec.get(key) is not None and not isinstance(spec[key], str):
+            errors.append("'%s' must be text" % key)
+    if errors:
+        return errors, warnings
     fighters = {f["id"]: f for f in db["fighters"]}
     host = spec.get("host")
     if host not in fighters:
@@ -133,8 +200,16 @@ def validate(spec, db):
     name_id = spec.get("name_id") or ""
     if not re.fullmatch(r"[a-z][a-z0-9]{1,23}", name_id):
         errors.append("the name id must be 2-24 lowercase letters/digits, starting with a letter")
-    if not (spec.get("name") or "").strip():
+    elif name_id in vanilla_ids(db):
+        errors.append("the name id '%s' is the game's own (a fighter or a character-select entry): "
+                      "it would rename that fighter on the select screen; pick another" % name_id)
+    name = spec.get("name") or ""
+    if not name.strip():
         errors.append("give the character a name")
+    elif len(name) > 40:
+        errors.append("the name is %d characters; 40 at most" % len(name))
+    elif any(ord(c) < 32 or ord(c) == 127 for c in name):
+        errors.append("the name must be one line of text, without control characters")
     try:
         base, n = int(spec.get("base") or 0), int(spec.get("colours") or 0)
     except (TypeError, ValueError):
@@ -159,8 +234,14 @@ def validate(spec, db):
         if slot not in catalog.SLOT_BY_ID:
             errors.append("unknown slot '%s' in the moves" % slot)
             continue
-        if src not in moves or slot not in moves[src]:
-            errors.append("%s has no %s" % (fighters.get(src, {}).get("name", src), catalog.SLOT_BY_ID[slot][1]))
+        if not isinstance(src, str) or src not in moves or slot not in moves[src]:
+            errors.append("%s has no %s" % (fighters.get(src, {}).get("name", src) if isinstance(src, str) else src,
+                                            catalog.SLOT_BY_ID[slot][1]))
+            continue
+        if fighters.get(src, {}).get("source") == "refused":
+            errors.append("%s: %s's moves cannot be ported (%s)" % (catalog.SLOT_BY_ID[slot][1], fighters[src]["name"],
+                                                                   "its moveset is built per Mii, not one fixed set"
+                                                                   if src.startswith("mii") else "not a playable fighter"))
             continue
         m = moves[src][slot]
         if m["klass"] == 3:
@@ -172,8 +253,10 @@ def validate(spec, db):
     opts = spec.get("options") or {}
     for k, lo, hi in (("damage_mul", 0.1, 5.0), ("kbg_mul", 0.1, 5.0)):
         v = opts.get(k, 1.0)
-        if not isinstance(v, (int, float)) or not lo <= v <= hi:
+        if not isinstance(v, (int, float)) or isinstance(v, bool) or not lo <= v <= hi:
             errors.append("%s must be between %g and %g" % (k.replace("_", " "), lo, hi))
+    if errors:
+        return errors, warnings
     if opts.get("damage_mul", 1.0) != 1.0 or opts.get("kbg_mul", 1.0) != 1.0:
         warnings.append("ported moves' damage x%g and knockback growth x%g: not the sources' own numbers any more"
                         % (opts.get("damage_mul", 1.0), opts.get("kbg_mul", 1.0)))
@@ -344,6 +427,20 @@ def fix_attack(line, ratio, bones, rep, slot, opts=None):
     animation does reaches it); a bone-anchored box has its RADIUS scaled (SCALE_BONE_RADII) and its
     offsets left alone, because the animation's scaled Rot already carries them."""
     opts = opts or {}
+    ab = re.search(r"(macros::ATTACK_ABS\(agent,\s*)(.*)(\);\s*)$", line)
+    if ab:
+        # A throw's or a pummel's fixed box: no geometry, but the same damage and growth knobs
+        # (smash_script: kind, id, damage, angle, kbg, ...).
+        args = split_args(ab.group(2))
+        if len(args) > 4:
+            dmg_mul = float(opts.get("damage_mul", 1.0) or 1.0)
+            if abs(dmg_mul - 1.0) > 1e-6:
+                args[2] = scale_num(args[2], dmg_mul)
+            kbg_mul = float(opts.get("kbg_mul", 1.0) or 1.0)
+            if abs(kbg_mul - 1.0) > 1e-6 and re.fullmatch(r"-?\d+", args[4]):
+                args[4] = str(int(round(int(args[4]) * kbg_mul)))
+            return line[:ab.start()] + ab.group(1) + ", ".join(args) + ab.group(3)
+        return line
     m = BOX.search(line)
     if not m:
         return line
@@ -461,7 +558,13 @@ def sound_keep(line):
 # methodlib operator calls, raw addresses called as functions, types glued to qualifiers. The
 # project met it in Piranha Plant's shots and R.O.B.'s effects (tools/extract-effects.awk). A
 # statement carrying it is dropped with its block; a script that still carries any is not ported.
-RESIDUE = re.compile(r"_Unwind_Resume|\bloc\.imp\b|method[a-z0-9_]*::|operator[=<>!]=?|L2CValueconst|\b0x[0-9a-f]{5,}\(|lib::L2CValue::|\bthis\b|::\$")
+RESIDUE = re.compile(r"_Unwind_Resume|\bloc\.imp\b|method[a-z0-9_]*::|operator[=<>!]=?|L2CValueconst|\b0x[0-9a-f]{5,}\(|lib::L2CValue::|\bthis\b|::\$"
+                     # A bare zero-argument call is a specializer call the dump lost its namespace
+                     # and arguments from (Robin's `throwaway_sword();`, `battle_object();`).
+                     r"|^\s*[a-z_][a-z0-9_]*\(\);\s*$"
+                     # A frame or wait whose first argument is a number, not the lua state: the
+                     # dump's reading of a jump table (Robin's nair: `frame(272, 608, 34);`).
+                     r"|^\s*(?:frame|wait)\(\s*-?\d")
 
 
 # Where the dump's call shape and skyline-smash's binding disagree, the binding's, each one read
@@ -471,6 +574,10 @@ API_FIXES = [
     # (lua2cpp_gamewatch: ItemModule__set_attach_item_visibility_impl(boma, visible, 0xff)).
     (re.compile(r"ItemModule::set_attach_item_visibility\(agent\.module_accessor, (true|false)\);"),
      r"ItemModule::set_attach_item_visibility(agent.module_accessor, \1, 0xff);"),
+    # sv_animcmd's value reads take the lua state first; the dumps print them without it.
+    (re.compile(r"\b(get_value_(?:float|int))\((?!\s*agent\.lua_state_agent)"), r"\1(agent.lua_state_agent, "),
+    # A flip given as the bare lua const: smash_script's *_FLIP macros take it as i32.
+    (re.compile(r"(?<![*\w])(EF_FLIP_[A-Z0-9_]+)\b"), r"*\1"),
     # VisibilityModule::set_int64 takes the two hashes as u64.
     (re.compile(r"(VisibilityModule::set_int64\(agent\.module_accessor, hash40\(\"[a-z0-9_]+\"\)) as i64, (hash40\(\"[a-z0-9_]+\"\)) as i64\)"),
      r"\1 as u64, \2 as u64)"),
@@ -608,12 +715,100 @@ def sanitize(lines):
             if len(a) == 8:
                 a = a[:6] + ["None", "None", "None"] + a[6:]
                 l = l[:cm.start(1)] + ", ".join(a) + l[cm.end(1):]
+        l = fit_types(l)
+        # A sound macro given a raw hash, where every PLAY_* macro takes a Hash40: named when
+        # ParamLabels knows the label (so sound_keep can judge it), else wrapped as the raw hash.
+        l = re.sub(r"(macros::PLAY_[A-Z_]+\(agent,\s*)(0x[0-9a-f]{6,12})\b", lambda m: m.group(1) + raw_hash40(m.group(2)), l)
         # VisibilityModule's *_int64 calls take the group and the state as u64 hashes, which the
         # dumps write as Hash40 values. On the host they act only where a group of that name exists.
         if "VisibilityModule::" in l and "int64(" in l:
             l = l.replace("Hash40::new(", "hash40(")
         out.append(l)
     return out
+
+
+_BINDINGS = None
+
+
+def binding_params():
+    """{"ControlModule::set_rumble": ["Hash40", "c_int", ...]}: each lua_bind module function's
+    parameter types after the accessor, read from skyline-smash's own cpp.rs at the revision Rat of
+    Doom's Cargo.lock pins. The dumps print literals by the lua stack's types (a hash as an integer,
+    a whole float as an integer, a lua const as i32); the binding's types say what each must be."""
+    global _BINDINGS
+    if _BINDINGS is not None:
+        return _BINDINGS
+    _BINDINGS = {}
+    lock = open(os.path.join(RAT_PLUGIN, "Cargo.lock"), encoding="utf-8").read()
+    m = re.search(r'name = "skyline_smash"\nversion = "[^"]+"\nsource = "git\+[^#]+#([0-9a-f]{7})', lock)
+    git = os.path.join(os.path.expanduser("~"), ".cargo", "git", "checkouts")
+    src = None
+    if m and os.path.isdir(git):
+        for d in os.listdir(git):
+            if d.startswith("skyline-smash-") and os.path.isdir(os.path.join(git, d, m.group(1))):
+                src = os.path.join(git, d, m.group(1), "src", "cpp.rs")
+    if not src or not os.path.isfile(src):
+        return _BINDINGS
+    stack, depth = [], 0
+    text = open(src, encoding="utf-8", errors="replace").read()
+    # Modules by brace depth: `pub mod X {` opens one, its matching `}` closes it. The braces in
+    # link_name strings ("\u{1}...") come in pairs and leave the depth as they found it.
+    for fm in re.finditer(r"pub mod ([A-Za-z0-9_]+) \{|pub fn ([a-z0-9_]+)\(\s*([^)]*)\)|\{|\}", text):
+        if fm.group(1):
+            depth += 1
+            stack.append((fm.group(1), depth))
+        elif fm.group(2):
+            params = [x.split(":", 1)[1].strip() for x in fm.group(3).split(",") if ":" in x]
+            if stack and stack[-1][0].endswith("Module") and params and "BattleObjectModuleAccessor" in params[0]:
+                _BINDINGS.setdefault("%s::%s" % (stack[-1][0], fm.group(2)), [t.split("::")[-1] for t in params[1:]])
+        elif fm.group(0) == "{":
+            depth += 1
+        else:
+            if stack and stack[-1][1] == depth:
+                stack.pop()
+            depth -= 1
+    return _BINDINGS
+
+
+# The binding's integer types (libc's names included) a lua const must be cast to.
+WIDE = {"u8": "u8", "c_uchar": "u8", "u16": "u16", "c_ushort": "u16", "u32": "u32", "c_uint": "u32",
+        "u64": "u64", "c_ulong": "u64", "c_ulonglong": "u64", "i64": "i64", "c_longlong": "i64"}
+MODULE_CALL = re.compile(r"\b([A-Z][A-Za-z0-9]*Module)::([a-z0-9_]+)\(agent\.module_accessor,\s*")
+
+
+def fit_types(line):
+    """Each literal argument of a module call, in the type the binding takes (binding_params)."""
+    out, pos = [], 0
+    for m in MODULE_CALL.finditer(line):
+        if m.start() < pos:
+            continue
+        params = binding_params().get("%s::%s" % (m.group(1), m.group(2)))
+        i, depth = m.end(), 1
+        while i < len(line) and depth:
+            depth += {"(": 1, ")": -1}.get(line[i], 0)
+            i += 1
+        if depth or not params:
+            continue
+        args = split_args(line[m.end():i - 1])
+        fixed = []
+        for k, a in enumerate(args):
+            t = params[k] if k < len(params) else None
+            if t == "Hash40" and re.fullmatch(r"0x[0-9a-f]{6,12}", a):
+                a = raw_hash40(a)
+            elif t == "f32" and re.fullmatch(r"-?\d+", a):
+                a += ".0"
+            elif t in WIDE and re.fullmatch(r"\*[A-Z][A-Z0-9_]*", a):
+                # A lua const reads as i32; a binding wanting another integer type gets a cast.
+                a = "%s as %s" % (a, WIDE[t])
+            fixed.append(a)
+        out.append(line[pos:m.end()] + ", ".join(fixed) + ")")
+        pos = i
+    return "".join(out) + line[pos:] if out else line
+
+
+def raw_hash40(text):
+    label = param_labels().get(int(text, 16))
+    return 'Hash40::new("%s")' % label if label else "Hash40::new_raw(%s)" % text
 
 
 RESTORE_LOOP = os.path.join(ROOT, "tools", "restore-loop.awk")
@@ -819,7 +1014,13 @@ def generate(spec, db=None, progress=None):
     mod = os.path.join(out, "mod")
     plugin = os.path.join(out, "plugin")
     work = os.path.join(out, "work")
-    # Regenerated from scratch, except the plugin's target/ (a warm build) and quarantine.json.
+    # Regenerated from scratch, except the plugin's target/ (a warm build) and quarantine.json. The
+    # report and the row go first: a run that fails part-way leaves no report, so nothing downstream
+    # (the Build tab, deploy, the SD zip) mistakes the half-written tree for the last good one.
+    for f in (os.path.join(out, "report.json"), os.path.join(out, "roster", name_id + ".row"),
+              os.path.join(out, "roster", name_id + ".json")):
+        if os.path.isfile(f):
+            os.remove(f)
     for d in (mod, os.path.join(plugin, "src"), work):
         if os.path.isdir(d):
             shutil.rmtree(d)
@@ -832,9 +1033,13 @@ def generate(spec, db=None, progress=None):
         opts["_effect_donors"] = local_effect_donors() - {host}
     # Scripts the last build could not compile (server.py's build step writes them): left out.
     qpath = os.path.join(OUT_ROOT, spec["id"], "quarantine.json")
-    quarantine = set(json.load(open(qpath, encoding="utf-8"))) if os.path.isfile(qpath) else set()
+    quarantine = load_quarantine(qpath)
     host_bones = set(b.lower() for b in hf["bones"])
-    host_scale = hf["scale"] or 1.0
+    # The body's size as the character will have it: its own `scale` stat when the spec sets one
+    # (the roster owner writes it into the fighter's param copy), else the host's.
+    own_scale = (spec.get("stats") or {}).get("scale")
+    host_scale = float(own_scale) if isinstance(own_scale, (int, float)) and not isinstance(own_scale, bool) and own_scale > 0 \
+        else (hf["scale"] or 1.0)
 
     # The host's motion list, to edit.
     host_ml_bin = os.path.join(gamedb.EXTRACTED, "fighter", host, "motion", "body", "c00", "motion_list.bin")
@@ -846,6 +1051,7 @@ def generate(spec, db=None, progress=None):
     entries = ml["list"]
 
     fns, installs = [], []
+    emitted = set()
     shipped_anims = 0
     ported_slots = 0
     for slot_id, label, group, kinds in catalog.SLOTS:
@@ -914,6 +1120,11 @@ def generate(spec, db=None, progress=None):
                     continue
                 text = open(os.path.join(ROOT, f_row[0]), encoding="utf-8", errors="replace").read()
                 fn_name = "%s_%s_%s" % (slot_id, src, nm)
+                # Motions of one slot can share a script (Pichu's three ftilt angles all play
+                # game_attacks3): it is written and installed once.
+                if fn_name in emitted:
+                    continue
+                emitted.add(fn_name)
                 code = port_script(text, nm, fn_name, cat, host, ratio, host_bones, rep, slot_id, quarantine, opts)
                 if code is None:
                     continue
@@ -933,6 +1144,11 @@ def generate(spec, db=None, progress=None):
                     and alias not in smove["motions"] and hx(alias) in entries:
                 entries[hx(alias)] = json.loads(json.dumps(entries[hx(straight)]))
                 motions_done.append("%s (plays %s)" % (alias, straight))
+        if not motions_done:
+            # Nothing shipped (no motion whose animation could be carried): the slot is the host's.
+            rep.slot(slot_id, status="kept-host", label=label, source=src,
+                     reason="none of %s's %s motions could be shipped; the host keeps its own" % (fighters[src]["name"], label))
+            continue
         ported_slots += 1
         rep.slot(slot_id, status="ported", label=label, source=src, motions=motions_done, ratio=round(ratio, 4),
                  klass=smove["klass"], overrides=smove.get("overrides", []))
@@ -958,10 +1174,13 @@ def generate(spec, db=None, progress=None):
     with open(os.path.join(mod, "info.toml"), "w", encoding="utf-8", newline="\n") as fh:
         # builder_id marks the folder as this character's, so a deploy never moves a mod aside that
         # merely shares the folder name (deploy.py).
-        fh.write('display_name = "%s"\nauthors = "mod-builder"\nversion = "1.0"\ncategory = "Fighter"\n'
+        # Basic TOML strings, escaped by json's rules (a subset of TOML's): a quote or a backslash in
+        # the name cannot end the string early.
+        fh.write('display_name = %s\nauthors = "mod-builder"\nversion = "1.0"\ncategory = "Fighter"\n'
                  'builder_id = "%s"\n'
-                 'description = """%s on %s, costumes %d-%d. Generated by mod-builder/app."""\n'
-                 % (spec["name"].replace('"', "'"), name_id, spec["name"].replace('"', "'"), hf["name"], base, base + n - 1))
+                 'description = %s\n'
+                 % (json.dumps(spec["name"]), name_id,
+                    json.dumps("%s on %s, costumes %d-%d. Generated by mod-builder/app." % (spec["name"], hf["name"], base, base + n - 1))))
 
     # The plugin crate.
     crate = "custom_" + name_id
@@ -972,7 +1191,8 @@ def generate(spec, db=None, progress=None):
     with open(os.path.join(plugin, "src", "lib.rs"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write(PLUGIN_HEADER % {"costumes": ", ".join(map(str, costumes)), "crate": crate})
     with open(os.path.join(plugin, "src", "moves.rs"), "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(MOVES_HEADER % {"name": spec["name"], "host": host, "first": base, "last": base + n - 1})
+        # The name sits in a // comment: one line, whatever validate let through.
+        fh.write(MOVES_HEADER % {"name": re.sub(r"[\x00-\x1f\x7f]", " ", spec["name"]), "host": host, "first": base, "last": base + n - 1})
         fh.write("\n".join(fns))
         fh.write("\npub fn install() {\n")
         if installs:
@@ -1030,7 +1250,8 @@ def generate(spec, db=None, progress=None):
         "format": 1,
         "name": spec["name"], "name_id": name_id,
         "ui_chara": hx("ui_chara_" + name_id), "layout": hx("ui_chara_" + name_id + "_00"),
-        "host": host, "host_ui_chara": hx("ui_chara_" + host), "host_layout": hx("ui_chara_" + host + "_00"),
+        "host": host, "host_ui_chara": hx("ui_chara_" + HOST_UI_CHARA.get(host, host)),
+        "host_layout": hx("ui_chara_" + HOST_UI_CHARA.get(host, host) + "_00"),
         "costumes": costumes,
         "stats": fields,
         "generated": time.strftime("%Y-%m-%d %H:%M:%S"),
@@ -1074,6 +1295,8 @@ def generate(spec, db=None, progress=None):
         "counts": {"ported": ported_slots, "scripts": len(fns), "animations": shipped_anims,
                    "files": len(files) + 1, "stats": len(fields)},
         "seconds": round(time.time() - t0, 1),
+        "spec_digest": spec_digest(spec),
+        "generator": generator_digest(),
     }
     json.dump(result, open(os.path.join(out, "report.json"), "w", encoding="utf-8"), indent=2)
     return result
@@ -1109,6 +1332,20 @@ def fn_at_lines(moves_rs, lines):
     return sorted({owner.get(n) for n in lines if owner.get(n)})
 
 
+def error_lines(lines):
+    """The moves.rs lines rustc reports ERRORS at. A warning's or a note's location is not one: a
+    function that only warns is not quarantined because another failed the build."""
+    at, mode = [], None
+    for l in lines:
+        head = re.match(r"^(error|warning)(\[[A-Z0-9]+\])?:", l)
+        if head:
+            mode = head.group(1)
+        m = re.search(r"-->\s*src[\\/]moves\.rs:(\d+):\d+", l)
+        if m and mode == "error":
+            at.append(int(m.group(1)))
+    return at
+
+
 def build(spec, db=None, log=None, rounds=4):
     """cargo skyline build, quarantining what does not compile.
 
@@ -1126,7 +1363,9 @@ def build(spec, db=None, log=None, rounds=4):
     qpath = os.path.join(OUT_ROOT, spec["id"], "quarantine.json")
     quarantined = []
     ansi = re.compile(r"\x1b\[[0-9;]*m")
-    for n in range(rounds):
+    # rounds quarantines, then one more build: the tree regenerated after the last quarantine is
+    # compiled too, not reported as failing unbuilt.
+    for n in range(rounds + 1):
         log("== build pass %d: cargo skyline build --release ==" % (n + 1))
         p = subprocess.Popen([exe, "skyline", "build", "--release"], cwd=plugin, env=env, stdout=subprocess.PIPE,
                              stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
@@ -1140,13 +1379,13 @@ def build(spec, db=None, log=None, rounds=4):
         if rc == 0 and os.path.isfile(nro):
             return {"ok": True, "nro": os.path.relpath(nro, ROOT).replace(os.sep, "/"), "bytes": os.path.getsize(nro),
                     "quarantined": quarantined, "passes": n + 1}
-        at = [int(m.group(1)) for l in lines for m in [re.search(r"src[\\/]moves\.rs:(\d+):\d+", l)] if m]
-        bad = fn_at_lines(os.path.join(plugin, "src", "moves.rs"), at)
+        bad = fn_at_lines(os.path.join(plugin, "src", "moves.rs"), error_lines(lines))
         if not bad:
             return {"ok": False, "errors": ["the plugin did not compile (rc %d), and not in a ported script" % rc],
                     "quarantined": quarantined}
-        old = set(json.load(open(qpath, encoding="utf-8"))) if os.path.isfile(qpath) else set()
-        json.dump(sorted(old | set(bad)), open(qpath, "w", encoding="utf-8"), indent=1)
+        if n == rounds:
+            break
+        save_quarantine(qpath, load_quarantine(qpath) | set(bad))
         quarantined += bad
         log("quarantined %d script(s) that do not compile: %s" % (len(bad), ", ".join(bad)))
         res = generate(spec, db, log)

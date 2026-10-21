@@ -51,10 +51,13 @@ const fmt = (v, d = 3) => {
 const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 async function api(path, opts = {}) {
+  const headers = { "X-Fighter-Builder": "1" };
+  if (opts.body) headers["Content-Type"] = "application/json";
   const r = await fetch(path, {
     method: opts.method || "GET",
-    headers: opts.body ? { "Content-Type": "application/json" } : {},
+    headers,
     body: opts.body ? JSON.stringify(opts.body) : undefined,
+    keepalive: !!opts.keepalive,
   });
   const text = await r.text();
   let data;
@@ -223,6 +226,8 @@ function freeBase(host, exceptId, n) {
 
 function slugify(s) { return (s || "").toLowerCase().replace(/[^a-z0-9]+/g, "").replace(/^[0-9]+/, "").slice(0, 24) || "custom"; }
 function uniqueId(base) {
+  // The server takes ids of at most 41 characters: room is left for a numeric suffix.
+  base = (base || "fighter").slice(0, 36);
   let id = base, n = 2;
   while (S.chars.some((c) => c.id === id)) id = base + n++;
   return id;
@@ -243,22 +248,28 @@ async function newChar(preset) {
     spec = { id, name, name_id: uniqueNameId("newfighter"), host, base: freeBase(host, id), colours: 8, moves: {}, stats: {},
              color: PALETTE[S.chars.length % PALETTE.length], tags: [], notes: "" };
   }
-  await api("/api/characters/" + spec.id, { method: "PUT", body: spec });
-  await loadLibrary();
-  await openChar(spec.id);
-  toast(preset ? "Started from " + (preset.name || "the preset") : "New character created", "good");
+  try {
+    await api("/api/characters/" + spec.id, { method: "PUT", body: spec });
+    await loadLibrary();
+    await openChar(spec.id);
+    toast(preset ? "Started from " + (preset.name || "the preset") : "New character created", "good");
+  } catch (e) { toast("Could not create it: " + e.message, "bad"); }
 }
-function uniqueNameId(base) {
-  base = slugify(base);
-  const taken = new Set([...S.rows.map((r) => r.name_id), ...S.chars.filter((c) => !S.cur || c.id !== S.cur.id).map((c) => c.name_id)]);
+// exceptId: the character being renamed, whose own name id is free to keep. Every other caller
+// (new, duplicate, import, preset) makes a NEW character, for which every existing one is taken.
+function uniqueNameId(base, exceptId) {
+  base = slugify(base).slice(0, 21);
+  const vanilla = new Set(S.db.fighters.map((f) => f.id));
+  const taken = new Set([...S.rows.map((r) => r.name_id), ...S.chars.filter((c) => c.id !== exceptId).map((c) => c.name_id)]);
   let id = base, n = 2;
-  while (taken.has(id)) id = base + n++;
+  while (taken.has(id) || vanilla.has(id)) id = base + n++;
   return id;
 }
 
 async function openChar(id) {
   if (S.dirty) await saveNow();
-  const spec = await api("/api/characters/" + id);
+  let spec;
+  try { spec = await api("/api/characters/" + id); } catch (e) { toast("Could not open it: " + e.message, "bad"); return; }
   S.cur = spec;
   S.hist = []; S.fut = [];
   S.report = null;
@@ -283,25 +294,35 @@ function edit(fn, opts = {}) {
 }
 function markDirty() {
   S.dirty = true;
+  S.rev = (S.rev || 0) + 1;
   $("#save-state").textContent = "unsaved";
   $("#save-state").classList.add("dirty");
   clearTimeout(S.saveTimer);
   S.saveTimer = setTimeout(saveNow, 700);
   validateSoon();
 }
-async function saveNow() {
-  if (!S.cur || !S.dirty) return;
+// True when what is on screen is on disk. An edit made while the PUT was in flight bumps S.rev, so
+// the save that finishes does not mark it saved: it is saved by the next round instead.
+async function saveNow(opts = {}) {
+  if (!S.cur) return true;
+  if (!S.dirty) return true;
   clearTimeout(S.saveTimer);
-  const spec = clone(S.cur);
+  const spec = clone(S.cur), rev = S.rev;
   try {
-    await api("/api/characters/" + spec.id, { method: "PUT", body: spec });
-    S.dirty = false;
-    $("#save-state").textContent = "saved";
-    $("#save-state").classList.remove("dirty");
+    const meta = await api("/api/characters/" + spec.id, { method: "PUT", body: spec, keepalive: !!opts.unloading });
     const i = S.chars.findIndex((c) => c.id === spec.id);
-    if (i >= 0) S.chars[i] = Object.assign({}, S.chars[i], spec, { _saved: Date.now() / 1000 });
+    if (i >= 0) S.chars[i] = Object.assign({}, S.chars[i], spec, meta);
+    if (S.rev === rev) {
+      S.dirty = false;
+      $("#save-state").textContent = "saved";
+      $("#save-state").classList.remove("dirty");
+    } else {
+      S.saveTimer = setTimeout(saveNow, 300);
+    }
     renderLibrary();
-  } catch (e) { toast("Save failed: " + e.message, "bad"); }
+    if (S.tab === "build" && S.cur && S.cur.id === spec.id) renderTab();
+    return S.rev === rev;
+  } catch (e) { toast("Save failed: " + e.message, "bad"); return false; }
 }
 function undo() { if (!S.hist.length) return; S.fut.push(clone(S.cur)); S.cur = S.hist.pop(); markDirty(); render(); toast("Undone", "info", 1200); }
 function redo() { if (!S.fut.length) return; S.hist.push(clone(S.cur)); S.cur = S.fut.pop(); markDirty(); render(); toast("Redone", "info", 1200); }
@@ -355,12 +376,33 @@ function renderHeader() {
   for (const b of document.querySelectorAll("#tabs button")) b.classList.toggle("active", b.dataset.tab === S.tab);
 }
 function setTab(t) { S.tab = t; renderHeader(); renderTab(); }
+function focusSig(el) {
+  return [el.tagName, el.type || "", el.getAttribute("placeholder") || "", el.getAttribute("aria-label") || "", el.getAttribute("title") || "", el.className || ""].join("|");
+}
 function renderTab() {
   const body = $("#tab-body");
+  // The focused control, by its signature and its place among controls like it: found again after
+  // the render, so typing in a field that re-renders the tab keeps the field, its text and the caret.
+  const ae = document.activeElement;
+  let keep = null;
+  if (ae && body.contains(ae) && /^(INPUT|TEXTAREA|SELECT)$/.test(ae.tagName)) {
+    const sig = focusSig(ae);
+    const same = [...body.querySelectorAll(ae.tagName)].filter((x) => focusSig(x) === sig);
+    keep = { sig, tag: ae.tagName, i: same.indexOf(ae), value: ae.value, a: ae.selectionStart, b: ae.selectionEnd, text: /^(text|search|textarea|)$/.test(ae.type || "") };
+  }
   body.innerHTML = "";
-  body.style.animation = "none"; void body.offsetWidth; body.style.animation = "";
+  if (!keep) { body.style.animation = "none"; void body.offsetWidth; body.style.animation = ""; }
   const fn = { identity: tabIdentity, moves: tabMoves, stats: tabStats, overview: tabOverview, build: tabBuild }[S.tab];
   body.appendChild(fn());
+  if (keep) {
+    const same = [...body.querySelectorAll(keep.tag)].filter((x) => focusSig(x) === keep.sig);
+    const el = same[keep.i];
+    if (el) {
+      if (keep.text) el.value = keep.value;
+      el.focus({ preventScroll: true });
+      try { if (keep.text) el.setSelectionRange(keep.a, keep.b); } catch { /* not a text control */ }
+    }
+  }
 }
 
 // ---- Identity ----------------------------------------------------------------------------------
@@ -374,7 +416,7 @@ function tabIdentity() {
       field("Name", h("input", { value: c.name || "", maxlength: 40, oninput: (e) => edit((x) => { x.name = e.target.value; }, { quiet: true }) })),
       field("Name id", h("div", { class: "row" },
         h("input", { value: c.name_id, maxlength: 24, class: "mono", oninput: (e) => edit((x) => { x.name_id = e.target.value.toLowerCase().replace(/[^a-z0-9]/g, ""); }, { quiet: true }) }),
-        h("button", { class: "small", onclick: () => edit((x) => { x.name_id = uniqueNameId(x.name); }) }, "From name")),
+        h("button", { class: "small", onclick: () => edit((x) => { x.name_id = uniqueNameId(x.name, x.id); }) }, "From name")),
         "Keys the CSS labels (nam_chr1_00_<id>), the portraits and the roster row. Lowercase letters and digits."),
       field("Accent colour", h("div", { class: "swatches" }, PALETTE.map((p) => h("div", { class: "swatch" + (c.color === p ? " on" : ""), style: { background: p }, title: p, onclick: () => edit((x) => { x.color = p; }) })),
         h("input", { type: "color", value: c.color || "#ff7a45", oninput: (e) => edit((x) => { x.color = e.target.value; }, { quiet: true }), title: "Any colour" }))),
@@ -383,7 +425,9 @@ function tabIdentity() {
     h("div", { class: "panel" },
       h("h3", {}, "Costume slots"),
       field("Colours", h("div", { class: "row" },
-        h("input", { type: "range", min: 1, max: 8, value: c.colours, oninput: (e) => edit((x) => { x.colours = +e.target.value; }) }),
+        h("input", { type: "range", min: 1, max: 8, value: c.colours,
+          oninput: (e) => { edit((x) => { x.colours = +e.target.value; }, { quiet: true }); e.target.nextSibling.textContent = e.target.value; },
+          onchange: () => renderTab() }),
         h("b", {}, c.colours)), "How many players can pick this character in one match. Colour K wears the host's costume K."),
       field("First costume", h("div", { class: "row" },
         h("input", { type: "number", min: 8, max: 127, value: c.base, style: { width: "90px" }, onchange: (e) => edit((x) => { x.base = Math.max(8, Math.min(127, +e.target.value || 120)); }) }),
@@ -606,7 +650,9 @@ function fillGroup(group, f) {
 function fillFrom(f) {
   edit((x) => {
     x.moves = x.moves || {};
-    for (const slot of S.db.slots) if (moveOf(f, slot.id) && moveOf(f, slot.id).klass !== 3) x.moves[slot.id] = f;
+    for (const slot of S.db.slots) if (moveOf(f, slot.id) && moveOf(f, slot.id).klass !== 3) {
+      if (f === x.host) delete x.moves[slot.id]; else x.moves[slot.id] = f;
+    }
   });
   toast("Every class-2 slot filled from " + fname(f), "good");
 }
@@ -614,7 +660,7 @@ function randomize() {
   edit((x) => {
     x.moves = {};
     for (const slot of S.db.slots) {
-      const cands = S.db.fighters.filter((f) => f.source === "ok" && moveOf(f.id, slot.id) && moveOf(f.id, slot.id).klass === 2 && moveOf(f.id, slot.id).anim_local);
+      const cands = S.db.fighters.filter((f) => f.source === "ok" && f.id !== x.host && moveOf(f.id, slot.id) && moveOf(f.id, slot.id).klass === 2 && moveOf(f.id, slot.id).anim_local);
       if (cands.length && slot.group !== "Taunts") x.moves[slot.id] = cands[Math.floor(Math.random() * cands.length)].id;
     }
   });
@@ -626,17 +672,18 @@ function openBrowser(slotId) {
   const b = S.ui.browser;
   b.slot = slotId;
   b.pick = (S.cur.moves || {})[slotId] || S.cur.host;
+  S.ui.drawerMode = "browser";
   $("#drawer-title").textContent = S.slotById[slotId].label + " — every fighter's";
   drawBrowser();
   $("#drawer").classList.remove("hidden");
   $("#scrim").classList.remove("hidden");
 }
-function closeDrawer() { $("#drawer").classList.add("hidden"); $("#scrim").classList.add("hidden"); }
+function closeDrawer() { $("#drawer").classList.add("hidden"); $("#scrim").classList.add("hidden"); S.ui.drawerMode = null; }
 function drawBrowser() {
   const b = S.ui.browser, slotId = b.slot;
   const body = $("#drawer-body");
   body.innerHTML = "";
-  const rows = S.db.fighters.filter((f) => moveOf(f.id, slotId)).map((f) => ({ f, m: moveOf(f.id, slotId) }));
+  const rows = S.db.fighters.filter((f) => moveOf(f.id, slotId) && (f.source === "ok" || f.id === S.cur.host)).map((f) => ({ f, m: moveOf(f.id, slotId) }));
   const cols = [
     ["fighter", "Fighter", (r) => r.f.name],
     ["first_active", "Startup", (r) => r.m.first_active],
@@ -648,7 +695,8 @@ function drawBrowser() {
     ["scale", "Scale", (r) => r.f.scale],
   ];
   const q = b.search.toLowerCase();
-  const hostScale = (S.fighters[S.cur.host] || {}).scale;
+  // The body's size as the character will have it: its own scale stat if set (the generator corrects by it too).
+  const hostScale = typeof (S.cur.stats || {}).scale === "number" ? S.cur.stats.scale : (S.fighters[S.cur.host] || {}).scale;
   let list = rows.filter((r) => (!q || (r.f.name + " " + r.f.series).toLowerCase().includes(q)) && (b.klass === "all" || String(r.m.klass) === b.klass)
     && (!b.sameScale || Math.abs((r.f.scale || 1) - (hostScale || 1)) < 1e-3) && (!b.noArticles || !r.m.articles.length));
   const col = cols.find((c) => c[0] === b.sort) || cols[0];
@@ -703,7 +751,9 @@ function drawBrowser() {
 }
 function browserKey(e) {
   const b = S.ui.browser;
-  if ($("#drawer").classList.contains("hidden") || !b.slot || !b.order.length) return false;
+  if (S.ui.drawerMode !== "browser" || $("#drawer").classList.contains("hidden") || !b.slot || !b.order.length) return false;
+  // Enter on a focused button is that button's, not "use the picked fighter".
+  if (e.key === "Enter" && document.activeElement && document.activeElement.tagName === "BUTTON") return false;
   if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     const i = Math.max(0, b.order.indexOf(b.pick));
     const j = Math.max(0, Math.min(b.order.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)));
@@ -765,8 +815,10 @@ const BOX_HUES = ["#ff3b4a", "#ff9f1c", "#ffd23f", "#3ccf8e", "#5aa9ff", "#b07cf
 const poseCache = {};
 async function getPose(f, kind) {
   const key = f + "/" + kind;
-  poseCache[key] = poseCache[key] || await api("/api/pose/" + f + "/" + kind);
-  return poseCache[key];
+  if (poseCache[key]) return poseCache[key];
+  const r = await api("/api/pose/" + f + "/" + kind);
+  if (!r.error) poseCache[key] = r;
+  return r;
 }
 function posePrefs(set) {
   let p = { speed: 1, mirror: false, trail: false, ghost: false, bones: true, hurt: true };
@@ -843,7 +895,11 @@ function posePlayer(f, slotId, d, opts = {}) {
   async function load() {
     stage.innerHTML = "";
     stage.appendChild(h("div", { class: "muted", style: { padding: "20px" } }, h("span", { class: "spinner" }), " posing ", fname(f), "…"));
-    try { st.data = await getPose(f, st.kind); } catch (e) { st.data = { error: e.message }; }
+    const want = st.kind;
+    let got;
+    try { got = await getPose(f, want); } catch (e) { got = { error: e.message }; }
+    if (st.kind !== want || !wrap.isConnected) return;
+    st.data = got;
     if (st.data.error) { stage.innerHTML = ""; stage.appendChild(h("div", { class: "msg warn" }, st.data.error)); st.data = null; return; }
     slider.max = st.data.frames - 1;
     st.f = Math.min(st.f, st.data.frames - 1);
@@ -949,6 +1005,7 @@ function posePlayer(f, slotId, d, opts = {}) {
   }
   S.posePlayer = {
     seek: async (kind, fr) => {
+      if (!wrap.isConnected) return;
       stop();
       if (kind !== st.kind && d.motions.some((m) => m.kind === kind)) {
         st.kind = kind;
@@ -1026,7 +1083,7 @@ function tabStats() {
     h("option", { value: "" }, "Copy every stat from…"), S.db.fighters.filter((f) => f.has_stats).sort((a, b) => a.name.localeCompare(b.name)).map((f) => h("option", { value: f.id }, f.name)));
   const list = h("div", {});
   const tb = h("div", { class: "toolbar" },
-    h("input", { type: "search", placeholder: "Search 368 stats", value: u.statSearch, oninput: (e) => { u.statSearch = e.target.value; drawStats(); } }),
+    h("input", { type: "search", placeholder: "Search " + S.db.stats.fields.length + " stats", value: u.statSearch, oninput: (e) => { u.statSearch = e.target.value; drawStats(); } }),
     h("label", { class: "row" }, h("input", { type: "checkbox", checked: u.statChanged, onchange: (e) => { u.statChanged = e.target.checked; drawStats(); } }), "Changed only"),
     h("label", { class: "row" }, h("input", { type: "checkbox", checked: u.statOther, onchange: (e) => { u.statOther = e.target.checked; drawStats(); } }), "Show the other " + (S.db.stats.fields.length - groupedFields().size) + " fields"),
     h("select", { title: "Order within each group", onchange: (e) => { u.statSort = e.target.value; drawStats(); } },
@@ -1484,20 +1541,28 @@ function tabBuild() {
   const c = S.cur, v = S.validation;
   const wrap = h("div", {});
   const rep = S.report;
-  const built = (S.chars.find((x) => x.id === c.id) || {})._built;
-  const genAt = (S.chars.find((x) => x.id === c.id) || {})._generated;
-  // A plugin older than the last generation does not match the mod tree it would be shipped with.
+  const meta = S.chars.find((x) => x.id === c.id) || {};
+  const built = meta._built, genAt = meta._generated;
+  // The server's word on whether the outputs can ship (deploy.staleness): the tree must be what
+  // the spec says NOW, and the plugin must be built from that tree.
+  const why = meta._stale || null;
+  const changed = !!(why && /changed since it was generated/.test(why));
   const stale = !!(built && genAt && built < genAt - 1);
+  const shippable = !why;
   const steps = h("div", { class: "steps" },
     stepCard("1", "Check", v.errors.length ? "failed" : "done", v.errors.length ? v.errors.length + " to fix" : (v.warnings.length + " note(s)"), null),
-    stepCard("2", "Generate", genAt ? "done" : "", genAt ? "generated " + ago(genAt) : "mod tree, plugin source, roster row",
+    stepCard("2", "Generate", changed ? "failed" : genAt ? "done" : "", changed ? "changed since it was generated " + ago(genAt) + ": generate again"
+      : genAt ? "generated " + ago(genAt) : "mod tree, plugin source, roster row",
       h("button", { class: "primary", disabled: v.errors.length > 0, onclick: () => runJob("generate") }, "Generate")),
     stepCard("3", "Compile", stale ? "failed" : built ? "done" : "", stale ? "out of date: generated since it was built — build again"
       : built ? "built " + ago(built) : "cargo skyline build (scripts that do not compile are quarantined)",
-      h("button", { class: stale ? "primary" : "", disabled: !genAt, onclick: () => runJob("build") }, "Build plugin")),
-    stepCard("4", "Deploy", "", stale ? "build first: the plugin does not match the generated mod" : "to the console over FTP; a dry run first",
-      h("div", { class: "row" }, h("button", { disabled: !built || stale, onclick: () => runJob("deploy-dry") }, "Dry run"),
-        h("button", { class: "primary", disabled: !built || stale, onclick: () => confirmBox("Send " + c.name + " to the console?",
+      h("div", { class: "row" }, h("button", { class: stale ? "primary" : "", disabled: !genAt, onclick: () => runJob("build") }, "Build plugin"),
+        rep && quarantinedIn(rep) ? h("button", { class: "small", title: "Give every quarantined script another try at the next build",
+          onclick: async () => { try { const r = await api("/api/quarantine-clear/" + c.id, { method: "POST" }); toast(r.cleared + " script(s) will be tried again: generate, then build", "info", 4000); } catch (e) { toast(e.message, "bad"); } } },
+          "Retry quarantined") : null)),
+    stepCard("4", "Deploy", shippable ? "" : "", shippable ? "to the console over FTP; a dry run first" : why,
+      h("div", { class: "row" }, h("button", { disabled: !shippable, onclick: () => runJob("deploy-dry") }, "Dry run"),
+        h("button", { class: "primary", disabled: !shippable, onclick: () => confirmBox("Send " + c.name + " to the console?",
           "Uploads the mod folder, the plugin and the roster row. Anything already there under the same names is moved to /ultimate/disabled/, never deleted. Restart Smash afterwards.",
           "Deploy", () => runJob("deploy")) }, "Deploy"))));
   wrap.appendChild(steps);
@@ -1517,7 +1582,8 @@ function tabBuild() {
     h("button", { onclick: () => showOutput(c.id, "roster/" + c.name_id + ".row") }, "View the roster row"),
     h("button", { onclick: () => showOutput(c.id, "") }, "Browse every generated file"),
     h("button", { onclick: async () => { try { await api("/api/reveal/" + c.id, { method: "POST" }); } catch (e) { toast(e.message, "bad"); } } }, "Open the folder"),
-    built ? h("a", { href: "/api/sdzip/" + c.id, class: "button-link", download: c.name_id + "-sd.zip", title: "The character laid out as the SD card wants it" }, "Download for SD card") : null));
+    shippable ? h("a", { href: "/api/sdzip/" + c.id, class: "button-link", download: c.name_id + "-sd.zip", title: "The character laid out as the SD card wants it" }, "Download for SD card")
+      : built ? h("span", { class: "faint", title: why }, "SD download: " + why) : null));
   wrap.appendChild(h("div", { class: "panel" }, h("h3", {}, "Where it goes"),
     h("p", { class: "muted" }, "Output: ", h("span", { class: "mono" }, "work/builder/out/" + c.id + "/"), " — ",
       h("span", { class: "mono" }, "mod/"), " (the ARCropolis folder), ", h("span", { class: "mono" }, "plugin/"), " (the moveset crate), ",
@@ -1547,6 +1613,7 @@ function parityPanel(id) {
   return h("div", { class: "panel" }, h("h3", {}, "Parity with Rat of Doom"), body);
 }
 async function showOutput(id, path) {
+  S.ui.drawerMode = "files";
   $("#drawer-title").textContent = path ? path : "Generated files";
   const body = $("#drawer-body");
   body.innerHTML = "";
@@ -1599,6 +1666,9 @@ function logLine(l) {
   const cls = /error|REFUS|failed|FAIL/i.test(l) ? "err" : /^\s*(ok|done|verified|Finished)/i.test(l) ? "ok" : "";
   return h("div", { class: cls }, l);
 }
+function quarantinedIn(rep) {
+  return Object.values(rep.slots || {}).some((r) => (r.warnings || []).some((w) => /did not compile last time/.test(w)));
+}
 function reportPanel(rep) {
   const t = h("table", { class: "data" });
   t.appendChild(h("thead", {}, h("tr", {}, ["Slot", "Result", "Source", "Motions", "Notes"].map((x) => h("th", {}, x)))));
@@ -1615,13 +1685,19 @@ function reportPanel(rep) {
   }
   t.appendChild(tb);
   const cnt = rep.counts || {};
+  // Warnings that belong to no slot (the effects transplant, the stats) and the run's own notes.
+  const slotIds = new Set(S.db.slots.map((x) => x.id));
+  const other = Object.entries(rep.slots || {}).filter(([k]) => !slotIds.has(k)).flatMap(([k, r]) => (r.warnings || []).map((w) => k + ": " + w));
   return h("div", { class: "panel" }, h("h3", {}, "Last generation"),
     h("div", { class: "grid3", style: { marginBottom: "10px" } }, kv("Slots ported", cnt.ported), kv("Scripts", cnt.scripts), kv("Animations", cnt.animations), kv("Files", cnt.files), kv("Stats", cnt.stats), kv("Seconds", rep.seconds)),
-    h("div", { class: "table-wrap" }, t));
+    other.map((w) => h("div", { class: "msg warn" }, w)),
+    h("div", { class: "table-wrap" }, t),
+    (rep.notes || []).filter(Boolean).length ? h("details", { style: { marginTop: "8px" } }, h("summary", { class: "muted" }, "The run's notes (" + rep.notes.filter(Boolean).length + ")"),
+      h("pre", { class: "code", style: { maxHeight: "240px" } }, rep.notes.filter(Boolean).join("\n"))) : null);
 }
 async function runJob(kind) {
   const c = S.cur;
-  if (S.dirty) await saveNow();
+  if (S.dirty && !(await saveNow())) { toast("The character did not save, so nothing was run", "bad"); return; }
   let job;
   try {
     if (kind === "generate") job = await api("/api/generate/" + c.id, { method: "POST" });
@@ -1643,10 +1719,21 @@ async function runJob(kind) {
   });
 }
 function followJob(id, onUpdate) {
-  let since = 0, lines = [];
+  let since = 0, lines = [], misses = 0;
   const tick = async () => {
     let j;
-    try { j = await api("/api/jobs/" + id + "?since=" + since); } catch { setTimeout(tick, 1500); return; }
+    try { j = await api("/api/jobs/" + id + "?since=" + since); misses = 0; } catch (e) {
+      // A server restart forgets its jobs: after a few misses the job is reported lost, not polled forever.
+      if (++misses >= 5) {
+        const lost = Object.assign({}, S.jobs[id] || { id, kind: "job", target: "" }, { state: "lost", lines: lines.concat(["(the server no longer knows this job: " + e.message + ")"]) });
+        S.jobs[id] = lost;
+        updateJobsCount();
+        await onUpdate(lost);
+        return;
+      }
+      setTimeout(tick, 1500);
+      return;
+    }
     lines = lines.concat(j.lines);
     since = j.next;
     S.jobs[id] = Object.assign({}, j, { lines });
@@ -1662,6 +1749,7 @@ function updateJobsCount() {
   $("#jobs-count").classList.toggle("on", running > 0);
 }
 function showJobs() {
+  S.ui.drawerMode = "jobs";
   $("#drawer-title").textContent = "Jobs";
   const body = $("#drawer-body");
   body.innerHTML = "";
@@ -1675,19 +1763,21 @@ function showJobs() {
 // ---- library actions ---------------------------------------------------------------------------
 async function dupChar() {
   const spec = clone(S.cur);
-  spec.id = uniqueId(spec.id + "-copy");
-  spec.name = spec.name + " (copy)";
-  spec.name_id = uniqueNameId(spec.name_id + "copy");
+  spec.id = uniqueId(spec.id.replace(/(-copy\d*)+$/, "") + "-copy");
+  spec.name = (spec.name.replace(/( \(copy\))+$/, "") + " (copy)").slice(0, 40);
+  spec.name_id = uniqueNameId(spec.name_id.replace(/(copy\d*)+$/, "") + "copy");
   spec.base = freeBase(spec.host, spec.id);
-  await api("/api/characters/" + spec.id, { method: "PUT", body: spec });
-  await loadLibrary();
-  await openChar(spec.id);
-  toast("Duplicated", "good");
+  try {
+    await api("/api/characters/" + spec.id, { method: "PUT", body: spec });
+    await loadLibrary();
+    await openChar(spec.id);
+    toast("Duplicated", "good");
+  } catch (e) { toast("Duplicate failed: " + e.message, "bad"); }
 }
 function delChar() {
   const c = S.cur;
-  confirmBox("Delete " + c.name + "?", "The spec moves to work/builder/characters/.trash, and generated output stays where it is.", "Delete", async () => {
-    await api("/api/characters/" + c.id, { method: "DELETE" });
+  confirmBox("Delete " + c.name + "?", "The spec moves to work/builder/characters/.trash and its generated output to work/builder/out/.trash: nothing is erased.", "Delete", async () => {
+    try { await api("/api/characters/" + c.id, { method: "DELETE" }); } catch (e) { toast("Delete failed: " + e.message, "bad"); return; }
     S.cur = null; S.dirty = false;
     applyAccent(null);
     $("#editor").classList.add("hidden");
@@ -1862,7 +1952,7 @@ function bind() {
     else if (e.key === "t" || e.key === "T") $("#btn-theme").click();
     else if (e.key === "?") help();
   });
-  window.addEventListener("beforeunload", () => { if (S.dirty) saveNow(); });
+  window.addEventListener("beforeunload", () => { if (S.dirty) saveNow({ unloading: true }); });
 }
 (async function boot() {
   let t = "dark";

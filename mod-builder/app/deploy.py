@@ -9,7 +9,10 @@ THE RULES, each from a tool that paid for it:
   * every upload is verified: file sizes by listing, the plugin by md5 read back
     (tools/deploy.sh, tools/george-slot.py)
   * a dry run prints the plan and changes nothing
-The password is read from .ftp-credentials.local and never printed.
+  * only a tree generated from the spec as saved now, with a plugin built from that tree, ships
+    (staleness(); the SD zip uses the same gate)
+The password is read from .ftp-credentials.local, never printed, and handed to curl on stdin, not
+on its command line, where any process listing would show it.
 """
 import hashlib
 import json
@@ -47,7 +50,10 @@ class Card:
     def _curl(self, args, user=None, timeout=300):
         u = user or self.user
         auth = "%s:%s" % (u, self._pw if u != "anonymous" else "")
-        return subprocess.run(["curl", "-s", "--max-time", str(timeout), "-u", auth] + args, capture_output=True)
+        # curl's config syntax: a quoted value with \\ and \" escaped.
+        conf = 'user = "%s"\n' % auth.replace("\\", "\\\\").replace('"', '\\"')
+        return subprocess.run(["curl", "-s", "--max-time", str(timeout), "-K", "-"] + args, input=conf.encode("utf-8"),
+                              capture_output=True)
 
     def _profile(self):
         for user in (("poaga", "anonymous") if self._pw else ("anonymous",)):
@@ -105,22 +111,51 @@ def safe_folder(name):
     return re.sub(r"[^A-Za-z0-9 ._()&'-]+", "", name).strip() or "Custom fighter"
 
 
+def staleness(spec):
+    """Why this character's generated tree and plugin cannot ship as they are, or None.
+
+    The plugin's scripts are named for the motion list it was generated with, and the tree is what
+    the spec said when it was generated: shipping either out of step points motions at scripts
+    that are not there, or sends a character the user has since changed."""
+    import generate
+    out = os.path.join(OUT_ROOT, spec.get("id", ""))
+    report = os.path.join(out, "report.json")
+    if not os.path.isfile(report):
+        return "generate the character first"
+    try:
+        made_from = json.load(open(report, encoding="utf-8")).get("spec_digest")
+    except ValueError:
+        return "the last generation's report is unreadable: generate again"
+    if made_from != generate.spec_digest(spec):
+        return "the character changed since it was generated: generate again"
+    for p in (os.path.join(out, "mod", "config.json"), os.path.join(out, "roster", "%s.row" % spec.get("name_id"))):
+        if not os.path.isfile(p):
+            return "the generated tree is incomplete (%s is missing): generate again" % os.path.basename(p)
+    nro = generate.nro_path(spec)
+    if not os.path.isfile(nro):
+        return "build the plugin first"
+    if os.path.getmtime(nro) < os.path.getmtime(report) - 1:
+        return "the plugin is older than the last generation: build it again first"
+    return None
+
+
 def deploy(spec, go, log):
     out = os.path.join(OUT_ROOT, spec["id"])
     mod = os.path.join(out, "mod")
     roster = os.path.join(out, "roster", spec["name_id"] + ".row")
     import generate
     nro = generate.nro_path(spec)
-    problems = [what for what, p in (("generate", os.path.join(mod, "config.json")), ("generate", roster), ("build", nro))
-                if not os.path.isfile(p)]
-    if problems:
-        return {"ok": False, "errors": ["%s the character first" % problems[0]]}
-    report = os.path.join(out, "report.json")
-    if os.path.isfile(report) and os.path.getmtime(nro) < os.path.getmtime(report) - 1:
-        # The plugin's scripts are named for the motion list it was generated with: shipping it with
-        # a newer mod tree points motions at scripts that are not there.
-        return {"ok": False, "errors": ["the plugin is older than the last generation: build it again first"]}
+    stale = staleness(spec)
+    if stale:
+        return {"ok": False, "errors": [stale]}
     target = "/ultimate/mods/" + safe_folder(spec["name"])
+    # Where this character went last time: a rename changes the folder, and the old one, still
+    # declaring the same costume slots, must not stay active beside the new.
+    record = os.path.join(out, "deployed.json")
+    try:
+        before = json.load(open(record, encoding="utf-8"))
+    except (OSError, ValueError):
+        before = {}
     plugin_path = PLUGINS + "/libcustom_%s.nro" % spec["name_id"]
     roster_path = ROSTER_DIR + "/" + spec["name_id"] + ".row"
     local = []
@@ -131,12 +166,13 @@ def deploy(spec, go, log):
     log("  1. if %s exists, move it to /ultimate/disabled/builder-%s-<time>/ (nothing is deleted)" % (target, spec["id"]))
     log("  2. upload %d file(s) to %s, and verify their sizes" % (len(local), target))
     log("  3. upload libcustom_%s.nro (%d bytes) to the skyline plugins folder, and verify its md5" % (spec["name_id"], os.path.getsize(nro)))
-    log("  4. upload the roster row to %s for the roster owner (Rat of Doom's plugin) to read at boot" % roster_path)
+    log("  4. upload the roster row to %s for the roster owner (Rat of Doom's plugin) to read at boot;"
+        " an earlier row there is moved aside first" % roster_path)
     try:
         card = Card(log)
     except RuntimeError as e:
-        # The console being off is the expected failure, not a crash: said plainly, no traceback.
-        log(str(e))
+        # The console being off is the expected failure, not a crash: said plainly, no traceback
+        # (the job logs the returned error).
         return {"ok": False, "errors": [str(e)]}
     log("console %s, FTP as %s%s" % (card.host, card.user, ", card under /sdmc:" if card.root else ""))
     existing = card.listing(target)
@@ -152,10 +188,22 @@ def deploy(spec, go, log):
                                             "has no builder_id \"%s\"): rename the character, or move that folder yourself"
                                             % (target, spec["name_id"])]}
     old_plugin = [rel for _s, rel in card.listing(PLUGINS) if rel == "libcustom_%s.nro" % spec["name_id"]]
+    old_row = [rel for _s, rel in card.listing(ROSTER_DIR) if rel == spec["name_id"] + ".row"]
+    renamed = None
+    prev = before.get("folder")
+    if prev and prev != target and before.get("console") == card.host and card.listing(prev):
+        probe = os.path.join(out, "work", "info-prev.readback")
+        if card.get(prev + "/info.toml", probe) and \
+                ('builder_id = "%s"' % spec["name_id"]) in open(probe, encoding="utf-8", errors="replace").read():
+            renamed = prev
     if existing:
         log("  %s holds %d file(s) now: it will be moved aside" % (target, len(existing)))
+    if renamed:
+        log("  %s is this character's under its old name: it will be moved aside" % renamed)
     if old_plugin:
         log("  an earlier libcustom_%s.nro is on the card: it will be moved aside" % spec["name_id"])
+    if old_row:
+        log("  an earlier %s.row is on the card: it will be moved aside" % spec["name_id"])
     if not go:
         log("(dry run: nothing changed; deploy for real to apply)")
         return {"ok": True, "dry": True, "files": len(local), "target": target}
@@ -165,9 +213,16 @@ def deploy(spec, go, log):
         if not card.rename(target, parked + "/mod") or card.listing(target):
             return {"ok": False, "errors": ["could not move the earlier install aside; nothing uploaded"]}
         log("moved the earlier install to %s/mod" % parked)
+    if renamed:
+        if not card.rename(renamed, parked + "/mod-old-name") or card.listing(renamed):
+            return {"ok": False, "errors": ["could not move %s aside; nothing uploaded" % renamed]}
+        log("moved %s to %s/mod-old-name" % (renamed, parked))
     if old_plugin:
         if not card.rename(plugin_path, parked + "/libcustom_%s.nro" % spec["name_id"]):
             return {"ok": False, "errors": ["could not move the earlier plugin aside; nothing uploaded"]}
+    if old_row:
+        if not card.rename(roster_path, parked + "/%s.row" % spec["name_id"]):
+            return {"ok": False, "errors": ["could not move the earlier roster row aside; nothing uploaded"]}
     for i, rel in enumerate(sorted(local), 1):
         if not card.put(os.path.join(mod, rel), target + "/" + rel):
             return {"ok": False, "errors": ["upload of %s failed" % rel]}
@@ -188,5 +243,7 @@ def deploy(spec, go, log):
     if not card.put(roster, roster_path):
         return {"ok": False, "errors": ["the roster row did not upload"]}
     log("roster row uploaded: %s" % roster_path)
+    json.dump({"folder": target, "console": card.host, "when": stamp}, open(record, "w", encoding="utf-8"))
     log("done. Restart Smash: ARCropolis reads config.json and the roster owner reads its rows at boot.")
-    return {"ok": True, "dry": False, "files": len(local), "target": target, "parked": parked if (existing or old_plugin) else None}
+    return {"ok": True, "dry": False, "files": len(local), "target": target,
+            "parked": parked if (existing or old_plugin or old_row or renamed) else None}

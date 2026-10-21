@@ -26,6 +26,7 @@ CACHE = os.path.join(gamedb.WORK, "anim")
 HIDDEN = re.compile(r"^(Trans|Throw|Have|Hat|Face|Mouth|Jaw|Tongue|Eye|Brow|Cheek|Teeth|H_|S_|O_|J_|C_|P_)"
                     r"|lip|_offset|_null|_eff|Null|Uplip|Downlip|Eyelid|Pupil", re.I)
 _POSES = {}
+_KEEP = 200   # poses held in memory, oldest out first: a long browse does not grow the server forever
 
 
 def identity():
@@ -212,4 +213,6 @@ def move_pose(fighter, kind):
            "bounds": [round(lo[0], 2), round(lo[1], 2), round(hi[0], 2), round(hi[1], 2)],
            "missing_bones": sorted(missing), "rate": rate}
     _POSES[key] = res
+    while len(_POSES) > _KEEP:
+        _POSES.pop(next(iter(_POSES)))
     return res

@@ -40,23 +40,28 @@ JOBS = {}
 JOBS_LOCK = threading.Lock()
 
 
-_MTIMES = {}
+# Seeded at import, so the first edit after launch is seen as an edit (an empty table would only
+# record it, and the edit would wait for a second one).
+_RELOADABLE = ("catalog", "generate", "deploy", "pose")
+_MTIMES = {sys.modules[n].__file__: os.path.getmtime(sys.modules[n].__file__) for n in _RELOADABLE}
 
 
 def fresh():
-    """Reload the generator modules when their source changed, so an edit to generate.py takes
-    effect on the next job without restarting the server."""
+    """Reload the generator modules when their source changed, so an edit to generate.py, deploy.py,
+    catalog.py or pose.py takes effect on the next request without restarting the server.
+    gamedb.py is not reloaded: the database it built is held in memory (Rebuild the database)."""
     import importlib
-    global generate, deploy, catalog
-    for mod in (catalog, generate, deploy):
+    global generate, deploy, catalog, pose
+    for name in _RELOADABLE + ("parity",):
+        mod = sys.modules.get(name)
+        if mod is None:
+            continue
         path = mod.__file__
         m = os.path.getmtime(path)
         if _MTIMES.get(path) not in (None, m):
             importlib.reload(mod)
         _MTIMES[path] = m
-    generate = sys.modules["generate"]
-    deploy = sys.modules["deploy"]
-    catalog = sys.modules["catalog"]
+    generate, deploy, catalog, pose = (sys.modules["generate"], sys.modules["deploy"], sys.modules["catalog"], sys.modules["pose"])
 
 
 def db():
@@ -87,8 +92,10 @@ class Job:
             self.lines.append(l)
 
     def view(self, since=0):
+        # One snapshot: a line appended between slicing and counting would otherwise be skipped.
+        lines = list(self.lines)
         return {"id": self.id, "kind": self.kind, "target": self.target, "state": self.state,
-                "lines": self.lines[since:], "next": len(self.lines), "result": self.result,
+                "lines": lines[since:], "next": len(lines), "result": self.result,
                 "elapsed": round((self.ended or time.time()) - self.started, 1)}
 
 
@@ -109,55 +116,27 @@ def start_job(kind, target, fn):
     def run():
         try:
             job.result = fn(job)
+            # A refusal comes back as {"ok": False, "errors": [...]}: its reasons belong in the log,
+            # where the Build tab shows them, not only in the result.
+            for e in (job.result or {}).get("errors") or []:
+                job.log("ERROR: %s" % e)
             job.state = "done" if (job.result or {}).get("ok", True) else "failed"
-        except Exception as e:  # noqa: BLE001 -- a job's failure is reported, not raised
-            job.log("ERROR: %s" % e)
+        except BaseException as e:  # noqa: BLE001 -- a job's failure is reported, not raised;
+            # BaseException too: gamedb.build() raises SystemExit when the move index is missing,
+            # which would otherwise leave the job "running" and its target busy until a restart.
+            job.log("ERROR: %s" % (e if str(e) else type(e).__name__))
             job.log(traceback.format_exc())
             job.state = "failed"
-            job.result = {"ok": False, "errors": [str(e)]}
+            job.result = {"ok": False, "errors": [str(e) or type(e).__name__]}
         job.ended = time.time()
     threading.Thread(target=run, daemon=True).start()
     return job
-
-
-def run_streamed(job, cmd, cwd, env=None):
-    p = subprocess.Popen(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
-                         text=True, encoding="utf-8", errors="replace")
-    ansi = re.compile(r"\x1b\[[0-9;]*m")
-    for line in p.stdout:
-        job.log(ansi.sub("", line.rstrip("\n")))
-    return p.wait()
-
-
-def cargo_exe():
-    """cargo by full path: on Windows, Popen looks the program up on the PARENT's PATH, so the
-    PATH build_env() hands the child does not help find cargo itself."""
-    env = build_env()
-    found = shutil.which("cargo", path=env["PATH"])
-    if not found:
-        raise RuntimeError("cargo is not installed (looked in ~/.cargo/bin and PATH)")
-    return found
-
-
-def build_env():
-    env = dict(os.environ)
-    home = os.path.expanduser("~")
-    env["PATH"] = os.pathsep.join([os.path.join(home, ".cargo", "bin"), env.get("PATH", ""),
-                                   os.path.join(home, "w64devkit", "bin")])
-    return env
 
 
 def build_plugin(job, char_id):
     """The character's plugin, built with quarantine (generate.build)."""
     spec = json.load(open(os.path.join(CHARS, char_id + ".json"), encoding="utf-8"))
     return generate.build(spec, db(), job.log)
-
-
-def spec_name_id(char_id):
-    try:
-        return json.load(open(os.path.join(CHARS, char_id + ".json"), encoding="utf-8"))["name_id"]
-    except (OSError, ValueError, KeyError):
-        return char_id
 
 
 # ---- move detail, straight from the move index ---------------------------------------------------
@@ -239,12 +218,29 @@ def preset_rat():
             elif kind == "B":
                 stats[name] = val == "true"
     return {"id": "preset-ratofdoom", "name": "Rat of Doom (reference)", "name_id": "ratofdoomref", "host": "pikachu",
-            "base": 130, "colours": 8, "moves": moves, "stats": stats, "motion": motion, "color": "#c0392b", "tags": ["reference"],
+            "base": 120, "colours": 8, "moves": moves, "stats": stats, "motion": motion, "color": "#c0392b", "tags": ["reference"],
             "notes": "Rat of Doom's move map (tools/moves.tsv) and stats (plugin/src/stats/generated.rs), as a spec. "
                      "The shipped Rat of Doom is hand-built; this is what the builder makes of the same choices."}
 
 
 # ---- HTTP ----------------------------------------------------------------------------------------
+
+def char_meta(s):
+    """What the GUI shows about a saved spec's outputs: when it was saved, generated and built, and
+    whether the generated tree is still the spec's (`_stale` names why not)."""
+    meta = {"_saved": None, "_generated": None, "_built": None, "_stale": None}
+    path = os.path.join(CHARS, s.get("id", "") + ".json")
+    if os.path.isfile(path):
+        meta["_saved"] = os.path.getmtime(path)
+    rep = os.path.join(generate.OUT_ROOT, s.get("id", ""), "report.json")
+    if os.path.isfile(rep):
+        meta["_generated"] = os.path.getmtime(rep)
+    nro = generate.nro_path(s) if s.get("name_id") else ""
+    if nro and os.path.isfile(nro):
+        meta["_built"] = os.path.getmtime(nro)
+    meta["_stale"] = deploy.staleness(s)
+    return meta
+
 
 def list_characters():
     out = []
@@ -253,12 +249,10 @@ def list_characters():
             try:
                 s = json.load(open(os.path.join(CHARS, f), encoding="utf-8"))
             except ValueError:
+                # A spec that does not parse is shown, not hidden: hiding it looks like deletion.
+                out.append({"id": f[:-5], "name": f[:-5] + " (unreadable)", "_broken": True})
                 continue
-            rep = os.path.join(generate.OUT_ROOT, s.get("id", ""), "report.json")
-            s["_generated"] = os.path.getmtime(rep) if os.path.isfile(rep) else None
-            s["_saved"] = os.path.getmtime(os.path.join(CHARS, f))
-            nro = generate.nro_path(s) if s.get("name_id") else ""
-            s["_built"] = os.path.getmtime(nro) if nro and os.path.isfile(nro) else None
+            s.update(char_meta(s))
             out.append(s)
     return out
 
@@ -268,6 +262,27 @@ SAFE_ID = re.compile(r"^[a-z0-9][a-z0-9_-]{0,40}$")
 
 class Handler(BaseHTTPRequestHandler):
     server_version = "FighterBuilder/1.0"
+
+    def refused(self, mutating):
+        """A request this local server must not serve, or None.
+
+        ANY WEB PAGE CAN SEND A REQUEST TO 127.0.0.1. A page on another origin can POST a
+        text/plain body without a preflight, so without these checks visiting one could start a
+        real deploy; a DNS-rebound name could read the API. So: the Host must be this server's own
+        name (rebinding sends another), and a request that changes anything must carry the
+        X-Fighter-Builder header (which no cross-origin page can add without a preflight, and the
+        preflight is refused) and, if it says where it came from, come from this origin."""
+        port = self.server.server_address[1]
+        own = {"127.0.0.1:%d" % port, "localhost:%d" % port}
+        if (self.headers.get("Host") or "").lower() not in own:
+            return "this server answers only to its own address"
+        if mutating:
+            if self.headers.get("X-Fighter-Builder") != "1":
+                return "missing the app's request header"
+            origin = self.headers.get("Origin")
+            if origin and origin.lower().replace("http://", "", 1) not in own:
+                return "a request from another origin"
+        return None
 
     def log_message(self, fmt, *args):
         if os.environ.get("BUILDER_VERBOSE"):
@@ -292,12 +307,19 @@ class Handler(BaseHTTPRequestHandler):
     def body(self):
         n = int(self.headers.get("Content-Length") or 0)
         raw = self.rfile.read(n) if n else b""
-        return json.loads(raw.decode("utf-8")) if raw else {}
+        try:
+            return json.loads(raw.decode("utf-8")) if raw else {}
+        except (UnicodeDecodeError, ValueError) as e:
+            raise BadRequest("the body is not JSON: %s" % e)
 
     def do_GET(self):
         url = urllib.parse.urlparse(self.path)
         path, q = url.path, urllib.parse.parse_qs(url.query)
+        why = self.refused(False)
+        if why:
+            return self.send(403, {"error": why})
         try:
+            fresh()
             if path == "/favicon.ico":
                 # The page carries its own SVG icon; this is only the browser's automatic probe.
                 self.send_response(204)
@@ -374,9 +396,11 @@ class Handler(BaseHTTPRequestHandler):
                 mod = os.path.join(out, "mod")
                 nro = generate.nro_path(spec)
                 row = os.path.join(out, "roster", spec["name_id"] + ".row")
-                missing = [w for w, p in (("generated", os.path.join(mod, "config.json")), ("built", nro), ("generated", row)) if not os.path.isfile(p)]
-                if missing:
-                    return self.send(409, {"error": "the character is not %s yet" % missing[0]})
+                # The same gate as deploy: never a plugin with a tree it was not built for, nor a
+                # tree generated before the spec's last edit.
+                stale = deploy.staleness(spec)
+                if stale:
+                    return self.send(409, {"error": stale})
                 zpath = os.path.join(out, "%s-sd.zip" % spec["name_id"])
                 folder = deploy.safe_folder(spec["name"])
                 with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
@@ -416,34 +440,59 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(500, {"error": str(e), "trace": traceback.format_exc()})
 
     def do_PUT(self):
+        why = self.refused(True)
+        if why:
+            return self.send(403, {"error": why})
         try:
             m = re.match(r"^/api/characters/([^/]+)$", self.path)
             if not m or not SAFE_ID.match(m.group(1)):
                 return self.send(400, {"error": "bad id"})
             spec = self.body()
+            if not isinstance(spec, dict):
+                return self.send(400, {"error": "a character is a JSON object"})
             spec["id"] = m.group(1)
             for k in list(spec):
                 if k.startswith("_"):
                     del spec[k]
-            with open(os.path.join(CHARS, spec["id"] + ".json"), "w", encoding="utf-8", newline="\n") as fh:
+            # Written beside, then swapped in: a crash mid-write never leaves half a spec.
+            final = os.path.join(CHARS, spec["id"] + ".json")
+            tmp = final + ".tmp"
+            with open(tmp, "w", encoding="utf-8", newline="\n") as fh:
                 json.dump(spec, fh, indent=2)
-            return self.send(200, {"ok": True, "id": spec["id"]})
+            os.replace(tmp, final)
+            return self.send(200, dict({"ok": True, "id": spec["id"]}, **char_meta(spec)))
+        except BadRequest as e:
+            return self.send(400, {"error": str(e)})
         except Exception as e:  # noqa: BLE001
             return self.send(500, {"error": str(e)})
 
     def do_DELETE(self):
+        why = self.refused(True)
+        if why:
+            return self.send(403, {"error": why})
         m = re.match(r"^/api/characters/([^/]+)$", self.path)
         if not m or not SAFE_ID.match(m.group(1)):
             return self.send(400, {"error": "bad id"})
         p = os.path.join(CHARS, m.group(1) + ".json")
+        stamp = int(time.time())
         if os.path.isfile(p):
             # Moved aside, never deleted: the trash keeps every spec ever removed.
             trash = os.path.join(CHARS, ".trash")
             os.makedirs(trash, exist_ok=True)
-            shutil.move(p, os.path.join(trash, "%s-%d.json" % (m.group(1), int(time.time()))))
+            shutil.move(p, os.path.join(trash, "%s-%d.json" % (m.group(1), stamp)))
+        out = os.path.join(generate.OUT_ROOT, m.group(1))
+        if os.path.isdir(out):
+            # Its generated output goes with it: a new character given the same id must not inherit
+            # this one's report, quarantine and "generated" badge.
+            trash = os.path.join(generate.OUT_ROOT, ".trash")
+            os.makedirs(trash, exist_ok=True)
+            shutil.move(out, os.path.join(trash, "%s-%d" % (m.group(1), stamp)))
         return self.send(200, {"ok": True})
 
     def do_POST(self):
+        why = self.refused(True)
+        if why:
+            return self.send(403, {"error": why})
         try:
             fresh()
             path = urllib.parse.urlparse(self.path).path
@@ -474,20 +523,37 @@ class Handler(BaseHTTPRequestHandler):
                 if hasattr(os, "startfile"):
                     os.startfile(d)  # the server is local, and this opens the folder on this machine
                 return self.send(200, {"ok": True, "path": d})
+            m = re.match(r"^/api/quarantine-clear/([^/]+)$", path)
+            if m and SAFE_ID.match(m.group(1)):
+                # Give every quarantined script another try at the next build.
+                q = os.path.join(generate.OUT_ROOT, m.group(1), "quarantine.json")
+                n = len(generate.load_quarantine(q))
+                if os.path.isfile(q):
+                    os.remove(q)
+                return self.send(200, {"ok": True, "cleared": n})
             if path == "/api/rebuild-db":
                 def rebuild(j):
                     j.log("rebuilding the Game Database from the move index, fighter_param and the skeletons")
+                    # Built outside the lock (it takes minutes) and swapped in under it, so every
+                    # other request keeps answering from the old database meanwhile.
+                    data = gamedb.build()
+                    blob = json.dumps(data).encode("utf-8")
                     with DB_LOCK:
-                        DB["data"] = gamedb.build()
-                        DB["json"] = json.dumps(DB["data"]).encode("utf-8")
-                    return {"ok": True, "built": DB["data"]["built"]}
+                        DB["data"], DB["json"] = data, blob
+                    return {"ok": True, "built": data["built"]}
                 job = start_job("database", "gamedb", rebuild)
                 return self.send(200, job.view())
             return self.send(404, {"error": "no such endpoint"})
         except Busy as e:
             return self.send(409, {"error": str(e)})
+        except BadRequest as e:
+            return self.send(400, {"error": str(e)})
         except Exception as e:  # noqa: BLE001
             return self.send(500, {"error": str(e), "trace": traceback.format_exc()})
+
+
+class BadRequest(Exception):
+    pass
 
 
 def main():
