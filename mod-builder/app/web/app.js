@@ -1134,7 +1134,9 @@ function tabBuild() {
   if (genAt) wrap.appendChild(h("div", { class: "row", style: { margin: "4px 0 12px" } },
     h("button", { onclick: () => showOutput(c.id, "plugin/src/moves.rs") }, "View the generated moveset code"),
     h("button", { onclick: () => showOutput(c.id, "roster/" + c.name_id + ".row") }, "View the roster row"),
-    h("button", { onclick: () => showOutput(c.id, "") }, "Browse every generated file")));
+    h("button", { onclick: () => showOutput(c.id, "") }, "Browse every generated file"),
+    h("button", { onclick: async () => { try { await api("/api/reveal/" + c.id, { method: "POST" }); } catch (e) { toast(e.message, "bad"); } } }, "Open the folder"),
+    built ? h("a", { href: "/api/sdzip/" + c.id, class: "button-link", download: c.name_id + "-sd.zip", title: "The character laid out as the SD card wants it" }, "Download for SD card") : null));
   wrap.appendChild(h("div", { class: "panel" }, h("h3", {}, "Where it goes"),
     h("p", { class: "muted" }, "Output: ", h("span", { class: "mono" }, "work/builder/out/" + c.id + "/"), " — ",
       h("span", { class: "mono" }, "mod/"), " (the ARCropolis folder), ", h("span", { class: "mono" }, "plugin/"), " (the moveset crate), ",

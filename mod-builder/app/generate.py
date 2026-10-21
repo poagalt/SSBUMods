@@ -227,6 +227,10 @@ def body_lines(fn_text):
 
 
 def foreign(line, host):
+    # FighterSpecializer_<Fighter>:: reads and writes that fighter's own module layout; run on
+    # another fighter's object it is a wild access, not a port.
+    if re.search(r"\bFighterSpecializer_[A-Za-z]+::", line):
+        return True
     for ns in NAMESPACES:
         if ns == host.upper():
             continue
@@ -241,17 +245,27 @@ def strip_statements(lines, drop):
     out = []
     skip_depth = None
     depth = 0
+    dropped_block = False
     for line in lines:
         opens, closes = line.count("{"), line.count("}")
         if skip_depth is not None:
             depth += opens - closes
             if depth <= skip_depth:
                 skip_depth = None
+                dropped_block = True
             continue
+        # AN ELSE WHOSE IF WAS DROPPED goes with it: kept alone it is `else {` after nothing.
+        if dropped_block and line.lstrip().startswith("else"):
+            if opens > closes:
+                skip_depth = depth
+                depth += opens - closes
+            continue
+        dropped_block = False
         if drop(line):
             if opens > closes:
                 skip_depth = depth
                 depth += opens - closes
+                continue
             continue
         depth += opens - closes
         out.append(line)
@@ -261,7 +275,9 @@ def strip_statements(lines, drop):
         changed = False
         for i in range(len(out) - 1):
             if re.search(r"\{\s*$", out[i]) and re.match(r"^\s*\}\s*$", out[i + 1]) and not out[i].lstrip().startswith("unsafe"):
-                if re.match(r"^\s*\}\s*else", out[i]):
+                if re.match(r"^\s*\}\s*else", out[i]) or out[i].lstrip().startswith("else"):
+                    continue
+                if i + 2 < len(out) and out[i + 2].lstrip().startswith("else"):
                     continue
                 del out[i:i + 2]
                 changed = True
@@ -439,7 +455,7 @@ def sound_keep(line):
 # methodlib operator calls, raw addresses called as functions, types glued to qualifiers. The
 # project met it in Piranha Plant's shots and R.O.B.'s effects (tools/extract-effects.awk). A
 # statement carrying it is dropped with its block; a script that still carries any is not ported.
-RESIDUE = re.compile(r"method[a-z0-9_]*::|operator[=<>!]=?|L2CValueconst|\b0x[0-9a-f]{5,}\(|lib::L2CValue::|\bthis\b|::\$")
+RESIDUE = re.compile(r"_Unwind_Resume|\bloc\.imp\b|method[a-z0-9_]*::|operator[=<>!]=?|L2CValueconst|\b0x[0-9a-f]{5,}\(|lib::L2CValue::|\bthis\b|::\$")
 
 
 # Where the dump's call shape and skyline-smash's binding disagree, the binding's, each one read
@@ -499,6 +515,9 @@ def unexported(line):
     return bool(known) and any(m not in known for m in UNKNOWN_CALL.findall(line))
 
 
+INT_MUL = re.compile(r"(\b[A-Z][A-Za-z]*Module::[a-z_]*(?:mul|rate|scale)[a-z_]*\(agent\.module_accessor, )(-?\d+)(\s*[,)])")
+
+
 def sanitize(lines):
     out = []
     for l in lines:
@@ -520,6 +539,21 @@ def sanitize(lines):
             l = l.replace("physics(", "physics!(agent, ", 1)
         for pat, sub in API_FIXES:
             l = pat.sub(sub, l)
+        # The dump's function spelling of smash_script's effect! macro, like physics! above.
+        if st.startswith("effect(*"):
+            l = l.replace("effect(", "effect!(agent, ", 1)
+        # AttackModule::clear_all takes the accessor only.
+        l = re.sub(r"AttackModule::clear_all\(agent\.module_accessor, [^)]*\)", "AttackModule::clear_all(agent.module_accessor)", l)
+        # A multiplier, rate or scale given as an integer literal: the bindings take f32.
+        l = INT_MUL.sub(lambda m: m.group(1) + m.group(2) + ".0" + m.group(3), l)
+        # The old CATCH, without its three Option<f32> stretch endpoints (x2, y2, z2): None, None, None
+        # before the status, which is what the newer form means by an unstretched box.
+        cm = re.search(r"macros::CATCH\(agent,\s*(.*)\);\s*$", l)
+        if cm:
+            a = split_args(cm.group(1))
+            if len(a) == 8:
+                a = a[:6] + ["None", "None", "None"] + a[6:]
+                l = l[:cm.start(1)] + ", ".join(a) + l[cm.end(1):]
         # VisibilityModule's *_int64 calls take the group and the state as u64 hashes, which the
         # dumps write as Hash40 values. On the host they act only where a group of that name exists.
         if "VisibilityModule::" in l and "int64(" in l:
