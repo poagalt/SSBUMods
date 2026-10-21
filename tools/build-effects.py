@@ -41,6 +41,7 @@ the new order, and rebuilds. The result is re-dumped with the stock converter an
 checked to resolve to the emitter set it was copied from, with every texture, model and shader in
 that set byte-identical to the donor's (see `same_files`), or the build stops.
 """
+import argparse
 import json
 import os
 import re
@@ -49,15 +50,30 @@ import subprocess
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SRC = os.path.join(ROOT, "pikachu-moveset", "plugin", "src")
-SHIP = os.path.join(ROOT, "pikachu-moveset", "ship")
+# ANY CHARACTER, NOT ONLY RAT OF DOOM (2026-10-21, mod-builder/app). The defaults are Rat of Doom's
+# and its build is unchanged; the builder passes its own character's plugin source, mod tree, host
+# and archive name, and --lenient, which skips a name or trail the local archives do not have
+# instead of stopping (the builder's effects are an option, not a requirement).
+_ap = argparse.ArgumentParser(description="Build a smashline effect transplant from the plugin source's donor effects.")
+_ap.add_argument("--src", default=os.path.join(ROOT, "pikachu-moveset", "plugin", "src"))
+_ap.add_argument("--ship", default=os.path.join(ROOT, "pikachu-moveset", "ship"))
+_ap.add_argument("--fighter", default="pikachu", help="the host, whose own effects are not donors")
+_ap.add_argument("--name", default="ratofdoom", help="the transplant folder and archive name (ef_<name>.eff)")
+_ap.add_argument("--no-articles", action="store_true", help="the source has no src/articles/mod.rs Candidates table")
+_ap.add_argument("--lenient", action="store_true", help="skip names and trails the local archives lack")
+ARGS = _ap.parse_args()
+SRC = ARGS.src
+SHIP = ARGS.ship
+HOST = ARGS.fighter
 ARC = os.path.join(ROOT, "work", "effects", "arc", "effect", "fighter")
 DUMP = os.path.join(ROOT, "work", "effects", "dump")
-BUILD = os.path.join(ROOT, "work", "effects", "build")
-MANIFEST = os.path.join(ROOT, "work", "effects", "ratofdoom-manifest.txt")
+BUILD = os.path.join(ROOT, "work", "effects", "build-%s" % ARGS.name) if ARGS.name != "ratofdoom" else \
+    os.path.join(ROOT, "work", "effects", "build")
+MANIFEST = os.path.join(ROOT, "work", "effects", "%s-manifest.txt" % ARGS.name)
 TOOL = os.path.join(ROOT, "vendor", "tools", "EffectConverter", "v1.9", "EffectConverter.exe")
-OUT_DIR = os.path.join(SHIP, "effect", "fighter", "pikachu", "transplant", "ratofdoom")
-NAME = "ef_ratofdoom"
+OUT_DIR = os.path.join(SHIP, "effect", "fighter", HOST, "transplant", ARGS.name)
+NAME = "ef_%s" % ARGS.name
+SKIPPED = []
 
 
 DOTNET = os.path.join(ROOT, "vendor", "tools", "dotnet", "dotnet.exe")
@@ -123,7 +139,7 @@ def wanted_names(donors):
                 for n in re.findall(r'Hash40::new\("([a-z0-9_]+)"\)', text[m.end():i]):
                     if n.startswith("tex_"):
                         trails.add(n)
-                    elif n.split("_")[0] in donors and n.split("_")[0] != "pikachu":
+                    elif n.split("_")[0] in donors and n.split("_")[0] != HOST:
                         names.add(n)
     for donor, article in cloned_articles():
         scripts = os.path.join(ROOT, "vendor", "SSBU-Dumped-Scripts", "smashline", "lua2cpp_%s" % donor,
@@ -146,6 +162,8 @@ def wanted_names(donors):
 def cloned_articles():
     """(donor, donor_article) for every ENABLED row of src/articles/mod.rs's Candidates table."""
     rows = []
+    if ARGS.no_articles or not os.path.isfile(os.path.join(SRC, "articles", "mod.rs")):
+        return rows
     for line in open(os.path.join(SRC, "articles", "mod.rs"), encoding="utf-8"):
         t = line.strip()
         if not t.startswith("Candidate {") or "enabled: true" not in t:
@@ -195,8 +213,14 @@ def main():
         d, table, order = by_donor[donor]
         entry = next((e for e in table if e["Name"].lower() == n), None)
         if entry is None:
+            if ARGS.lenient:
+                SKIPPED.append("%s (not in ef_%s.eff)" % (n, donor))
+                continue
             die("%s is not in ef_%s.eff" % (n, donor))
         if entry["ExternalModelFlag"] or entry["Variants"]:
+            if ARGS.lenient:
+                SKIPPED.append("%s (external models or variants)" % n)
+                continue
             die("%s uses external models or variants, which this merge does not carry" % n)
         sid = entry["EmitterSet_ID"]
         if not 0 < sid <= len(order):
@@ -263,6 +287,9 @@ def main():
         donor = t[len("tex_"):].split("_")[0]
         p = os.path.join(ARC, donor, "trail", t + ".nutexb")
         if not os.path.isfile(p):
+            if ARGS.lenient:
+                SKIPPED.append("%s (trail texture not pulled)" % t)
+                continue
             die("trail texture %s is not in work/effects/arc (pull effect/fighter/%s/trail)" % (t, donor))
         os.makedirs(os.path.join(OUT_DIR, "trail"), exist_ok=True)
         shutil.copyfile(p, os.path.join(OUT_DIR, "trail", t + ".nutexb"))
@@ -275,6 +302,8 @@ def main():
     size = os.path.getsize(os.path.join(OUT_DIR, NAME + ".eff"))
     print("  %s.eff: %d effects from %d donors in %d emitter sets, %.1f MB; %d trail texture(s)"
           % (NAME, len(picked), len(by_donor), len(new_order), size / 1e6, len(shipped_trails)))
+    for x in SKIPPED:
+        print("  skipped %s" % x)
 
 
 if __name__ == "__main__":

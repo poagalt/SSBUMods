@@ -387,6 +387,13 @@ function optionsPanel() {
     h("h3", {}, "Options for the ported moves"),
     mul("damage_mul", "Damage", "Multiplies every ported hitbox's damage. ×1 keeps each source's own numbers."),
     mul("kbg_mul", "Knockback growth", "Multiplies every ported hitbox's knockback growth."),
+    field("Effects", h("select", { onchange: (e) => setOpt("effects", e.target.value === "sys" ? undefined : e.target.value) },
+      h("option", { value: "sys", selected: o.effects !== "source" }, "Engine effects only (sys_*)"),
+      h("option", { value: "source", selected: o.effects === "source" }, "The sources' own effects (transplant)")),
+      o.effects === "source"
+        ? "Each source's own effects are merged into one archive this character loads (smashline's effect transplant). Carried for: " +
+          ([...(S.fxDonors || [])].map(fname).join(", ") || "none — no effect archive is on this machine") + ". Others fall back to sys_*."
+        : "Hit sparks, smoke and flashes only: always loaded, nothing to ship. The sources' own swooshes and glows are dropped."),
     field("Size correction", h("label", { class: "row" },
       h("input", { type: "checkbox", checked: o.scale_hitboxes !== false, onchange: (e) => setOpt("scale_hitboxes", e.target.checked ? undefined : false) }),
       "Scale each move to this body"),
@@ -591,7 +598,8 @@ function drawBrowser() {
   for (const r of list) {
     const isHost = r.f.id === S.cur.host;
     tbody.appendChild(h("tr", { class: r.f.id === b.pick ? "selected" : "", style: { cursor: "pointer" }, onclick: () => { b.pick = r.f.id; drawBrowser(); }, ondblclick: () => { assign(slotId, r.f.id); closeDrawer(); } },
-      h("td", {}, h("div", { class: "row" }, avatar(r.f.id, "s"), r.f.name, isHost ? h("span", { class: "badge" }, "host") : null)),
+      h("td", {}, h("div", { class: "row" }, avatar(r.f.id, "s"), r.f.name, isHost ? h("span", { class: "badge" }, "host") : null,
+        (S.fxDonors || new Set()).has(r.f.id) && r.m.fx_own.length ? h("span", { class: "badge ok", title: "its own effects can be transplanted (Identity → Effects)" }, "fx") : null)),
       h("td", { class: "num" }, fmt(r.m.first_active), hm ? delta(r.m.first_active, hm.first_active, true) : null),
       h("td", { class: "num" }, fmt(r.m.faf), hm ? delta(r.m.faf, hm.faf, true) : null),
       h("td", { class: "num" }, fmt(r.m.max_damage, 1), hm ? delta(r.m.max_damage, hm.max_damage, false) : null),
@@ -1261,6 +1269,7 @@ function bind() {
   try {
     await loadDb();
     try { S.rows = await api("/api/rows"); } catch { S.rows = []; }
+    try { S.fxDonors = new Set(await api("/api/effect-donors")); } catch { S.fxDonors = new Set(); }
     await loadLibrary();
     if (S.chars.length) await openChar(S.chars.slice().sort((a, b) => (b._saved || 0) - (a._saved || 0))[0].id);
   } catch (e) {

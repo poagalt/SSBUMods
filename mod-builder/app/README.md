@@ -56,8 +56,11 @@ compiler's own error lines, left out, and the character generated again. The rep
   the host's move. Rat of Doom's four specials were transcribed by hand for this reason
   (`mod-builder/PLAN.md`, "the hard class").
 - **Articles** a move spawns (projectiles, swords) are stripped: the move ships without its object.
-- **Fighter effects and sounds** of the source are dropped; their archives and banks are not
-  resident on the host.
+- **Fighter effects** of the source are dropped by default (`sys_*` only, ADR 0002). With the
+  **Effects: the sources' own** option they are kept for every source whose effect archive is on
+  this machine (`work/effects/arc`, pulled with `tools/arc-fetch.sh`): `tools/build-effects.py`
+  merges exactly the named emitter sets into one transplant archive, as Rat of Doom's are.
+- **Fighter sounds** of the source are dropped: their banks are not resident on the host.
 - **Animations** keep the host's own meshes and helper bones in their bind pose, which can look
   stiff (ears, tails); the hitboxes are where the source's are.
 

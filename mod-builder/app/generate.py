@@ -374,20 +374,55 @@ def substitute_bone(bone, bones):
 EFFECT_CALL = re.compile(r'macros::(EFFECT[A-Z_]*|LANDING_EFFECT[A-Z_]*|FOOT_EFFECT[A-Z_]*|AFTER_IMAGE[A-Z_0-9]*|LAST_EFFECT_[A-Z_]*|LAST_PARTICLE_[A-Z_]*|EFFECT_OFF_KIND[A-Z_]*)\(')
 
 
-def effect_keep(line, state):
+EFFECT_ARC = os.path.join(ROOT, "work", "effects", "arc", "effect", "fighter")
+
+
+def local_effect_donors():
+    """Fighters whose effect archive is on this machine (work/effects/arc, pulled by arc-fetch):
+    the only ones whose own effects a transplant can carry."""
+    try:
+        return {d for d in os.listdir(EFFECT_ARC) if os.path.isfile(os.path.join(EFFECT_ARC, d, "ef_%s.eff" % d))}
+    except OSError:
+        return set()
+
+
+def effect_keep(line, state, donors=()):
+    """Whether an effect line survives. sys_* always (ADR 0002's default); with the source-effects
+    option, a donor's own effect too when its archive is local and will be transplanted; a trail
+    only when its texture is local as well. LAST_* modifiers follow the spawn they modify."""
     m = EFFECT_CALL.search(line)
     if not m:
         return True
     call = m.group(1)
+    names = re.findall(r'Hash40::new\("([^"]+)"\)', line)
     if call.startswith("AFTER_IMAGE"):
-        return False
+        texs = [n for n in names if n.startswith("tex_")]
+        return bool(texs) and all(os.path.isfile(os.path.join(EFFECT_ARC, t[4:].split("_")[0], "trail", t + ".nutexb")) for t in texs) \
+            and all(t[4:].split("_")[0] in donors for t in texs)
     if call.startswith("LAST_"):
         return state.get("last_kept", False)
-    names = re.findall(r'Hash40::new\("([^"]+)"\)', line)
-    kept = bool(names) and names[0].startswith("sys_")
+    first = names[0] if names else ""
+    kept = bool(first) and (first.startswith("sys_") or first.split("_")[0] in donors)
     if not call.startswith("EFFECT_OFF"):
         state["last_kept"] = kept
     return kept
+
+
+def fix_effect_bone(line, bones, rep, slot):
+    """An effect anchored to a bone the host lacks rides the nearest one it has: the second hash in
+    a spawn is its joint."""
+    m = EFFECT_CALL.search(line)
+    if not m or m.group(1).startswith(("LAST_", "EFFECT_OFF", "AFTER_IMAGE")) or not bones:
+        return line
+    hs = list(re.finditer(r'Hash40::new\("([^"]+)"\)', line))
+    if len(hs) < 2:
+        return line
+    joint = hs[1].group(1)
+    if joint == "top" or joint.lower() in bones:
+        return line
+    sub = substitute_bone(joint, bones)
+    rep.warn(slot, "effect joint '%s' is not on the host; '%s' instead" % (joint, sub))
+    return line[:hs[1].start()] + 'Hash40::new("%s")' % sub + line[hs[1].end():]
 
 
 SOUND_CALL = re.compile(r'macros::(PLAY_[A-Z_]*|STOP_SE[A-Z_]*|SET_PLAY_INHIVIT)\(')
@@ -420,9 +455,15 @@ API_FIXES = [
 ]
 
 
+COLOUR_READ = re.compile(r"WorkModule::get_int\(agent\.module_accessor, \*FIGHTER_INSTANCE_WORK_ID_INT_COLOR\)")
+
+
 def sanitize(lines):
     out = []
     for l in lines:
+        # A COSTUME-COLOUR BRANCH takes the source's c00 branch (tools/port-effects.py): this
+        # character's colours are 120 and up, which match none of the source's own eight.
+        l = COLOUR_READ.sub("0", l)
         st = l.strip()
         # A bare `wait_loop_clear();` is the dump's spelling of the macro (as in game scripts after
         # tools/restore-loop.awk): smash_script's takes the agent.
@@ -489,10 +530,13 @@ def port_script(src_text, src_name, new_name, category, host, ratio, bones, rep,
         lines = [fix_attack(l, ratio, bones, rep, slot, opts) for l in lines]
     elif category == "effect":
         st = {}
+        donors = (opts or {}).get("_effect_donors", ())
         before = len(lines)
-        lines = strip_statements(lines, lambda l: not effect_keep(l, st))
+        lines = strip_statements(lines, lambda l: not effect_keep(l, st, donors))
         if before - len(lines):
-            rep.warn(slot, "%s: %d fighter effect line(s) dropped (sys_* kept)" % (src_name, before - len(lines)))
+            rep.warn(slot, "%s: %d fighter effect line(s) dropped (%s)" % (
+                src_name, before - len(lines), "kept: sys_* and transplanted donors" if donors else "sys_* kept"))
+        lines = [fix_effect_bone(l, bones, rep, slot) for l in lines]
     elif category == "sound":
         before = len(lines)
         lines = strip_statements(lines, lambda l: not sound_keep(l))
@@ -638,6 +682,9 @@ def generate(spec, db=None, progress=None):
     os.makedirs(os.path.join(plugin, "src"), exist_ok=True)
     os.makedirs(work, exist_ok=True)
     sq = sqlite3.connect(gamedb.SQLITE)
+    opts = dict(spec.get("options") or {})
+    if opts.get("effects") == "source":
+        opts["_effect_donors"] = local_effect_donors() - {host}
     # Scripts the last build could not compile (server.py's build step writes them): left out.
     qpath = os.path.join(OUT_ROOT, spec["id"], "quarantine.json")
     quarantine = set(json.load(open(qpath, encoding="utf-8"))) if os.path.isfile(qpath) else set()
@@ -720,7 +767,7 @@ def generate(spec, db=None, progress=None):
                     continue
                 text = open(os.path.join(ROOT, f_row[0]), encoding="utf-8", errors="replace").read()
                 fn_name = "%s_%s_%s" % (slot_id, src, nm)
-                code = port_script(text, nm, fn_name, cat, host, ratio, host_bones, rep, slot_id, quarantine, spec.get("options"))
+                code = port_script(text, nm, fn_name, cat, host, ratio, host_bones, rep, slot_id, quarantine, opts)
                 if code is None:
                     continue
                 fns.append("// ---- %s: %s's %s, on %s ----\n%s" % (label, src, nm, host, code))
@@ -765,6 +812,41 @@ def generate(spec, db=None, progress=None):
         fh.write('display_name = "%s"\nauthors = "mod-builder"\nversion = "1.0"\ncategory = "Fighter"\n'
                  'description = """%s on %s, costumes %d-%d. Generated by mod-builder/app."""\n'
                  % (spec["name"].replace('"', "'"), spec["name"].replace('"', "'"), hf["name"], base, base + n - 1))
+
+    # The plugin crate.
+    crate = "custom_" + name_id
+    with open(os.path.join(plugin, "Cargo.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(cargo_toml(crate))
+    shutil.copyfile(os.path.join(RAT_PLUGIN, "Cargo.lock"), os.path.join(plugin, "Cargo.lock"))
+    shutil.copytree(os.path.join(RAT_PLUGIN, "src", "acmd_ext"), os.path.join(plugin, "src", "acmd_ext"))
+    with open(os.path.join(plugin, "src", "lib.rs"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(PLUGIN_HEADER % {"costumes": ", ".join(map(str, costumes)), "crate": crate})
+    with open(os.path.join(plugin, "src", "moves.rs"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(MOVES_HEADER % {"name": spec["name"], "host": host, "first": base, "last": base + n - 1})
+        fh.write("\n".join(fns))
+        fh.write("\npub fn install() {\n")
+        if installs:
+            fh.write('    Agent::new("%s")\n        .set_costume(crate::COSTUMES.to_vec())\n%s\n        .install();\n'
+                     % (host, "\n".join(installs)))
+        fh.write("}\n")
+
+    # The source effects, transplanted (the option): every donor effect the generated scripts name,
+    # merged into one archive by tools/build-effects.py (EffectConverter + effmerge, the Smash
+    # Ultimate Modding Workshop's transplant), shipped under effect/fighter/<host>/transplant/, and
+    # declared by gen-config under fighter/<host>/cmn. Without the archive the names spawn nothing.
+    if opts.get("effects") == "source":
+        if not opts.get("_effect_donors"):
+            rep.warn("effects", "no donor effect archive is on this machine (work/effects/arc); sys_* only")
+        else:
+            r = subprocess.run([sys.executable, "-I", os.path.join(ROOT, "tools", "build-effects.py"),
+                                "--src", os.path.join(plugin, "src"), "--ship", mod, "--fighter", host,
+                                "--name", name_id, "--no-articles", "--lenient"], capture_output=True, text=True)
+            if r.returncode != 0:
+                rep.warn("effects", "the transplant did not build, so donor effects will not show: %s"
+                         % (r.stderr or r.stdout).strip()[-300:])
+            else:
+                say(r.stdout.strip())
+                rep.say(r.stdout.strip())
 
     # config.json, from the files actually generated.
     listing = os.path.join(work, "listing.txt")
@@ -827,23 +909,6 @@ def generate(spec, db=None, progress=None):
         lines.append("stat=%s;%s;%s;%s" % (f["hash"], code[f["type"]], v, f["name"]))
     with open(os.path.join(out, "roster", name_id + ".row"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write("\n".join(lines) + "\n")
-
-    # The plugin crate.
-    crate = "custom_" + name_id
-    with open(os.path.join(plugin, "Cargo.toml"), "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(cargo_toml(crate))
-    shutil.copyfile(os.path.join(RAT_PLUGIN, "Cargo.lock"), os.path.join(plugin, "Cargo.lock"))
-    shutil.copytree(os.path.join(RAT_PLUGIN, "src", "acmd_ext"), os.path.join(plugin, "src", "acmd_ext"))
-    with open(os.path.join(plugin, "src", "lib.rs"), "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(PLUGIN_HEADER % {"costumes": ", ".join(map(str, costumes)), "crate": crate})
-    with open(os.path.join(plugin, "src", "moves.rs"), "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(MOVES_HEADER % {"name": spec["name"], "host": host, "first": base, "last": base + n - 1})
-        fh.write("\n".join(fns))
-        fh.write("\npub fn install() {\n")
-        if installs:
-            fh.write('    Agent::new("%s")\n        .set_costume(crate::COSTUMES.to_vec())\n%s\n        .install();\n'
-                     % (host, "\n".join(installs)))
-        fh.write("}\n")
 
     result = {
         "ok": True, "id": spec["id"], "out": os.path.relpath(out, ROOT).replace(os.sep, "/"),

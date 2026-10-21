@@ -386,6 +386,9 @@ class Handler(BaseHTTPRequestHandler):
                 raw = open(full, "rb").read()
                 text = raw.decode("utf-16") if raw[:2] == bytes([0xFF, 0xFE]) else raw.decode("utf-8", "replace")
                 return self.send(200, {"path": rel, "text": text[:400000], "bytes": len(raw)})
+            if path == "/api/effect-donors":
+                # Fighters whose effect archive is local, so the source-effects option can carry theirs.
+                return self.send(200, sorted(generate.local_effect_donors()))
             if path == "/api/rows":
                 # The rows already on the card (Rat of Doom, George), for collision-free costume ranges.
                 return self.send(200, generate.FIXED_ROWS)
