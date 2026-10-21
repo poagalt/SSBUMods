@@ -27,9 +27,14 @@ pub struct Clone {
     pub weapon: i32,
     pub name: &'static str,
     pub index: AtomicI32,
+    /// Its donor's entry in donor_params::DONORS, when its spawn code reads the donor's params.
+    pub donor_params: Option<usize>,
 }
 
 include!("articles_table.rs");
+
+#[path = "articles_hooks.rs"]
+mod hooks;
 
 pub fn install() {
     for c in CLONES.iter() {
@@ -37,14 +42,41 @@ pub fn install() {
         c.index.store(i, Ordering::Release);
     }
     donor_params::install();
+    hooks::install();
 }
 
-/// The host-side article id of clone `n`, or -1 when it did not clone (which generates nothing).
+/// THE PORTED SCRIPTS NAME A CLONE BY A VIRTUAL ID, one no fighter has an article at, and the hooks
+/// in articles_hooks.rs (every ArticleModule call they make) turn it into the real one. A real id
+/// is only known once smashline has cloned, and is none at all when the clone failed or its donor's
+/// param object cannot be made -- and no number stands for "none": the engine checks an article id
+/// with a SIGNED compare against its count (main 0x3d40c0) and then indexes its descriptor table,
+/// so -1 would be read out of bounds, not refused.
+pub const VIRTUAL: i32 = 0x7000;
+
 pub fn id(n: usize) -> i32 {
+    VIRTUAL + n as i32
+}
+
+/// Clone `n`'s real article id, or None when it did not clone or its donor's param object cannot be
+/// made yet (donor_params.rs).
+pub unsafe fn real(n: usize) -> Option<i32> {
     let i = CLONES[n].index.load(Ordering::Acquire);
     if i < 0 {
-        -1
-    } else {
-        HOST_ARTICLES + i
+        return None;
     }
+    if let Some(d) = CLONES[n].donor_params {
+        if !donor_params::ready(d) {
+            return None;
+        }
+    }
+    Some(HOST_ARTICLES + i)
+}
+
+/// For the hooks: None for an id that is not a clone's virtual one (the call passes through),
+/// Some(the real id) for one that is, Some(None) when that clone has no real id (the call does nothing).
+pub unsafe fn route(_boma: *mut smash::app::BattleObjectModuleAccessor, id: i32) -> Option<Option<i32>> {
+    if id < VIRTUAL || id >= VIRTUAL + CLONES.len() as i32 {
+        return None;
+    }
+    Some(real((id - VIRTUAL) as usize))
 }

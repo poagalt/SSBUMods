@@ -170,12 +170,19 @@ def wanted_names(donors):
             # EFFECT_FOLLOW) puts its name on a later line than the macro, and a per-line scan
             # missed it. Comments are blanked first so a quoted example cannot count.
             text = re.sub(r"//[^\n]*", "", open(os.path.join(base, f), encoding="utf-8").read())
+            spans = []
             for m in call.finditer(text):
                 depth, i = 1, m.end()
                 while i < len(text) and depth:
                     depth += {"(": 1, ")": -1}.get(text[i], 0)
                     i += 1
-                for n in re.findall(r'Hash40::new\("([a-z0-9_]+)"\)', text[m.end():i]):
+                spans.append(text[m.end():i])
+            # AND THE RAW FORM mod-builder/app writes for a macro the crate lacks: `{ clear_lua_stack();
+            # push_lua_stack(&mut (Hash40::new("x")).into()); ... sv_animcmd::EFFECT_FOLLOW_NO_SCALE(..) }`
+            # on one line, the names pushed BEFORE the call.
+            spans += [ln for ln in text.split("\n") if re.search(r"sv_animcmd::[A-Z0-9_]*(?:EFFECT|AFTER_IMAGE)[A-Z0-9_]*\(", ln)]
+            for span in spans:
+                for n in re.findall(r'Hash40::new\("([a-z0-9_]+)"\)', span):
                     if n.startswith("tex_"):
                         trails.add(n)
                     elif n.split("_")[0] in donors and n.split("_")[0] != HOST:

@@ -86,7 +86,10 @@ call to the binding's own type, read from skyline-smash's `cpp.rs` at the pinned
 hardware-measured port (31 of 31 match as of 2026-10-21). `selftest.py` puts a random move in every
 slot of twelve hosts, so the generator meets script shapes no hand-picked character would; a script
 the build has to quarantine is counted and named, and a character that does not compile even then
-fails the run.
+fails the run. With `--build` it also builds three fixed characters that use the options together:
+native specials with a cloned article and donor params, status remapping, and a source's override
+of a shared status. Those options' code is generated only when a move needs it, so a random draw
+rarely meets them together.
 
 ## Seeing a move before you pick it
 

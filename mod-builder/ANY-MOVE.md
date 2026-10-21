@@ -100,6 +100,14 @@ Each stage is proven on hardware before the next widens the set.
    side table, by hooking the WorkModule get/set family for this character. That frees the moves
    refused only for instance work. The source's fighter-level callbacks (for example a flag reset on
    landing) have to come along, and the status map does not list them yet.
+   * Ids past the host's array go to the side table always. That path is proven on hardware: Native
+     Mix's Donkey Kong and Ken.
+   * Ids the host uses for its own meaning (since 2026-10-21) go to the side table only while the
+     source's code or one of its statuses runs, and the host's slot answers everywhere else
+     (`SHIM_CTX`).
+   * On Fox that and remapping together take the native ports from 60 to 125 of the 329 specials
+     (38%). The next blockers are fighter-system calls (34), instance work the source's other
+     statuses also touch (33), grabs (27), and changes to statuses outside the move (17).
 3. **Status-kind remapping** (built 2026-10-21, the `remap_statuses` option; awaiting its hardware
    test, "Remap Test": Fox with Captain Falcon's side special, Marth's down special and Meta
    Knight's up special, all three collision-blocked before). A colliding status is installed at a
@@ -137,7 +145,15 @@ Each stage is proven on hardware before the next widens the set.
      per-kind creator (main 0x70c580), which parses the file into the object, and keeps a reference;
    * a guard on the spawn callback makes the object first, or declines the spawn while it cannot be
      made.
-   The 36 weapons dirty in their class code stay refused: that code can run where no guard reaches.
+   The 36 weapons dirty in their class code stay refused. Pooled weapons are given their kind
+   while the match loads (the spikeball died on load, ten boots of ten), for every fighter of the
+   host kind, before any match-start hook. The route to them:
+   * make the entry in the generated plugin's own hook on fighter setup (main 0x60b6b0, which Rat
+     of Doom also hooks), for every fighter of the host kind;
+   * have the donor's vl.prc in memory by then. Ship a copy of it under a NEW path in the
+     character's own directory. Not the donor's own path: ARCropolis's add_files_to_directory
+     rewrites a listed vanilla file's FileData as an SD file (size 0x100, offset 0), which would
+     break it for every fighter.
 4b. **Status overrides of normals** (built 2026-10-21, awaiting the hardware test on "Override
    Test": Fox with all five of Ness's aerials). 549 ported normals run in a common status their
    source overrides: AttackAir for 39 fighters' aerials, Throw for 28, Attack for 17, and the smash
@@ -147,7 +163,19 @@ Each stage is proven on hardware before the next widens the set.
    unmapped (10), spawn objects, or share instance work.
 5. **Fighter systems and grabs.** Per fighter: specializer functions answered or emulated, meters
    carried. Grabs need the victim's side (handbook/grabs-and-victims.md) and stay last.
-6. **Mii sources.** Allow their normals (fixed sets); specials by variant.
+   Measured 2026-10-21, the 37 fighter-system specials split in two:
+   * Calls that look cosmetic or module-level: Hero's `alloc_log_group`, Kazuya's
+     `set_jostle_area_offset`, Sephiroth's `clear_special_hi_jostle_area`, Incineroar's
+     `revenge_off`, Lucario's `effect_suspend`/`_resume`, Byleth's motion-rate pair, R.O.B.'s
+     burner effects, Ridley's wall effect.
+   * Calls that need the source's own fighter data: Inkling's ink, Steve's materials, Robin's
+     grimoires, Joker's gauge, Piranha Plant's spikeball.
+   The specializers live in main and skyline-smash binds them, so a generated hook per call can
+   answer each one for this character only, as the article guard does. The first group could pass
+   through or be skipped. The second needs emulation per fighter.
+6. **Mii sources.** Their normals are allowed (fixed sets). The move database has no Mii specials:
+   their motions are per variant (special_n1/n2/n3...), so a source there is a (fighter, variant)
+   pair throughout the builder.
 
 ## Version
 

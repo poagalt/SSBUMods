@@ -123,10 +123,42 @@ def host_kinds(host):
     return out
 
 
+TRANSITION = re.compile(r"(?<![A-Za-z0-9])(FIGHTER_[A-Z0-9]+_STATUS_KIND_[A-Z0-9_]+)")
+
+
+def closure_dirs(fighter, dirs, cap=24):
+    """The move's status directories plus every one of the fighter's OWN statuses its code changes
+    to, followed until nothing new turns up: the move index lists a move's statuses by name, so
+    Ken's up special lacks SpecialHiLanding and Samus's down special its air and ground halves,
+    though the move enters them. A target with no decompiled directory (Pokemon Trainer's swap)
+    stays a missing target."""
+    sdir = os.path.join(STATUS_ROOT, "lua2cpp_%s.nro" % fighter, fighter, fighter, "status")
+    if not os.path.isdir(sdir):
+        return list(dirs)
+    by_const = {}
+    for d in sorted(os.listdir(sdir)):
+        name, _value = kind_const(fighter, d)
+        if name and OWN_KIND.match(name):
+            by_const.setdefault(name, d)
+    out, i = list(dirs), 0
+    while i < len(out) and len(out) < cap:
+        dd = os.path.join(sdir, out[i])
+        i += 1
+        if not os.path.isdir(dd):
+            continue
+        text = "\n".join(open(os.path.join(dd, f), encoding="utf-8", errors="replace").read() for f in os.listdir(dd) if f.endswith(".c"))
+        for t in TRANSITION.findall(text):
+            d = by_const.get(t)
+            if d and d not in out:
+                out.append(d)
+    return out
+
+
 def analyse(fighter, slot, smove):
     """The needs of one move; {} for a move that is not class 3."""
     if smove.get("klass") != 3:
         return {}
+    smove = dict(smove, statuses=closure_dirs(fighter, smove.get("statuses", [])))
     sdir = os.path.join(STATUS_ROOT, "lua2cpp_%s.nro" % fighter, fighter, fighter, "status")
     smap = status_map(fighter)
     statuses, text = [], []
@@ -317,8 +349,11 @@ def native_plan(src, slot, host, need, clone_articles=False):
             continue
         hostmine = host_work(host, kind)
         if v in hostmine:
-            plan["problems"].append("its %s is %s's own %s" % (
-                w.split("_INSTANCE_WORK_ID_")[-1].lower(), host, hostmine[v].split("_INSTANCE_WORK_ID_")[-1].lower()))
+            # The host's own slot, with the host's own meaning: kept in the side table too, but only
+            # while the source's code or one of its statuses runs (templates/native.rs, SHIM_CTX), so
+            # the host's code keeps its slot everywhere else.
+            plan["shim"].append((kind, v, w))
+            plan.setdefault("shim_ctx", []).append(v)
             continue
         if v >= work_term(host, kind):
             plan["shim"].append((kind, v, w))

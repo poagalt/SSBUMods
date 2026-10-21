@@ -535,7 +535,7 @@ pub unsafe fn article(boma: *mut BattleObjectModuleAccessor, article: i32) -> Op
     if !in_native(boma) {
         return None;
     }
-    Some(NATIVE_ARTICLES.iter().find(|(src, _)| *src == article).map(|(_, n)| clone_id(*n)))
+    Some(NATIVE_ARTICLES.iter().find(|(src, _)| *src == article).and_then(|(_, n)| clone_id(*n)))
 }
 
 #[path = "native_articles.rs"]
@@ -551,6 +551,11 @@ static mut SIDE_FLAG: [[bool; 32]; 8] = [[false; 32]; 8];
 unsafe fn side(boma: *mut BattleObjectModuleAccessor, ids: &[i32], id: i32) -> Option<(usize, usize)> {
     let i = ids.iter().position(|x| *x == id)?;
     if i >= 32 || !ours(boma) {
+        return None;
+    }
+    // An id the HOST also uses, for its own meaning (SHIM_CTX), is the source's only inside the
+    // source's code and statuses; everywhere else the host's slot answers.
+    if SHIM_CTX.contains(&id) && INSIDE != boma as usize && !in_native(boma) {
         return None;
     }
     let entry = WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_ENTRY_ID);

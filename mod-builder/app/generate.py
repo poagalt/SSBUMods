@@ -366,7 +366,7 @@ def binding_sigs(module):
 GUARD_CORE = {"generate_article", "generate_article_enable", "is_exist", "remove_exist"}
 
 
-def article_hooks(enabled, used=()):
+def article_hooks(enabled, used=(), router="crate::native::article(boma, a0)", prefix="art_"):
     """native_articles.rs: one hook per ArticleModule call that takes an article id, translating
     the id inside a native status (the source's number -> its clone, or nothing for one not
     cloned) and passing everything else through. Generated from the bindings' own signatures, so
@@ -397,10 +397,10 @@ def article_hooks(enabled, used=()):
                 default = "std::ptr::null_mut()" if "mut" in rt else "std::ptr::null()"
             if default is None:
                 continue
-            names.append("art_%s" % fn)
+            names.append(prefix + fn)
             lines += ["#[skyline::hook(replace = ArticleModule::%s)]" % fn,
-                      "unsafe fn art_%s(boma: *mut BattleObjectModuleAccessor, %s)%s {" % (fn, args, "" if rt == "()" else " -> %s" % rt),
-                      "    match crate::native::article(boma, a0) {",
+                      "unsafe fn %s%s(boma: *mut BattleObjectModuleAccessor, %s)%s {" % (prefix, fn, args, "" if rt == "()" else " -> %s" % rt),
+                      "    match %s {" % router,
                       "        None => original!()(boma, %s)," % passthru,
                       "        Some(Some(id)) => original!()(boma, %s)," % call,
                       "        Some(None) => %s," % default,
@@ -822,6 +822,80 @@ def bad_binding_call(line):
 BARE_ARGN = re.compile(r"^\s*[A-Z][A-Z0-9_]*_arg\d+\(")
 
 
+_SV_FNS = None
+
+
+def sv_animcmd_fns():
+    """The names of skyline-smash's app::sv_animcmd functions, read from its cpp.rs at the pinned
+    revision (binding_params finds the file)."""
+    global _SV_FNS
+    if _SV_FNS is None:
+        _SV_FNS = set()
+        binding_params()
+        lock = open(os.path.join(RAT_PLUGIN, "Cargo.lock"), encoding="utf-8").read()
+        m = re.search(r'name = "skyline_smash"\nversion = "[^"]+"\nsource = "git\+[^#]+#([0-9a-f]{7})', lock)
+        git = os.path.join(os.path.expanduser("~"), ".cargo", "git", "checkouts")
+        src = next((os.path.join(git, d, m.group(1), "src", "cpp.rs") for d in os.listdir(git)
+                    if m and d.startswith("skyline-smash-") and os.path.isdir(os.path.join(git, d, m.group(1)))), None)
+        if src:
+            text = open(src, encoding="utf-8", errors="replace").read()
+            start = text.find("pub mod sv_animcmd {")
+            if start >= 0:
+                nxt = text.find("\n            pub mod ", start + 10)
+                _SV_FNS = set(re.findall(r"pub fn ([A-Z0-9_]+)\(", text[start:nxt if nxt > 0 else len(text)]))
+    return _SV_FNS
+
+
+def sibling_types(name, n):
+    """The parameter types of the crate's macro whose name shares the longest prefix with `name`
+    and takes `n` arguments, generics resolved to their bound ("ToF32"); None without one."""
+    known_macros()
+    best, length = None, 0
+    for other, types in _MACRO_TYPES.items():
+        if len(types) != n:
+            continue
+        k = len(os.path.commonprefix([name, other]))
+        if k > length and k >= 6:
+            best, length = other, k
+    if not best:
+        return None
+    generic = _MACRO_GENERIC.get(best, {})
+    return [generic.get(t, t) for t in _MACRO_TYPES[best]]
+
+
+def raw_unknown_macro(line):
+    """A statement calling a macro the crate does not have, whose engine function sv_animcmd does
+    (EFFECT_FOLLOW_NO_SCALE, DOWN_EFFECT, FOOT_EFFECT_FLIP ...: 74 such macros, 10,754 calls in the
+    dumps), written as the macros are: the dump's values pushed on the lua stack as it spells them
+    (an integer literal as an integer, a decimal one as f32), then the sv_animcmd call. A call
+    whose value is used (IS_RANDOM in a condition) is not a statement, and stays dropped."""
+    m = MACRO_CALL.search(line)
+    if not m or m.group(2) in known_macros() or m.group(2) not in sv_animcmd_fns():
+        return line
+    if line[:m.start()].strip() not in ("",):
+        return line
+    args = [a.strip() for a in split_args(m.group(3) or "")]
+    if any("macros::" in a or not a for a in args):
+        return line
+    # THE TYPES OF THE NUMBERS. The dump prints 1.0 as `1`, so a literal's spelling does not say what
+    # the game pushed. The nearest macro the crate does have with the same arguments says it
+    # (EFFECT_FOLLOW for EFFECT_FOLLOW_NO_SCALE): its f32 and ToF32 parameters are floats. Without
+    # one, every number of an effect, flash or quake is a float, as in all of the crate's own.
+    types = sibling_types(m.group(2), len(args))
+    floaty = re.search(r"EFFECT|FLASH|QUAKE|LIGHT", m.group(2)) is not None
+    pushes = []
+    for k, a in enumerate(args):
+        t = types[k] if types else None
+        if re.fullmatch(r"-?\d+(\.\d+)?", a):
+            if t in ("f32", "ToF32") or (t is None and floaty) or (t is None and "." in a):
+                a = (a if "." in a else a + ".0") + "f32"
+            else:
+                a = a.split(".")[0] + ("u64" if t == "u64" else "i32")
+        pushes.append("agent.push_lua_stack(&mut (%s).into());" % a)
+    return line[:m.start()] + "{ agent.clear_lua_stack(); %s smash::app::sv_animcmd::%s(agent.lua_state_agent); agent.clear_lua_stack(); }" % (
+        " ".join(pushes), m.group(2)) + m.group(4)[2:]
+
+
 def unexported(line):
     """A statement calling a macro the crate does not export, or with fewer arguments than it
     takes, or the dump's bare `NAME_argN(...)` spelling: dropped with its block, as tools/reach
@@ -1068,10 +1142,13 @@ def port_script(src_text, src_name, new_name, category, host, ratio, bones, rep,
     for name in ("frame", "wait"):
         if any(re.search(r"\blet\s+(?:mut\s+)?%s\b" % name, l) for l in lines):
             lines = [re.sub(r"\b%s\b(?!\s*\()" % name, name + "_now", l) for l in lines]
-    n_unk = sum(1 for l in lines if unexported(l))
+    # A call to a macro the crate lacks but sv_animcmd has survives, and is written out raw at the
+    # end (raw_unknown_macro), after the effect and sound rules have read it as the macro it is.
+    dropped = lambda l: unexported(l) and raw_unknown_macro(l) == l
+    n_unk = sum(1 for l in lines if dropped(l))
     if n_unk:
-        missing = sorted({m for l in lines for m in UNKNOWN_CALL.findall(l) if m not in known_macros()})
-        lines = strip_statements(lines, unexported)
+        missing = sorted({m for l in lines if dropped(l) for m in UNKNOWN_CALL.findall(l) if m not in known_macros()})
+        lines = strip_statements(lines, dropped)
         rep.warn(slot, "%s: %d call(s) the crate cannot make dropped (%s)" % (src_name, n_unk, ", ".join(missing) or "dump spelling"))
     n_res = sum(1 for l in lines if RESIDUE.search(l))
     if n_res:
@@ -1101,6 +1178,7 @@ def port_script(src_text, src_name, new_name, category, host, ratio, bones, rep,
         lines = strip_statements(lines, lambda l: not sound_keep(l))
         if before - len(lines):
             rep.warn(slot, "%s: %d fighter sound call(s) dropped (no bank on the host)" % (src_name, before - len(lines)))
+    lines = [raw_unknown_macro(l) for l in lines]
     return 'unsafe extern "C" fn %s(agent: &mut L2CAgentBase) {\n%s\n}\n' % (new_name, "\n".join(lines))
 
 
@@ -1558,9 +1636,16 @@ def generate(spec, db=None, progress=None):
             fh.write("/// %s's own articles, 0..%d (FIGHTER_%s_GENERATE_ARTICLE_*).\n" % (host, host_article_count(host) - 1, host.upper()))
             fh.write("pub const HOST_ARTICLES: i32 = %d;\n" % host_article_count(host))
             fh.write("pub static CLONES: [Clone; %d] = [\n" % len(clones))
+            donor_order = []
             for cl in clones:
-                fh.write('    Clone { donor: "%s", weapon: 0x%x, name: "%s", index: AtomicI32::new(-1) }, // %s\'s %s\n'
-                         % (cl["src"], cl["weapon"], cl["name"], cl["src"], cl["art"]))
+                dp = cl.get("donor_params")
+                if dp and dp["donor"] not in donor_order:
+                    donor_order.append(dp["donor"])
+            for cl in clones:
+                dp = cl.get("donor_params")
+                fh.write('    Clone { donor: "%s", weapon: 0x%x, name: "%s", index: AtomicI32::new(-1), donor_params: %s }, // %s\'s %s\n'
+                         % (cl["src"], cl["weapon"], cl["name"], "Some(%d)" % donor_order.index(dp["donor"]) if dp else "None",
+                            cl["src"], cl["art"]))
             fh.write("];\n")
         shutil.copyfile(os.path.join(HERE, "templates", "donor_params.rs"), os.path.join(plugin, "src", "donor_params.rs"))
         with open(os.path.join(plugin, "src", "donor_params_table.rs"), "w", encoding="utf-8", newline="\n") as fh:
@@ -1587,11 +1672,13 @@ def generate(spec, db=None, progress=None):
                  "pub static SHIM_INT: &[i32] = &[%s];" % ", ".join("0x%x" % v for p in native_ports for k, v, _w in p.get("shim", []) if k in ("INT", "INT64")),
                  "pub static SHIM_FLOAT: &[i32] = &[%s];" % ", ".join("0x%x" % v for p in native_ports for k, v, _w in p.get("shim", []) if k == "FLOAT"),
                  "pub static SHIM_FLAG: &[i32] = &[%s];" % ", ".join("0x%x" % v for p in native_ports for k, v, _w in p.get("shim", []) if k == "FLAG"),
+                 "/// Of those, the host's own ids: kept apart only while the source's code runs.",
+                 "pub static SHIM_CTX: &[i32] = &[%s];" % ", ".join("0x%x" % v for p in native_ports for v in p.get("shim_ctx", [])),
                  "/// Inside a native status, the source's article number -> its clone (crate::articles).",
                  "pub static NATIVE_ARTICLES: &[(i32, usize)] = &[%s];" % ", ".join(
                      "(%d, %d)" % (v, n) for v, n, _s, _a in native_article_map),
-                 ("pub fn clone_id(n: usize) -> i32 { crate::articles::id(n) }" if clones
-                  else "pub fn clone_id(_n: usize) -> i32 { -1 }"),
+                 ("pub unsafe fn clone_id(n: usize) -> Option<i32> { crate::articles::real(n) }" if clones
+                  else "pub unsafe fn clone_id(_n: usize) -> Option<i32> { None }"),
                  "/// The status kinds that run a source's code here: the article guard acts inside them.",
                  "pub static NATIVE_KINDS: &[i32] = &[%s];" % ", ".join("0x%x" % k for k in sorted({k for p in native_ports for k in p["kinds"]})),
                  "/// Which source each native status here belongs to, for status remapping.",
@@ -1660,6 +1747,16 @@ def generate(spec, db=None, progress=None):
             fh.write('    Agent::new("%s")\n        .set_costume(crate::COSTUMES.to_vec())\n%s\n        .install();\n'
                      % (host, "\n".join(installs + native_regs)))
         fh.write("}\n")
+    if clones:
+        # The ArticleModule calls the ported scripts make with a clone's virtual id (templates/articles.rs).
+        with open(os.path.join(plugin, "src", "articles_hooks.rs"), "w", encoding="utf-8", newline="\n") as fh:
+            used = set(re.findall(r"ArticleModule::([a-z0-9_]+)\(", "\n".join(fns)))
+            fh.write(article_hooks(True, used, router="crate::articles::route(boma, a0)", prefix="clone_"))
+        sigs = binding_sigs("ArticleModule")
+        unrouted = sorted(f for f in used if f in sigs and any("Vector3f" in t and not t.startswith("*") for t in sigs[f][0] + [sigs[f][1]]))
+        if unrouted:
+            rep.say("note: %s take a phx::Vector3f by value, so no hook routes a clone's id through them; a ported "
+                    "script that calls one with a cloned article does nothing there" % ", ".join("ArticleModule::" + f for f in unrouted))
 
     # The source effects, transplanted (the option): every donor effect the generated scripts name,
     # merged into one archive by tools/build-effects.py (EffectConverter + effmerge, the Smash
@@ -1794,6 +1891,16 @@ def generate(spec, db=None, progress=None):
         "slots": rep.slots, "notes": rep.lines,
         "counts": {"ported": ported_slots, "scripts": len(fns), "animations": shipped_anims,
                    "files": len(files) + 1, "stats": len(fields)},
+        # Which of the builder's experimental parts this character uses, for the Build tab: each has
+        # its own hardware test (mod-builder/ANY-MOVE.md), so a report says which are in play.
+        "features": {
+            "native_moves": sorted({p["slot"] for p in native_ports if not p["slot"].startswith("ov_")}),
+            "overrides": sorted({p["slot"][3:] for p in native_ports if p["slot"].startswith("ov_")}),
+            "remapped": sum(len(p.get("remap", [])) for p in native_ports),
+            "context_shims": sum(len(p.get("shim_ctx", [])) for p in native_ports),
+            "clones": [c["art"] for c in clones],
+            "donor_params": sorted({c["donor_params"]["donor"] for c in clones if c.get("donor_params")}),
+        },
         "seconds": round(time.time() - t0, 1),
         "spec_digest": spec_digest(spec),
         "generator": generator_digest(),

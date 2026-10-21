@@ -1842,8 +1842,17 @@ function reportPanel(rep) {
   // Warnings that belong to no slot (the effects transplant, the stats) and the run's own notes.
   const slotIds = new Set(S.db.slots.map((x) => x.id));
   const other = Object.entries(rep.slots || {}).filter(([k]) => !slotIds.has(k)).flatMap(([k, r]) => (r.warnings || []).map((w) => k + ": " + w));
+  // The experimental parts in play, each with its own hardware test (mod-builder/ANY-MOVE.md).
+  const f = rep.features || {}, parts = [];
+  if ((f.native_moves || []).length) parts.push(f.native_moves.length + " special(s) run their source's own code (" + f.native_moves.map((x) => (S.slotById[x] || {}).label || x).join(", ") + ")");
+  if ((f.overrides || []).length) parts.push("a source's own " + f.overrides.join(", ") + " status code");
+  if (f.remapped) parts.push(f.remapped + " status(es) remapped to free numbers");
+  if (f.context_shims) parts.push(f.context_shims + " instance-work id(s) kept apart in the source's context");
+  if ((f.clones || []).length) parts.push("cloned: " + f.clones.join(", "));
+  if ((f.donor_params || []).length) parts.push("donor param objects made for " + f.donor_params.map(fname).join(", "));
   return h("div", { class: "panel" }, h("h3", {}, "Last generation"),
     h("div", { class: "grid3", style: { marginBottom: "10px" } }, kv("Slots ported", cnt.ported), kv("Scripts", cnt.scripts), kv("Animations", cnt.animations), kv("Files", cnt.files), kv("Stats", cnt.stats), kv("Seconds", rep.seconds)),
+    parts.length ? h("div", { class: "msg info" }, h("b", {}, "Experimental parts in this build: "), parts.join("; "), ".") : null,
     other.map((w) => h("div", { class: "msg warn" }, w)),
     h("div", { class: "table-wrap" }, t),
     (rep.notes || []).filter(Boolean).length ? h("details", { style: { marginTop: "8px" } }, h("summary", { class: "muted" }, "The run's notes (" + rep.notes.filter(Boolean).length + ")"),

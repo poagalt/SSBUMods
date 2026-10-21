@@ -28,6 +28,21 @@ import generate  # noqa: E402
 
 HOSTS = ["mario", "koopa", "kirby", "littlemac", "samus", "link", "ness", "inkling", "cloud", "dedede", "shizue", "pikmin"]
 
+# THE OPTIONS IN COMBINATION, built with --build after the random characters. Each option's code is
+# generated only when a move needs it, so a random draw rarely exercises them together -- and a
+# clone beside a native special once failed to compile because both wrote a hook named
+# art_generate_article (2026-10-21). Fixed moves, so the same combinations are met every run.
+COMBOS = [
+    ("native, clones and donor params", "fox", {"fair": "miigunner", "upb": "mario"},
+     {"native_specials": True, "clone_articles": True, "effects": "source"}),
+    ("status remapping", "fox", {"sideb": "captain", "downb": "marth", "upb": "metaknight"},
+     {"native_specials": True, "remap_statuses": True}),
+    ("a source's override of a shared status", "fox", {k: "ness" for k in ("nair", "fair", "bair", "uair", "dair")},
+     {"native_specials": True}),
+    ("instance work kept apart in the source's context", "fox", {"upb": "falco", "neutralb": "ganon"},
+     {"native_specials": True, "remap_statuses": True}),
+]
+
 
 def cargo():
     home = os.path.expanduser("~")
@@ -76,6 +91,24 @@ def main():
             line += ", compiles" + (" after quarantining %d script(s): %s" % (len(q), ", ".join(q)) if q else " in one pass")
             quarantines += len(q)
         print("  ok   %s (%.0fs)" % (line, time.time() - t0))
+    if args.build:
+        for n, (what, host, moves, opts) in enumerate(COMBOS):
+            cid = "combo%d" % n
+            # Below the library's own Fox characters (c80 and up), inside the 8-127 a slot may use.
+            spec = {"id": cid, "name": "Combo %d" % n, "name_id": cid, "host": host, "base": 60 + n, "colours": 1,
+                    "moves": moves, "stats": {}, "options": opts}
+            qpath = os.path.join(generate.OUT_ROOT, cid, "quarantine.json")
+            if os.path.isfile(qpath):
+                os.remove(qpath)
+            t0 = time.time()
+            r = generate.generate(spec, db, progress=lambda m: None)
+            b = generate.build(spec, db) if r.get("ok") else {"ok": False, "errors": r.get("errors")}
+            q = b.get("quarantined") or []
+            if not b.get("ok") or q:
+                failed += 1
+                print("  FAIL %s: %s" % (what, b.get("errors") or "quarantined %s" % ", ".join(q)))
+            else:
+                print("  ok   %s compiles in one pass (%.0fs)" % (what, time.time() - t0))
     print("\n%d character(s), %d failed, %d script(s) quarantined in all" % (len(args.hosts.split(",")), failed, quarantines))
     sys.exit(1 if failed else 0)
 
