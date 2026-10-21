@@ -50,16 +50,22 @@ const FIGHTER_SETUP: usize = 0x60b6b0;
 const FIGHTER_ENTRY: usize = 0x621fa0;
 /// get_entry_in_fighter_param_kind_struct(row, hash) -> (accessor, field address).
 const GET_ENTRY: usize = 0x6f3b00;
+/// The WorkModule's derived jump speeds, (work module): jump_speed_y, mini_jump_speed_y,
+/// jump_aerial_speed_y and cliff_jump_y_speed, each sqrt(2h/g) from the row's heights and
+/// air_accel_y, cached in the record's table at +0x1b18. The game calls it at setup and when an
+/// item is attached (HandleAttachItem, 0x6f1ee8).
+const DERIVE_JUMP_SPEEDS: usize = 0x6f21d0;
 /// lib::Singleton<app::FighterParamAccessor2>::instance_ and lib::Singleton<app::FighterManager>::instance_.
 const FPA2_INSTANCE: usize = 0x52bc3b0;
 const FIGHTER_MANAGER_INSTANCE: usize = 0x52b94f8;
 const ROW_SIZE: usize = 0x628;
 /// FighterParamAccessor2 + kind * 0xc + 0x14f0: the kind's row index.
 const ROW_INDEX: usize = 0x14f0;
-const SITES: [(usize, u32); 6] = [
+const SITES: [(usize, u32); 8] = [
     (0x60b6b0, 0xa9ba6ffc), (0x60b6b4, 0xa90167fa),
     (0x621fa0, 0xd10383ff), (0x621fa4, 0xfd0033ea),
     (0x6f3b00, 0xaa0103e9), (0x6f3b04, 0xd297200a),
+    (0x6f21d0, 0xfc190fec), (0x6f21d4, 0x6d00abeb),
 ];
 
 struct Split {
@@ -340,7 +346,16 @@ unsafe fn write_own(boma: *mut BattleObjectModuleAccessor, split: usize, entry: 
     match write_row(at, s.fields) {
         Ok(_) => {
             VERIFIED[entry] = true;
-            "own copy written"
+            // THE DERIVED SPEEDS GO STALE WITH THE ROW (2026-10-21: "jump height is good, but
+            // double-jump height seems much too short"). A re-made copy is re-derived from the
+            // host's heights, and rewriting the row does not touch the cache, so the jump speeds
+            // are derived again from the row as it now is -- by the game's own routine.
+            let work = *((boma as *const u8).add(0x50) as *const *mut u8);
+            if !work.is_null() {
+                let derive: extern "C" fn(*mut u8) = core::mem::transmute(text() + DERIVE_JUMP_SPEEDS);
+                derive(work);
+            }
+            "own copy written, jump speeds derived again"
         }
         Err(_) => "own copy not writable",
     }
@@ -443,7 +458,7 @@ pub unsafe fn ensure(boma: *mut BattleObjectModuleAccessor) {
         return;
     }
     let what = write_own(boma, split, entry);
-    if what == "own copy written" {
+    if what.starts_with("own copy written") {
         LOST[entry] += 1;
         if LOST[entry] <= 4 {
             log(format!("{} p{entry}: its own copy had LOST its values by script read {} (time {}); rewritten",
