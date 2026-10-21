@@ -861,7 +861,15 @@ def fit_macro_types(line):
     if not types:
         return line
     args = split_args(m.group(3) or "")
-    fixed = [a + ".0" if k < len(types) and types[k] == "f32" and re.fullmatch(r"-?\d+", a) else a for k, a in enumerate(args)]
+    fixed = []
+    for k, a in enumerate(args):
+        t = types[k] if k < len(types) else ""
+        if t == "f32" and re.fullmatch(r"-?\d+", a):
+            a += ".0"
+        elif t.endswith("Hash40") and re.fullmatch(r"0x[0-9a-f]{6,12}", a):
+            # Any Hash40 parameter given a raw hash (STOP_SE as well as the PLAY_* macros).
+            a = raw_hash40(a)
+        fixed.append(a)
     if fixed == args:
         return line
     return line[:m.start()] + m.group(1) + ", ".join(fixed) + m.group(4)
