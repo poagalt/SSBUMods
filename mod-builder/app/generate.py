@@ -41,7 +41,8 @@ import zlib
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, HERE)
-import catalog  # noqa: E402
+import catalog
+import needs  # noqa: E402
 import gamedb  # noqa: E402
 
 OUT_ROOT = os.path.join(ROOT, "work", "builder", "out")
@@ -319,7 +320,7 @@ def body_lines(fn_text):
 OWN_MODULES = {"InkPaintModule": "inkling"}
 
 
-def foreign(line, host):
+def foreign(line, host, keep=()):
     # FighterSpecializer_<Fighter>:: reads and writes that fighter's own module layout; run on
     # another fighter's object it is a wild access, not a port.
     if re.search(r"\bFighterSpecializer_[A-Za-z]+::", line):
@@ -328,11 +329,24 @@ def foreign(line, host):
         if owner != host and re.search(r"\b%s::" % module, line):
             return True
     for ns in NAMESPACES:
-        if ns == host.upper():
+        # The host's own constants are its own; so are a NATIVE slot's source's (keep), whose
+        # status code runs here and reads the flags its scripts set (Mario's SPECIAL_HI_FLAG_CAPPY).
+        if ns == host.upper() or ns in keep:
             continue
         if re.search(r"\bFIGHTER_%s_" % ns, line) or re.search(r"\bWEAPON_%s_" % ns, line):
             return True
     return False
+
+
+def native_keep(src, need):
+    """The constant namespaces a natively ported move's scripts keep: the source's own, and the one
+    its statuses are registered under (an echo's are its base's: Lucina's are MARTH_)."""
+    keep = {src.upper()}
+    for st in need.get("statuses", []):
+        m = re.match(r"^FIGHTER_([A-Z0-9]+)_STATUS_KIND_", st.get("kind") or "")
+        if m:
+            keep.add(m.group(1))
+    return keep
 
 
 def strip_statements(lines, drop):
@@ -898,7 +912,7 @@ def restore_loop(fn_text, fname):
     return r.stdout, r.stdout != fn_text
 
 
-def port_script(src_text, src_name, new_name, category, host, ratio, bones, rep, slot, quarantine=(), opts=None):
+def port_script(src_text, src_name, new_name, category, host, ratio, bones, rep, slot, quarantine=(), opts=None, keep=()):
     if new_name in quarantine:
         rep.warn(slot, "%s did not compile last time and is left out (the host's plays)" % src_name)
         return None
@@ -927,7 +941,7 @@ def port_script(src_text, src_name, new_name, category, host, ratio, bones, rep,
             return None
         rep.warn(slot, "%s: %d decompiler line(s) that are not code dropped" % (src_name, n_res))
     n0 = len(lines)
-    lines = strip_statements(lines, lambda l: foreign(l, host))
+    lines = strip_statements(lines, lambda l: foreign(l, host, keep))
     n_foreign = n0 - len(lines)
     if n_foreign:
         rep.warn(slot, "%s: %d line(s) of the source's own machinery stripped" % (src_name, n_foreign))
@@ -1123,6 +1137,7 @@ def generate(spec, db=None, progress=None):
     entries = ml["list"]
 
     fns, installs = [], []
+    native_needs, native_ports = {}, []
     emitted = set()
     shipped_anims = 0
     ported_slots = 0
@@ -1135,12 +1150,31 @@ def generate(spec, db=None, progress=None):
         if not smove:
             rep.slot(slot_id, status="missing", label=label, source=src)
             continue
+        native = None
         if smove["klass"] == 3:
             sc = write_scaffold(out, slot_id, label, src, fighters[src]["name"], smove, host, fighters.get(host, {}).get("name", host))
-            rep.slot(slot_id, status="kept-host", label=label, source=src, scaffold=sc,
-                     reason="%s's %s is a status machine (class 3): the host keeps its own; a transcription "
-                            "scaffold is in %s" % (fighters[src]["name"], label, sc))
-            continue
+            why = None
+            if opts.get("native_specials"):
+                # RUN THE SOURCE'S OWN STATUS CODE (templates/native.rs) when the move is self-contained
+                # and its statuses land on nothing this character still uses (needs.py).
+                need = needs.analyse(src, slot_id, smove)
+                plan = needs.native_plan(src, slot_id, host, need)
+                clash = needs.collisions(host, dict(native_needs, **{slot_id: (src, need)}))
+                if plan["problems"]:
+                    why = "; ".join(plan["problems"])
+                elif clash:
+                    why = "its status %s would land on %s's own %s (used by its %s)" % (
+                        clash[0][3].split("_STATUS_KIND_")[-1].lower(), hf["name"], clash[0][0].split("_STATUS_KIND_")[-1].lower(),
+                        catalog.SLOT_BY_ID.get(clash[0][1], (0, clash[0][1]))[1] if clash[0][1] in catalog.SLOT_BY_ID else clash[0][1])
+                else:
+                    native = plan
+                    native_needs[slot_id] = (src, need)
+            if native is None:
+                rep.slot(slot_id, status="kept-host", label=label, source=src, scaffold=sc,
+                         reason="%s's %s is a status machine (class 3): the host keeps its own%s; a transcription "
+                                "scaffold is in %s" % (fighters[src]["name"], label,
+                                                       " (native: %s)" % why if why else "", sc))
+                continue
         ratio = (fighters[src]["scale"] or 1.0) / host_scale
         say("%s: %s from %s (size ratio %.3f)" % (label, ", ".join(smove["motions"]), fighters[src]["name"], ratio))
         motions_done = []
@@ -1197,7 +1231,8 @@ def generate(spec, db=None, progress=None):
                 if fn_name in emitted:
                     continue
                 emitted.add(fn_name)
-                code = port_script(text, nm, fn_name, cat, host, ratio, host_bones, rep, slot_id, quarantine, opts)
+                code = port_script(text, nm, fn_name, cat, host, ratio, host_bones, rep, slot_id, quarantine, opts,
+                                   keep=native_keep(src, native_needs[slot_id][1]) if native else ())
                 if code is None:
                     continue
                 fns.append("// ---- %s: %s's %s, on %s ----\n%s" % (label, src, nm, host, code))
@@ -1222,8 +1257,12 @@ def generate(spec, db=None, progress=None):
                      reason="none of %s's %s motions could be shipped; the host keeps its own" % (fighters[src]["name"], label))
             continue
         ported_slots += 1
+        if native:
+            native_ports.append(native)
         rep.slot(slot_id, status="ported", label=label, source=src, motions=motions_done, ratio=round(ratio, 4),
-                 klass=smove["klass"], overrides=smove.get("overrides", []))
+                 klass=smove["klass"], overrides=smove.get("overrides", []), native=bool(native),
+                 native_lines=len(native["lines"]) if native else 0, native_blank=len(native["blank"]) if native else 0,
+                 native_params=len(native["params"]) if native else 0)
 
     # The motion list.
     ml_out = os.path.join(work, "motion_list.json")
@@ -1260,16 +1299,58 @@ def generate(spec, db=None, progress=None):
         fh.write(cargo_toml(crate))
     shutil.copyfile(os.path.join(RAT_PLUGIN, "Cargo.lock"), os.path.join(plugin, "Cargo.lock"))
     shutil.copytree(os.path.join(RAT_PLUGIN, "src", "acmd_ext"), os.path.join(plugin, "src", "acmd_ext"))
+    native_fns, native_regs = [], []
+    if native_ports:
+        shutil.copyfile(os.path.join(HERE, "templates", "native.rs"), os.path.join(plugin, "src", "native.rs"))
+        sources = sorted({p["source"] for p in native_ports})
+        host_kind = enum_int("FIGHTER_KIND_" + host.upper())
+        table = ["// @generated by mod-builder/app/generate.py: the native specials' sources and params.",
+                 "pub struct Source { pub name: &'static str, pub base: AtomicU64 }",
+                 "pub const HOST_KIND: i32 = %d;" % host_kind,
+                 'pub const LOG_PATH: &str = "sd:/ultimate/mod-builder/%s-native.log";' % crate,
+                 "pub static SOURCES: [Source; %d] = [%s];" % (len(sources), ", ".join(
+                     'Source { name: "%s", base: AtomicU64::new(0) }' % x for x in sources)),
+                 "/// (param object, key, the source's value): %s" % ", ".join(sorted({q[3].split(".")[0] for p in native_ports for q in p["params"]})),
+                 "pub static PARAMS: &[(u64, u64, f64)] = &["]
+        for p in native_ports:
+            for obj, key, val, label in p["params"]:
+                table.append("    (%s, %s, %r), // %s's %s" % (obj, key, float(val), p["source"], label))
+        table.append("];")
+        with open(os.path.join(plugin, "src", "native_table.rs"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("\n".join(table) + "\n")
+        for p in native_ports:
+            si = sources.index(p["source"])
+            for kind, line, offset in p["lines"]:
+                marker = needs.LINE_RUST[line]
+                name = "native_%s_%s_%x_%s" % (p["slot"], p["source"], kind, line)
+                native_fns.append(
+                    "// %s's own %s line of status 0x%x, at +0x%x in lua2cpp_%s.nro\n"
+                    "unsafe extern \"C\" fn %s(fighter: &mut L2CFighterCommon) -> L2CValue {\n"
+                    "    match crate::native::function(%d, 0x%x) {\n"
+                    "        Some(f) => f(fighter),\n"
+                    "        None => smashline::original_status(%s, fighter, 0x%x)(fighter),\n"
+                    "    }\n}\n" % (p["source"], line, kind, offset, p["source"], name, si, offset, marker, kind))
+                native_regs.append("        .status(%s, 0x%x, %s)" % (marker, kind, name))
+            for kind, line in p["blank"]:
+                native_regs.append("        .status(%s, 0x%x, crate::native::blank) // not a line of %s's status" % (needs.LINE_RUST[line], kind, p["source"]))
+        native_regs.append("        .on_start(crate::native::on_start)")
     with open(os.path.join(plugin, "src", "lib.rs"), "w", encoding="utf-8", newline="\n") as fh:
-        fh.write(PLUGIN_HEADER % {"costumes": ", ".join(map(str, costumes)), "crate": crate})
+        header = PLUGIN_HEADER % {"costumes": ", ".join(map(str, costumes)), "crate": crate}
+        if native_ports:
+            header = header.replace("mod moves;\n", "mod moves;\nmod native;\n").replace(
+                "    moves::install();\n", "    native::install();\n    moves::install();\n")
+        fh.write(header)
     with open(os.path.join(plugin, "src", "moves.rs"), "w", encoding="utf-8", newline="\n") as fh:
         # The name sits in a // comment: one line, whatever validate let through.
         fh.write(MOVES_HEADER % {"name": re.sub(r"[\x00-\x1f\x7f]", " ", spec["name"]), "host": host, "first": base, "last": base + n - 1})
         fh.write("\n".join(fns))
+        if native_fns:
+            fh.write("\n// ---- native specials: the source's own status functions (src/native.rs) ----\n")
+            fh.write("\n".join(native_fns))
         fh.write("\npub fn install() {\n")
-        if installs:
+        if installs or native_regs:
             fh.write('    Agent::new("%s")\n        .set_costume(crate::COSTUMES.to_vec())\n%s\n        .install();\n'
-                     % (host, "\n".join(installs)))
+                     % (host, "\n".join(installs + native_regs)))
         fh.write("}\n")
 
     # The source effects, transplanted (the option): every donor effect the generated scripts name,

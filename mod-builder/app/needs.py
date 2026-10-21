@@ -1,0 +1,309 @@
+"""What a move needs beyond its scripts and animation: the feasibility oracle (PLAN.md), measured.
+
+For a status-machine move (class 3) it reads the source fighter's own decompiled status code
+(vendor/ssbu-status-all) and status map (work/rea/<f>-statusmap.txt) and reports:
+
+  statuses        every status the move runs, its status kind's VALUE (work/emu/consts-1305.csv,
+                  recovered from 13.0.5 main by emulation) and whether the map has its functions
+  transitions     the source's own status kinds the code changes to, which must all be ported
+  instance_work   the source's instance-work ids it reads or writes (fighter-wide state)
+  articles        the articles it generates
+  specializer     FighterSpecializer_<Source>:: calls (code in main that assumes the source's layout)
+  victim          whether it holds another fighter (a grab or a carry: kind-keyed engine code)
+  params          the param labels it names
+
+and puts it in a TIER, with the reasons:
+
+  self-contained  its own statuses only: the candidate for running the source's own code
+  articles        also spawns objects, which need cloning (smashline::clone_weapon)
+  fighter-system  calls code that assumes the source's own layout (a specializer, a meter)
+  grab            holds a victim, whose half is kind-keyed engine code (handbook/grabs-and-victims)
+  unmapped        a status the map does not cover: the source's functions cannot be found
+
+And, for a host, which of the host's own statuses a ported status would land on (collisions): every
+fighter numbers its own statuses from the same base, so Incineroar's side-B statuses (0x1E1-0x1E5)
+are Fox's up-B and down-B (0x1E1-0x1E6). A status installed at its number replaces the host's.
+"""
+import functools
+import os
+import re
+import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import gamedb  # noqa: E402
+
+ROOT = gamedb.ROOT
+STATUS_ROOT = os.path.join(ROOT, "vendor", "ssbu-status-all", "ghidra_scripts")
+CONSTS = os.path.join(ROOT, "work", "emu", "consts-1305.csv")
+REA = os.path.join(ROOT, "work", "rea")
+NRO_BASE = 0x7100000000
+
+# A status map line names it LUA_SCRIPT_STATUS_FUNC_<X>; the decompile's files name it by line.
+MAP_LINE = {"STATUS_PRE": "pre", "STATUS_MAIN": "main", "STATUS_END": "end", "INIT_STATUS": "init",
+            "EXEC_STATUS": "exec", "EXIT_STATUS": "exit", "CHECK_ATTACK": "check_attack",
+            "CHECK_DAMAGE": "check_damage", "EXEC_STOP": "exec_stop", "FIX_CAMERA": "fix_camera",
+            "CALC_PARAM": "calc_param", "ON_CHANGE_LR": "on_change_lr", "LEAVE_STOP": "leave_stop",
+            "NOTIFY_EVENT_GIMMICK": "notify_event_gimmick", "MAP_CORRECTION": "map_correction",
+            "FIX_POS_SLOW": "fix_pos_slow", "STATUS_POST": "post"}
+SLOT_OF_KIND = (("SPECIAL_N", "neutralb"), ("SPECIAL_S", "sideb"), ("SPECIAL_HI", "upb"),
+                ("SPECIAL_LW", "downb"), ("FINAL", "final"))
+# A fighter's own constants, whoever's prefix they carry (an echo's are its base's): not the common
+# FIGHTER_STATUS_KIND_*, which has no fighter name in it.
+OWN_KIND = re.compile(r"^FIGHTER_[A-Z0-9]+_STATUS_KIND_")
+VICTIM = re.compile(r"CaptureModule::|LINK_NO_CAPTURE|CATCHED|_CATCH_|capture_|FIGHTER_STATUS_KIND_CAPTURE|THROWN", re.I)
+
+
+@functools.lru_cache(maxsize=1)
+def consts():
+    """name -> value, for every constant 13.0.5 main registers."""
+    out = {}
+    if os.path.isfile(CONSTS):
+        for line in open(CONSTS, encoding="utf-8", errors="replace"):
+            p = line.rstrip("\n").split(",")
+            if len(p) >= 4 and p[0] == "CONST":
+                try:
+                    out[p[2].strip('"')] = int(p[3], 16)
+                except ValueError:
+                    pass
+    return out
+
+
+def snake(camel):
+    """SpecialSLariat -> SPECIAL_S_LARIAT; SpecialHi2 -> SPECIAL_HI_2."""
+    s = re.sub(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])|(?<=[A-Za-z])(?=[0-9])", "_", camel)
+    return s.upper()
+
+
+def kind_const(fighter, status_dir):
+    """The status kind constant a decompiled status directory is, and its value.
+
+    Matched against the names the fighter's own status map registers first, compared without
+    underscores: an echo registers its base's constants (Chrom's SpecialHi2 is
+    FIGHTER_ROY_STATUS_KIND_SPECIAL_HI_2), and digits are spelled either way (EAT_JUMP1, HI_2)."""
+    c = consts()
+    want = status_dir.upper()
+    key = lambda name: name.split("_STATUS_KIND_", 1)[1].replace("_", "")
+    smap = status_map(fighter) or {}
+    for name in sorted({k for k, _ln in smap}):
+        if "_STATUS_KIND_" in name and key(name) == want and name in c:
+            return name, c[name]
+    sn = snake(status_dir)
+    for name in ("FIGHTER_%s_STATUS_KIND_%s" % (fighter.upper(), sn), "FIGHTER_STATUS_KIND_%s" % sn):
+        if name in c:
+            return name, c[name]
+    return None, None
+
+
+@functools.lru_cache(maxsize=None)
+def status_map(fighter):
+    """{(kind name, line): address in the module} from work/rea/<f>-statusmap.txt."""
+    out = {}
+    # vendor/main first, as tools/rea-elf.py reads them (Incineroar's and DK's live only there).
+    p = next((x for x in (os.path.join(ROOT, "vendor", "main", "%s-statusmap.txt" % fighter),
+                          os.path.join(REA, "%s-statusmap.txt" % fighter)) if os.path.isfile(x)), None)
+    if p is None:
+        return None
+    for line in open(p, encoding="utf-8", errors="replace"):
+        f = line.split()
+        if len(f) >= 3 and f[0].startswith("0x") and f[2].startswith("LUA_SCRIPT_STATUS_FUNC_"):
+            out[(f[1], MAP_LINE.get(f[2][len("LUA_SCRIPT_STATUS_FUNC_"):], f[2]))] = int(f[0], 16)
+    return out
+
+
+def host_kinds(host):
+    """{value: (constant, slot)} for every fighter-specific status the host has: what a ported
+    status installed at its own number would land on."""
+    out = {}
+    prefix = "FIGHTER_%s_STATUS_KIND_" % host.upper()
+    for name, v in consts().items():
+        if name.startswith(prefix) and not name.endswith(("_NUM", "_TERM")):
+            rest = name[len(prefix):]
+            slot = next((s for k, s in SLOT_OF_KIND if rest.startswith(k)), "other")
+            out[v] = (name, slot)
+    return out
+
+
+def analyse(fighter, slot, smove):
+    """The needs of one move; {} for a move that is not class 3."""
+    if smove.get("klass") != 3:
+        return {}
+    sdir = os.path.join(STATUS_ROOT, "lua2cpp_%s.nro" % fighter, fighter, fighter, "status")
+    smap = status_map(fighter)
+    statuses, text = [], []
+    for st in smove.get("statuses", []):
+        d = os.path.join(sdir, st)
+        if not os.path.isdir(d):
+            continue
+        lines = sorted(f[:-2] for f in os.listdir(d) if f.endswith(".c"))
+        name, value = kind_const(fighter, st)
+        mapped = [ln for ln in lines if smap and (name, ln) in smap]
+        statuses.append({"dir": st, "kind": name, "value": value, "lines": lines, "mapped": mapped,
+                         "own": bool(name and OWN_KIND.match(name))})
+        for ln in lines:
+            text.append(open(os.path.join(d, ln + ".c"), encoding="utf-8", errors="replace").read())
+    c = "\n".join(text)
+    own_kinds = {s["kind"] for s in statuses if s["kind"]}
+    transitions = sorted(t for t in set(re.findall(r"\b(FIGHTER_[A-Z0-9]+_STATUS_KIND_[A-Z0-9_]+)", c)) if not t.endswith("_NUM"))
+    missing_targets = [t for t in transitions if t not in own_kinds]
+    work = sorted(set(re.findall(r"\b(FIGHTER_[A-Z0-9]+_INSTANCE_WORK_ID_[A-Z0-9_]+)", c)))
+    # The status code's articles and the game scripts' (Duck Hunt's can is spawned by its ACMD).
+    articles = sorted(set(re.findall(r"\b(FIGHTER_[A-Z0-9]+_GENERATE_ARTICLE_[A-Z0-9_]+)", c)) | set(smove.get("articles") or []))
+    specializer = sorted(set(re.findall(r"FighterSpecializer_[A-Za-z]+::([a-z0-9_]+)", c)))
+    victim = bool(VICTIM.search(c))
+    labels = gamedb_labels()
+    params = sorted({labels[int(h, 16)] for h in re.findall(r"0x([0-9a-f]{9,10})\b", c) if int(h, 16) in labels})
+    unmapped = [s["dir"] for s in statuses if not s["mapped"]]
+    reasons = []
+    if not statuses:
+        tier = "unmapped"
+        reasons.append("no decompiled status for it")
+    elif smap is None or unmapped:
+        tier = "unmapped"
+        reasons.append("the status map has no functions for %s" % ", ".join(unmapped or ["any status"]))
+    elif victim:
+        tier = "grab"
+        reasons.append("holds a victim: the victim's half is kind-keyed engine code")
+    elif specializer:
+        tier = "fighter-system"
+        reasons.append("calls %s's own code in main (%s)" % (fighter, ", ".join(specializer[:4])))
+    elif articles:
+        tier = "articles"
+        reasons.append("spawns %s" % ", ".join(a.split("_ARTICLE_")[-1].lower() for a in articles[:4]))
+    else:
+        tier = "self-contained"
+    if missing_targets:
+        reasons.append("changes to statuses outside this move (%s)" % ", ".join(t.split("_STATUS_KIND_")[-1].lower() for t in missing_targets[:4]))
+    return {"tier": tier, "reasons": reasons, "statuses": statuses, "transitions": transitions,
+            "missing_targets": missing_targets, "instance_work": work, "articles": articles,
+            "specializer": specializer, "victim": victim, "params": params[:60]}
+
+
+def collisions(host, ports):
+    """[(host constant, host slot, source, source constant)] for each ported own status whose
+    number the host uses for a status it still needs. ports: {slot: (source, needs)}. A host
+    status belongs to a slot by its name; a slot being ported does not need its host statuses."""
+    hk = host_kinds(host)
+    replaced = set(ports)
+    taken = {}
+    out = []
+    for slot, (src, need) in ports.items():
+        for s in need.get("statuses", []):
+            if not s.get("own") or s.get("value") is None:
+                continue
+            v = s["value"]
+            if v in hk and hk[v][1] not in replaced:
+                out.append((hk[v][0], hk[v][1], src, s["kind"]))
+            if v in taken and taken[v][0] != src:
+                out.append((taken[v][1], taken[v][2], src, s["kind"]))
+            taken.setdefault(v, (src, s["kind"], slot))
+    return out
+
+
+# A status line's smashline marker (smashline::StatusLine), by the decompile's file name.
+LINE_RUST = {"pre": "Pre", "main": "Main", "end": "End", "init": "Init", "exec": "Exec", "exec_stop": "ExecStop",
+             "post": "Post", "exit": "Exit", "map_correction": "MapCorrection", "fix_camera": "FixCamera",
+             "fix_pos_slow": "FixPosSlow", "check_damage": "CheckDamage", "check_attack": "CheckAttack",
+             "on_change_lr": "OnChangeLr", "leave_stop": "LeaveStop", "notify_event_gimmick": "NotifyEventGimmick",
+             "calc_param": "CalcParam"}
+
+
+def lines_by_value(fighter):
+    """{(status kind value, line): address} of what the fighter's module registers, by VALUE: two
+    fighters name the same number differently (Fox's SPECIAL_HI_RUSH and Incineroar's
+    SPECIAL_S_THROW are both 0x1E1)."""
+    c = consts()
+    out = {}
+    for (name, line), addr in (status_map(fighter) or {}).items():
+        if name in c:
+            out[(c[name], line)] = addr
+    return out
+
+
+def native_plan(src, slot, host, need):
+    """What running the source's own status code for one move on the host takes, or why it cannot.
+
+    {lines: [(kind, line, offset)]   the source's functions, by offset in lua2cpp_<src>.nro
+     blank: [(kind, line)]           lines the HOST registers for those kinds and the source does not:
+                                     the source's status has no such line, so on the host it must be a
+                                     no-op (Fox's SPECIAL_HI has init/exec/exec_stop/fix_camera; Mario's
+                                     has pre/main/end only)
+     params: [(object, field, value)] the source's own values for the param objects its code names,
+                                     which the host would otherwise answer from its own table
+     problems: [...]}                 anything that rules it out, in words"""
+    import generate
+    plan = {"source": src, "slot": slot, "lines": [], "blank": [], "params": [], "problems": []}
+    if need.get("tier") != "self-contained":
+        plan["problems"].append("%s: %s" % (need.get("tier"), "; ".join(need.get("reasons") or [])))
+        return plan
+    if need.get("instance_work"):
+        plan["problems"].append("uses %s's own instance work (%s): not supported yet" % (
+            src, ", ".join(w.split("_INSTANCE_WORK_ID_")[-1].lower() for w in need["instance_work"][:4])))
+    if need.get("missing_targets"):
+        plan["problems"].append("changes to statuses outside this move (%s)" % ", ".join(
+            t.split("_STATUS_KIND_")[-1].lower() for t in need["missing_targets"][:4]))
+    src_lines, host_lines, common_lines = lines_by_value(src), lines_by_value(host), lines_by_value("common")
+    for st in need.get("statuses", []):
+        v = st.get("value")
+        if v is None:
+            plan["problems"].append("no value for status %s" % st["dir"])
+            continue
+        mine = {ln: a for (k, ln), a in src_lines.items() if k == v}
+        if not mine:
+            plan["problems"].append("%s registers no function for %s" % (src, st["dir"]))
+        for ln, addr in sorted(mine.items()):
+            if ln not in LINE_RUST:
+                plan["problems"].append("line %s of %s has no smashline marker" % (ln, st["dir"]))
+                continue
+            plan["lines"].append((v, ln, addr - NRO_BASE))
+        for (k, ln) in sorted(host_lines):
+            if k == v and ln not in mine:
+                if (k, ln) in common_lines:
+                    # The source would run the COMMON function on that line, which lives in
+                    # lua2cpp_common: not wired yet.
+                    plan["problems"].append("%s's %s line %s is the common module's" % (src, st["dir"], ln))
+                elif ln in LINE_RUST:
+                    plan["blank"].append((v, ln))
+    # The source's own numbers for the param objects its code names (param_special_*), entry [0] of
+    # a list, as WorkModule::get_param_* reads them.
+    import sqlite3
+    sq = sqlite3.connect(gamedb.SQLITE)
+    objects = sorted({p for p in need.get("params", []) if p.startswith("param_special")})
+    for obj in objects:
+        for path, value in sq.execute("select path, value from params where fighter=? and source='vl.prc' and path like ?",
+                                      (src, obj + ".%")):
+            m = re.match(r"^%s\.(?:\[0\]\.)?([a-z0-9_]+)$" % re.escape(obj), path)
+            try:
+                num = float(value)
+            except (TypeError, ValueError):
+                continue
+            if m:
+                plan["params"].append((generate.hx(obj), generate.hx(m.group(1)), num, "%s.%s" % (obj, m.group(1))))
+    return plan
+
+
+@functools.lru_cache(maxsize=1)
+def gamedb_labels():
+    import generate
+    return generate.param_labels()
+
+
+def catalog_all(db):
+    """{fighter: {slot: needs}} for every class-3 move in the database."""
+    out = {}
+    for f, moves in db["moves"].items():
+        for slot, m in moves.items():
+            if m.get("klass") == 3:
+                out.setdefault(f, {})[slot] = analyse(f, slot, m)
+    return out
+
+
+if __name__ == "__main__":
+    import collections
+    import json
+    import sys
+    db = gamedb.load()
+    cat = catalog_all(db)
+    tiers = collections.Counter(n["tier"] for moves in cat.values() for n in moves.values())
+    print(json.dumps(dict(tiers), indent=1))
+    if len(sys.argv) > 2:
+        print(json.dumps(analyse(sys.argv[1], sys.argv[2], db["moves"][sys.argv[1]][sys.argv[2]]), indent=1)[:4000])

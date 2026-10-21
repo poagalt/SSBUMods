@@ -29,6 +29,7 @@ import gamedb  # noqa: E402
 import generate  # noqa: E402
 import deploy  # noqa: E402
 import pose  # noqa: E402
+import needs  # noqa: E402
 
 WEB = os.path.join(HERE, "web")
 CHARS = os.path.join(ROOT, "work", "builder", "characters")
@@ -366,6 +367,21 @@ class Handler(BaseHTTPRequestHandler):
             if m:
                 d = move_detail(m.group(1), m.group(2))
                 return self.send(200, d) if d else self.send(404, {"error": "no such move"})
+            m = re.match(r"^/api/needs/([a-z0-9_]+)/([a-z0-9_]+)/([a-z0-9_]+)$", path)
+            if m:
+                # A status-machine move's needs (needs.py), and what running its own code on this host takes.
+                src, slot, host = m.groups()
+                smove = db()["moves"].get(src, {}).get(slot)
+                if not smove:
+                    return self.send(404, {"error": "no such move"})
+                need = needs.analyse(src, slot, smove)
+                if not need:
+                    return self.send(200, {"klass": smove.get("klass")})
+                plan = needs.native_plan(src, slot, host, need)
+                clash = needs.collisions(host, {slot: (src, need)})
+                return self.send(200, {"klass": 3, "need": need, "plan": {k: plan[k] for k in ("problems",)},
+                                       "lines": len(plan["lines"]), "blank": len(plan["blank"]), "params": len(plan["params"]),
+                                       "collisions": [list(c) for c in clash]})
             m = re.match(r"^/api/pose/([a-z0-9_]+)/([a-z0-9_]+)$", path)
             if m:
                 # One motion posed frame by frame, its hitboxes on their bones (pose.py).

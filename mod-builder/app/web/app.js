@@ -466,6 +466,10 @@ function optionsPanel() {
         ? "Each source's own effects are merged into one archive this character loads (smashline's effect transplant). Carried for: " +
           ([...(S.fxDonors || [])].map(fname).join(", ") || "none — no effect archive is on this machine") + ". Others fall back to sys_*."
         : "Hit sparks, smoke and flashes only: always loaded, nothing to ship. The sources' own swooshes and glows are dropped."),
+    field("Status-machine specials", h("label", { class: "row" },
+      h("input", { type: "checkbox", checked: !!o.native_specials, onchange: (e) => setOpt("native_specials", e.target.checked ? true : undefined) }),
+      "Run the source's own code (experimental)"),
+      "A special with its own status machine (class 3) normally keeps the host's move. On: when the move is self-contained and its statuses land on nothing this character still uses, its source fighter's own compiled status code runs on this character, with the source's params. Each move's fit is shown in the move browser. Not yet proven on hardware."),
     field("Size correction", h("label", { class: "row" },
       h("input", { type: "checkbox", checked: o.scale_hitboxes !== false, onchange: (e) => setOpt("scale_hitboxes", e.target.checked ? undefined : false) }),
       "Scale each move to this body"),
@@ -798,7 +802,24 @@ async function loadDetail(f, slotId, el) {
   el.innerHTML = "";
   const m = d.summary;
   const warn = [];
-  if (m.klass === 3) warn.push(h("div", { class: "msg warn" }, "Class 3: this move runs its own status scripts (" + (m.statuses || []).join(", ") + "). The builder keeps the host's move in this slot."));
+  if (m.klass === 3) {
+    const box = h("div", { class: "msg warn" }, "Class 3: this move runs its own status scripts (" + (m.statuses || []).join(", ") + "). ",
+      h("span", { class: "muted" }, "checking whether its own code can run on " + fname(S.cur.host) + "…"));
+    warn.push(box);
+    api("/api/needs/" + f + "/" + slotId + "/" + S.cur.host).then((n) => {
+      if (!n.need) return;
+      const tierText = { "self-contained": "self-contained: its own statuses only", articles: "spawns objects (needs cloning: not yet)",
+        "fighter-system": "calls its fighter's own code in main", grab: "a grab: the victim's half is kind-keyed engine code", unmapped: "its functions are not in the status map" }[n.need.tier] || n.need.tier;
+      const ok = !n.plan.problems.length && !n.collisions.length;
+      box.className = "msg " + (ok ? "ok" : "warn");
+      box.innerHTML = "";
+      box.appendChild(h("div", {}, h("b", {}, "Class 3 — " + tierText + ". ")));
+      if (ok) box.appendChild(h("div", {}, `Its own code can run on ${fname(S.cur.host)}: ${n.lines} status line(s) of ${fname(f)}'s, ${n.blank} of ${fname(S.cur.host)}'s blanked, ${n.params} param(s) answered. Needs "Run the source's own code" (Identity → options).`));
+      for (const p of n.plan.problems) box.appendChild(h("div", {}, "• " + p));
+      for (const c of n.collisions.slice(0, 4)) box.appendChild(h("div", {}, `• its ${c[3].split("_STATUS_KIND_").pop().toLowerCase()} would land on ${fname(S.cur.host)}'s ${c[0].split("_STATUS_KIND_").pop().toLowerCase()} (${(S.slotById[c[1]] || {}).label || c[1]})`));
+      if (n.need.instance_work.length) box.appendChild(h("div", { class: "faint" }, "Instance work: " + n.need.instance_work.map((w) => w.split("_INSTANCE_WORK_ID_").pop().toLowerCase()).slice(0, 6).join(", ")));
+    }).catch(() => {});
+  }
   if (m.articles.length) warn.push(h("div", { class: "msg warn" }, "Spawns " + m.articles.join(", ") + ": stripped, so the move ships without its object."));
   el.appendChild(h("div", { class: "grid2" },
     h("div", { class: "panel" }, h("h3", {}, fname(f) + " · " + S.slotById[slotId].label),
