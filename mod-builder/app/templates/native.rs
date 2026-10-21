@@ -401,20 +401,24 @@ unsafe fn set_slot(slot: &mut L2CValue, value: i32) {
     std::ptr::copy_nonoverlapping(&v as *const L2CValue as *const u8, slot as *mut L2CValue as *mut u8, 16);
 }
 
-unsafe fn present_source(fighter: &mut L2CFighterCommon) -> [i32; 2] {
+/// (the real values, the ones shown) of the two slots.
+unsafe fn present_source(fighter: &mut L2CFighterCommon) -> ([i32; 2], [i32; 2]) {
     let saved = [fighter.global_table[GT_STATUS_KIND].get_i32(), fighter.global_table[GT_PREV_STATUS_KIND].get_i32()];
+    let mut shown = saved;
     for (i, idx) in [GT_STATUS_KIND, GT_PREV_STATUS_KIND].iter().enumerate() {
-        let s = to_source(SOURCE, saved[i]);
-        if s != saved[i] {
-            set_slot(&mut fighter.global_table[*idx], s);
+        shown[i] = to_source(SOURCE, saved[i]);
+        if shown[i] != saved[i] {
+            set_slot(&mut fighter.global_table[*idx], shown[i]);
         }
     }
-    saved
+    (saved, shown)
 }
 
-unsafe fn restore(fighter: &mut L2CFighterCommon, saved: [i32; 2]) {
+/// Each slot back to its real value -- only where it still holds what was shown: a status change
+/// forced inside the call writes the new status there, and that write is the engine's to keep.
+unsafe fn restore(fighter: &mut L2CFighterCommon, (saved, shown): ([i32; 2], [i32; 2])) {
     for (i, idx) in [GT_STATUS_KIND, GT_PREV_STATUS_KIND].iter().enumerate() {
-        if fighter.global_table[*idx].get_i32() != saved[i] {
+        if shown[i] != saved[i] && fighter.global_table[*idx].get_i32() == shown[i] {
             set_slot(&mut fighter.global_table[*idx], saved[i]);
         }
     }

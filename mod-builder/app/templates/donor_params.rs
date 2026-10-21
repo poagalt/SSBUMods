@@ -33,12 +33,17 @@ pub struct Donor {
     pub name: &'static str,
     /// hash40("fighter/<name>/param/vl.prc")
     pub vl: u64,
+    /// hash40("fighter/<name>/param/expression_vl.prc"), or 0. fighter_initialize_object_data makes
+    /// both objects when the refcount is 0 and NEITHER when it is not, so a real donor that joins
+    /// after this character made the entry relies on this one being made too.
+    pub expr: u64,
 }
 
 include!("donor_params_table.rs");
 
 const LOOKUP: usize = 0x353da30;
 const CREATE: usize = 0x70c580;
+const CREATE_EXPRESSION: usize = 0x721ca0;
 const RELEASE: usize = 0x720e90;
 const LOCK: usize = 0x39c1a40;
 const UNLOCK: usize = 0x39c1a50;
@@ -50,6 +55,7 @@ const MUTEX: usize = 0x1988;
 const NO_FILE: u32 = 0xff_ffff;
 
 static mut FILE_IDS: [u32; 16] = [NO_FILE; 16];
+static mut EXPR_IDS: [u32; 16] = [NO_FILE; 16];
 static mut MADE: [bool; 16] = [false; 16];
 static mut DECLINED: [bool; 16] = [false; 16];
 static mut INSTANCE: usize = 0;
@@ -90,7 +96,10 @@ pub unsafe fn ensure(i: usize) -> bool {
     if FILE_IDS[i] == NO_FILE {
         let lookup: unsafe extern "C" fn(*mut u32, u64) = std::mem::transmute(text() + LOOKUP);
         lookup(&mut FILE_IDS[i], d.vl);
-        log(format!("{}'s vl.prc: file {:#x}", d.name, FILE_IDS[i]));
+        if d.expr != 0 {
+            lookup(&mut EXPR_IDS[i], d.expr);
+        }
+        log(format!("{}'s vl.prc: file {:#x}, expression_vl.prc: file {:#x}", d.name, FILE_IDS[i], EXPR_IDS[i]));
         if FILE_IDS[i] == NO_FILE {
             return false;
         }
@@ -99,10 +108,14 @@ pub unsafe fn ensure(i: usize) -> bool {
     let unlock: unsafe extern "C" fn(usize) = std::mem::transmute(text() + UNLOCK);
     let create: unsafe extern "C" fn(usize, i32, *const u32) -> bool = std::mem::transmute(text() + CREATE);
     let release: unsafe extern "C" fn(usize, i32) = std::mem::transmute(text() + RELEASE);
+    let create_expression: unsafe extern "C" fn(usize, i32, *const u32) -> bool = std::mem::transmute(text() + CREATE_EXPRESSION);
     lock(inst + MUTEX);
     let refcount = (inst + REFCOUNT + d.kind as usize * STRIDE) as *mut i32;
     if *refcount == 0 {
         let parsed = create(inst, d.kind, &FILE_IDS[i]);
+        if EXPR_IDS[i] != NO_FILE {
+            create_expression(inst, d.kind, &EXPR_IDS[i]);
+        }
         *refcount = 1;
         if parsed {
             if !MADE[i] {
