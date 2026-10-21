@@ -54,15 +54,17 @@ unsafe fn setup_read(ctx: &mut skyline::hooks::InlineCtx) {
         FIRED = true;
         crate::telemetry::sink::diag(format!("[rat] HOLDSCALE the setup read ran; setup boma {boma:p}"));
     }
-    if boma.is_null() || smash::app::utility::get_kind(&mut *boma) != *FIGHTER_KIND_PIKACHU {
+    // Kind and colour from the setup hook too: neither get_kind nor the WorkModule colour is set yet.
+    let (kind, colour) = crate::stats::SETTING_UP_WHO;
+    if boma.is_null() || kind != *FIGHTER_KIND_PIKACHU {
         return;
     }
-    let rat = crate::charaslot::is_rat_costume(boma);
+    let rat = colour >= 0 && crate::charaslot::RAT_COSTUMES.contains(&(colour as usize));
     let read = ctx.registers_f[0].s();
     let answer = SCALE;
     crate::telemetry::sink::diag(format!(
         "[rat] HOLDSCALE a Pikachu is set up: color {} rat={rat}; the game read attack_4_hold_scale = {read}{}",
-        WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_COLOR),
+        colour,
         if rat { format!(", answered {answer} (its smashes' donors')") } else { String::new() }
     ));
     if rat {

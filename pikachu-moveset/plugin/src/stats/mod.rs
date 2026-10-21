@@ -17,20 +17,27 @@
 //!   (0x116b880, 0x1315e20, 0xe61dc0 beside Final Smash code; 0xbe7e80 beside Kirby's copy data;
 //!   0x33df3e0) read none of these fields in a fighter's own play.
 //!
-//! SO THE SPLIT IS TWO WRITES AND A WINDOW, ALL IN THE GAME'S OWN STRUCTURES:
+//! WHO THE FIGHTER IS, AT SETUP. The first build asked the WorkModule (INT_COLOR) and utility's
+//! get_kind, and both were still empty during setup: not one fighter was recognised (2026-10-21,
+//! "jump height seems too low, air drift and initial dash seem too slow"). The colour is written
+//! later, by Fighter vtable +0x528 (main 0x621fa0), from the fighter's FighterManager entry:
+//! `*(u8 *)(*(entry + 0xf8) + 0x51)`, with `entry = *(*FighterManager + 0x20 + id * 8)` and the id at
+//! fighter + 0x10. That entry is filled when the fight is set up, so setup reads it directly, and
+//! the kind from fighter + 0xc, as setup itself does.
 //!
-//! 1. Write the row's values into THAT INSTANCE'S copy, at the addresses the game's own lookup
-//!    gives (get_entry_in_fighter_param_kind_struct, main 0x6f3b00). Vanilla fighters of the same
-//!    kind have copies of their own and never see it.
-//! 2. For the length of that instance's setup, point the shared table at the instance's copy,
-//!    and back afterwards. So setup's own reads, and every pointer a module keeps from them, land
-//!    in the copy.
+//! SO THE SPLIT IS A WINDOW AND A WRITE, ALL IN THE GAME'S OWN STRUCTURES:
+//!
+//! 1. **Setup runs on a table of the row's own.** Built once per row from the shared table, with
+//!    the row's values written in at the addresses the game's own lookup gives
+//!    (get_entry_in_fighter_param_kind_struct, main 0x6f3b00). For the length of setup the shared
+//!    table points at it, so setup's reads, and every pointer a module keeps from them, land in
+//!    it. It lives for the life of the game, as the shared table does.
+//! 2. **The instance's own copy gets the row's values** as soon as it exists: at setup if it is
+//!    there, at +0x528 if not, and at the first script read as the last resort (`ensure`). Each
+//!    write is checked against the copy's own value, so a copy re-made after a write is caught.
 //!
 //! The motion table (Rat of Doom's air dodges) has no per-instance copy, and only the status
 //! scripts read those fields, so src/params answers them for a Rat of Doom (`motion`).
-//!
-//! It all depends on setup running after the instance's param object exists and its colour is
-//! set, which the 2026-10-20 probe could not show either way. So every case is logged.
 mod generated;
 
 use generated::{V, GEORGE_FIELDS, RAT_FIELDS, RAT_MOTION};
@@ -39,14 +46,21 @@ use smash::lib::lua_const::*;
 
 /// Fighter vtable +0x18 (vtable 0x4f80210): the fighter's setup.
 const FIGHTER_SETUP: usize = 0x60b6b0;
+/// Fighter vtable +0x528: the fighter's entry into the fight, where its WorkModule colour is set.
+const FIGHTER_ENTRY: usize = 0x621fa0;
 /// get_entry_in_fighter_param_kind_struct(row, hash) -> (accessor, field address).
 const GET_ENTRY: usize = 0x6f3b00;
-/// lib::Singleton<app::FighterParamAccessor2>::instance_.
+/// lib::Singleton<app::FighterParamAccessor2>::instance_ and lib::Singleton<app::FighterManager>::instance_.
 const FPA2_INSTANCE: usize = 0x52bc3b0;
+const FIGHTER_MANAGER_INSTANCE: usize = 0x52b94f8;
 const ROW_SIZE: usize = 0x628;
 /// FighterParamAccessor2 + kind * 0xc + 0x14f0: the kind's row index.
 const ROW_INDEX: usize = 0x14f0;
-const SITES: [(usize, u32); 4] = [(0x60b6b0, 0xa9ba6ffc), (0x60b6b4, 0xa90167fa), (0x6f3b00, 0xaa0103e9), (0x6f3b04, 0xd297200a)];
+const SITES: [(usize, u32); 6] = [
+    (0x60b6b0, 0xa9ba6ffc), (0x60b6b4, 0xa90167fa),
+    (0x621fa0, 0xd10383ff), (0x621fa4, 0xfd0033ea),
+    (0x6f3b00, 0xaa0103e9), (0x6f3b04, 0xd297200a),
+];
 
 struct Split {
     name: &'static str,
@@ -68,14 +82,28 @@ struct Entry {
     field: *mut u8,
 }
 
+/// A row's own table, for setup: (the shared table's begin it was built from, its length, the bytes).
+struct OwnTable {
+    from: usize,
+    len: usize,
+    bytes: Vec<u8>,
+}
+
 static mut ENABLED: bool = false;
-/// The boma whose setup is running, for src/holdscale.rs. Null outside a setup.
+/// The boma whose setup is running, and (kind, colour) from its FighterManager entry, for
+/// src/holdscale.rs: during setup the WorkModule and get_kind do not know either yet.
 pub static mut SETTING_UP: *mut BattleObjectModuleAccessor = core::ptr::null_mut();
+pub static mut SETTING_UP_WHO: (i32, i32) = (-1, -1);
+static mut TABLES: [Option<OwnTable>; 2] = [None, None];
+/// Per entry: the split this fighter is (index into splits()), set at setup, and whether its own
+/// copy was found holding the row's values.
+static mut SPLIT_OF: [Option<usize>; 8] = [None; 8];
+static mut VERIFIED: [bool; 8] = [false; 8];
 static mut LOGGED: u32 = 0;
 
 fn log(line: String) {
     unsafe {
-        if LOGGED < 24 {
+        if LOGGED < 40 {
             LOGGED += 1;
             crate::telemetry::sink::diag(format!("[rat] STATS {line}"));
         }
@@ -86,15 +114,34 @@ unsafe fn text() -> usize {
     skyline::hooks::getRegionAddress(skyline::hooks::Region::Text) as usize
 }
 
-/// The added row this fighter is: its kind and costume against each split.
-unsafe fn split_of(boma: *mut BattleObjectModuleAccessor) -> Option<(Split, i32)> {
-    let kind = smash::app::utility::get_kind(&mut *boma);
-    let colour = WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_COLOR);
-    splits().into_iter().find(|s| s.kind == kind && s.costumes.contains(&(colour as usize))).map(|s| (s, colour))
+/// (entry id, kind, colour) of a fighter object, from its FighterManager entry.
+unsafe fn who(fighter: *const u8) -> Option<(usize, i32, i32)> {
+    let id = *(fighter.add(0x10) as *const u32) as usize;
+    let kind = *(fighter.add(0xc) as *const i32);
+    if id > 7 {
+        return None;
+    }
+    let manager = *((text() + FIGHTER_MANAGER_INSTANCE) as *const *const *const u8);
+    if manager.is_null() || (*manager).is_null() {
+        return None;
+    }
+    let entry = *((*manager).add(0x20 + id * 8) as *const *const u8);
+    if entry.is_null() {
+        return None;
+    }
+    let info = *(entry.add(0xf8) as *const *const u8);
+    if info.is_null() {
+        return None;
+    }
+    Some((id, kind, *info.add(0x51) as i32))
+}
+
+fn split_index(kind: i32, colour: i32) -> Option<usize> {
+    splits().iter().position(|s| s.kind == kind && colour >= 0 && s.costumes.contains(&(colour as usize)))
 }
 
 /// (begin, end) of this instance's own table copy, if its param record exists yet.
-unsafe fn own_table(boma: *mut BattleObjectModuleAccessor) -> Option<(*mut u8, *mut u8)> {
+unsafe fn own_copy(boma: *mut BattleObjectModuleAccessor) -> Option<(*mut u8, *mut u8)> {
     let work = *((boma as *const u8).add(0x50) as *const *const u8);
     if work.is_null() {
         return None;
@@ -129,76 +176,187 @@ unsafe fn shared(kind: i32) -> Option<(*mut usize, usize)> {
     Some((holder, row as usize))
 }
 
+unsafe fn field(row: *mut u8, hash: u64) -> Option<*mut u8> {
+    let get_entry: extern "C" fn(*mut u8, u64) -> Entry = core::mem::transmute(text() + GET_ENTRY);
+    let at = get_entry(row, hash).field;
+    if (at as usize) < row as usize || at as usize >= row as usize + ROW_SIZE {
+        return None;
+    }
+    Some(at)
+}
+
 /// Writes the split's values into one row, at the addresses the game's own lookup gives.
 unsafe fn write_row(row: *mut u8, fields: &[(u64, V, &str)]) -> Result<usize, String> {
-    let get_entry: extern "C" fn(*mut u8, u64) -> Entry = core::mem::transmute(text() + GET_ENTRY);
     let mut n = 0;
     for &(hash, value, name) in fields {
-        let e = get_entry(row, hash);
-        let at = e.field as usize;
-        if at < row as usize || at >= row as usize + ROW_SIZE {
-            return Err(format!("{name} is not in the row (lookup gave {at:#x})"));
-        }
+        let Some(at) = field(row, hash) else {
+            return Err(format!("{name} is not in the row"));
+        };
         match value {
-            V::F(v) => *(e.field as *mut f32) = v,
-            V::I(v) => *(e.field as *mut i32) = v,
-            V::B(v) => *e.field = v as u8,
-            V::H(v) => *(e.field as *mut u64) = v,
+            V::F(v) => *(at as *mut f32) = v,
+            V::I(v) => *(at as *mut i32) = v,
+            V::B(v) => *at = v as u8,
+            V::H(v) => *(at as *mut u64) = v,
         }
         n += 1;
     }
     Ok(n)
 }
 
+/// Whether a row already holds the split's values.
+unsafe fn holds(row: *mut u8, fields: &[(u64, V, &str)]) -> bool {
+    fields.iter().all(|&(hash, value, _)| match field(row, hash) {
+        Some(at) => match value {
+            V::F(v) => *(at as *const f32) == v,
+            V::I(v) => *(at as *const i32) == v,
+            V::B(v) => (*at != 0) == v,
+            V::H(v) => *(at as *const u64) == v,
+        },
+        None => false,
+    })
+}
+
+/// The row's own table for setup, built from the shared table if it is new or the shared one moved.
+unsafe fn own_table(split: usize, holder: *mut usize, row: usize) -> Option<(usize, usize)> {
+    let from = *holder.add(1);
+    let len = *holder.add(2) - from;
+    if len == 0 || len % ROW_SIZE != 0 || (row + 1) * ROW_SIZE > len {
+        return None;
+    }
+    let tables = &mut *core::ptr::addr_of_mut!(TABLES);
+    let stale = match &tables[split] {
+        Some(t) => t.from != from || t.len != len,
+        None => true,
+    };
+    if stale {
+        let mut bytes = std::slice::from_raw_parts(from as *const u8, len).to_vec();
+        let s = &splits()[split];
+        match write_row(bytes.as_mut_ptr().add(row * ROW_SIZE), s.fields) {
+            Ok(n) => log(format!("{}: built its own table for setup ({len:#x} bytes, {n} field(s) in row {row})", s.name)),
+            Err(e) => {
+                log(format!("{}: could not build its own table ({e}); setup runs on the host's", s.name));
+                return None;
+            }
+        }
+        // A table modules kept pointers into is never freed, even when the shared one moves.
+        if let Some(old) = tables[split].take() {
+            core::mem::forget(old);
+        }
+        tables[split] = Some(OwnTable { from, len, bytes });
+    }
+    let t = tables[split].as_ref().unwrap();
+    Some((t.bytes.as_ptr() as usize, t.bytes.as_ptr() as usize + t.len))
+}
+
+/// The instance's own copy, made to hold the split's values. Returns what happened, for the log.
+unsafe fn write_own(boma: *mut BattleObjectModuleAccessor, split: usize, entry: usize) -> &'static str {
+    let s = &splits()[split];
+    let (Some((begin, end)), Some((_, row))) = (own_copy(boma), shared(s.kind)) else {
+        return "no own copy yet";
+    };
+    if (row + 1) * ROW_SIZE > end as usize - begin as usize {
+        return "own copy too short";
+    }
+    let at = begin.add(row * ROW_SIZE);
+    if holds(at, s.fields) {
+        VERIFIED[entry] = true;
+        return "own copy already holds its values";
+    }
+    match write_row(at, s.fields) {
+        Ok(_) => {
+            VERIFIED[entry] = true;
+            "own copy written"
+        }
+        Err(_) => "own copy not writable",
+    }
+}
+
 #[skyline::hook(offset = FIGHTER_SETUP)]
 unsafe fn fighter_setup(fighter: *mut u8, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64) -> u64 {
     let boma = *(fighter.add(0x20) as *const *mut BattleObjectModuleAccessor);
-    if !ENABLED || boma.is_null() || smash::app::utility::get_category(&mut *boma) != *BATTLE_OBJECT_CATEGORY_FIGHTER {
+    let me = if boma.is_null() { None } else { who(fighter) };
+    let Some((entry, kind, colour)) = me else {
+        // THE FIRST BUILD FAILED HERE SILENTLY. A host-kind fighter that cannot be read is said.
+        let kind = *(fighter.add(0xc) as *const i32);
+        if kind == *FIGHTER_KIND_PIKACHU || kind == *FIGHTER_KIND_DIDDY {
+            log(format!("kind {kind} id {}: no FighterManager entry readable at setup; host's stats", *(fighter.add(0x10) as *const u32)));
+        }
         return call_original!(fighter, a1, a2, a3, a4, a5, a6, a7);
-    }
+    };
     SETTING_UP = boma;
-    let Some((split, colour)) = split_of(boma) else {
+    SETTING_UP_WHO = (kind, colour);
+    SPLIT_OF[entry] = split_index(kind, colour);
+    VERIFIED[entry] = false;
+    let Some(split) = SPLIT_OF[entry] else {
+        if kind == *FIGHTER_KIND_PIKACHU || kind == *FIGHTER_KIND_DIDDY {
+            log(format!("p{entry} kind {kind} colour {colour}: a vanilla host at setup"));
+        }
         let r = call_original!(fighter, a1, a2, a3, a4, a5, a6, a7);
         SETTING_UP = core::ptr::null_mut();
-        // A fighter only becomes a split after its setup if the colour is set during it: say so.
-        if let Some((split, colour)) = split_of(boma) {
-            log(format!("{} (colour {colour}) only showed its colour AFTER setup; its own row is written now, setup read the host's", split.name));
-            if let Some((begin, _)) = own_table(boma) {
-                if let Some((_, row)) = shared(split.kind) {
-                    let _ = write_row(begin.add(row * ROW_SIZE), split.fields);
-                }
+        return r;
+    };
+    let name = splits()[split].name;
+    let Some((holder, row)) = shared(kind) else {
+        log(format!("{name} p{entry} (colour {colour}): no shared table at setup; setup runs on the host's"));
+        let r = call_original!(fighter, a1, a2, a3, a4, a5, a6, a7);
+        SETTING_UP = core::ptr::null_mut();
+        return r;
+    };
+    let own = write_own(boma, split, entry);
+    let Some((begin, end)) = own_table(split, holder, row) else {
+        let r = call_original!(fighter, a1, a2, a3, a4, a5, a6, a7);
+        SETTING_UP = core::ptr::null_mut();
+        return r;
+    };
+    let (was_begin, was_end) = (*holder.add(1), *holder.add(2));
+    *holder.add(1) = begin;
+    *holder.add(2) = end;
+    let r = call_original!(fighter, a1, a2, a3, a4, a5, a6, a7);
+    *holder.add(1) = was_begin;
+    *holder.add(2) = was_end;
+    SETTING_UP = core::ptr::null_mut();
+    let after = write_own(boma, split, entry);
+    log(format!("{name} p{entry} (colour {colour}): setup ran on its own table; at setup: {own}; after it: {after}"));
+    r
+}
+
+#[skyline::hook(offset = FIGHTER_ENTRY)]
+unsafe fn fighter_entry(fighter: *mut u8, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64) -> u64 {
+    let r = call_original!(fighter, a1, a2, a3, a4, a5, a6, a7);
+    let boma = *(fighter.add(0x20) as *const *mut BattleObjectModuleAccessor);
+    if let (false, Some((entry, _, colour))) = (boma.is_null(), who(fighter)) {
+        if let Some(split) = SPLIT_OF[entry] {
+            if !VERIFIED[entry] {
+                let what = write_own(boma, split, entry);
+                log(format!("{} p{entry} (colour {colour}) entering: {what}", splits()[split].name));
             }
         }
-        return r;
-    };
-    let entry = WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_ENTRY_ID);
-    let (Some((begin, end)), Some((holder, row))) = (own_table(boma), shared(split.kind)) else {
-        log(format!("{} p{entry} (colour {colour}): no own table copy or no shared table at setup; stats left as the host's", split.name));
-        let r = call_original!(fighter, a1, a2, a3, a4, a5, a6, a7);
-        SETTING_UP = core::ptr::null_mut();
-        return r;
-    };
-    let shared_begin = *holder.add(1);
-    let shared_end = *holder.add(2);
-    if (end as usize - begin as usize) != shared_end - shared_begin || row * ROW_SIZE >= end as usize - begin as usize {
-        log(format!("{} p{entry}: own copy {:#x} bytes, shared {:#x}, row {row}; stats left as the host's",
-                    split.name, end as usize - begin as usize, shared_end - shared_begin));
-        let r = call_original!(fighter, a1, a2, a3, a4, a5, a6, a7);
-        SETTING_UP = core::ptr::null_mut();
-        return r;
-    }
-    let written = write_row(begin.add(row * ROW_SIZE), split.fields);
-    *holder.add(1) = begin as usize;
-    *holder.add(2) = end as usize;
-    let r = call_original!(fighter, a1, a2, a3, a4, a5, a6, a7);
-    *holder.add(1) = shared_begin;
-    *holder.add(2) = shared_end;
-    SETTING_UP = core::ptr::null_mut();
-    match written {
-        Ok(n) => log(format!("{} p{entry} (colour {colour}): {n} field(s) written into its own row {row}; setup ran on its own table", split.name)),
-        Err(e) => log(format!("{} p{entry}: {e}; setup ran on its own table, part-written", split.name)),
     }
     r
+}
+
+/// The last resort, from src/params' script-param hooks: a split fighter whose own copy was not
+/// verified at setup or entry gets its values now, before the script reads them.
+pub unsafe fn ensure(boma: *mut BattleObjectModuleAccessor) {
+    if !ENABLED {
+        return;
+    }
+    let entry = WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_ENTRY_ID);
+    if !(0..8).contains(&entry) || VERIFIED[entry as usize] {
+        return;
+    }
+    let Some(split) = SPLIT_OF[entry as usize] else {
+        return;
+    };
+    if smash::app::utility::get_category(&mut *boma) != *BATTLE_OBJECT_CATEGORY_FIGHTER
+        || smash::app::utility::get_kind(&mut *boma) != splits()[split].kind
+    {
+        return;
+    }
+    let what = write_own(boma, split, entry as usize);
+    if VERIFIED[entry as usize] {
+        log(format!("{} p{entry} at its first script read: {what}", splits()[split].name));
+    }
 }
 
 /// Rat of Doom's own air-dodge values, for src/params' script-param hook: (key) -> value, for a
@@ -228,7 +386,7 @@ pub fn install() {
         }
         ENABLED = true;
     }
-    skyline::install_hook!(fighter_setup);
+    skyline::install_hooks!(fighter_setup, fighter_entry);
     let splits = splits();
     crate::telemetry::sink::diag(format!(
         "[rat] STATS in: {} ({} fields, {} air dodge), {} ({} fields)",

@@ -180,6 +180,7 @@ unsafe fn get_param_int_hook(
     object: u64,
     key: u64,
 ) -> i32 {
+    crate::stats::ensure(boma);
     if object == PARAM_MOTION && crate::charaslot::is_rat_costume(boma) {
         if let Some(value) = crate::stats::motion(key) {
             return value as i32;
@@ -254,6 +255,7 @@ unsafe fn get_param_float_hook(
     object: u64,
     key: u64,
 ) -> f32 {
+    crate::stats::ensure(boma);
     if object == PARAM_MOTION && crate::charaslot::is_rat_costume(boma) {
         if let Some(value) = crate::stats::motion(key) {
             return value;
