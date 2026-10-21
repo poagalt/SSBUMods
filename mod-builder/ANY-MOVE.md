@@ -1,0 +1,107 @@
+# Any move onto any character
+
+The request (2026-10-21): the builder should port **any** move onto any host, including every
+special and every move with its own effect. This file records what that takes, measured from the
+game's own data, and the order it is being built in. `mod-builder/app/needs.py` computes every
+number here; `work/builder/needs.json` is its cache.
+
+## What stands in the way, by count
+
+From the move index's 97 fighters:
+
+| Gap | Moves | What a port needs |
+|---|---|---|
+| Status machines (class 3) | 333 specials, 3 normals | the source's status code running on the host |
+| Articles | 335 (218 of them normals that otherwise port) | the projectile or object, cloned onto the host |
+| Status overrides | 552 normals | the source's override of a common status (aerials mostly) |
+| Mii sources | 3 fighters | normals are fixed sets; specials come in three variants each |
+
+Mii Gunner's forward air, the example in the request, is in the second row, not the first. Its
+recoil is `KineticModule::add_speed(-1.0, 0, 0)` on frame 10 of its own game script, which the
+porter already carries. What is lost is the bullet it fires on the same frame
+(`generate_article ... ATTACKAIRF_BULLET`): articles are stripped today.
+
+## The status machines, by tier
+
+`needs.analyse` reads each move's decompiled status code (`vendor/ssbu-status-all`), its status
+map (`work/rea/<f>-statusmap.txt`, `vendor/main/` first) and the constants 13.0.5 main registers
+(`work/emu/consts-1305.csv`), and sorts every class-3 move:
+
+| Tier | Moves | Meaning |
+|---|---|---|
+| self-contained | 171 | its own statuses only |
+| articles | 88 | also spawns objects |
+| fighter-system | 37 | calls its fighter's own code in main (`FighterSpecializer_<X>::`), a meter, ink |
+| grab | 33 | holds a victim, whose half is kind-keyed engine code (handbook/grabs-and-victims.md) |
+| unmapped | 7 | the status map has no functions for it (Olimar's Pikmin agents, Sora) |
+
+38 specials run **only common statuses** (Mario's up-B is `FIGHTER_STATUS_KIND_SPECIAL_HI` alone).
+They replace exactly the host's status for that slot and can never collide.
+
+## The approach: run the source's own code, do not transcribe it
+
+`PLAN.md` ("the hard class") is right that transcription cannot be automated. Its four reasons are
+branch selection, invisible lua-stack calls, same-frame overrides and the victim side. All four
+are properties of re-writing the code. Running the source fighter's own compiled functions has
+none of them: every branch, every lua-stack call and every override is the game's own.
+
+What does not carry over is whatever is numbered or laid out per fighter. Each item is a measured
+fact with its own answer:
+
+1. **The code module.** `lua2cpp_<fighter>.nro` is loaded only while that fighter is in the match.
+   smashline loads a donor's module for a cloned weapon through the game's dynamic module manager
+   (its `utils.rs`), and the generated plugin does the same (`app/templates/native.rs`). The +0x133
+   flag that caused the second-fight-load hang is zeroed at allocation.
+2. **The functions.** The status map gives every registered function's offset in the module, for
+   13.0.5. Each line becomes a smashline status script that calls the source's function there.
+3. **Lines the host has and the source does not.** Fox's `SPECIAL_HI` registers init, exec,
+   exec_stop and fix_camera; Mario's registers pre, main and end. Left alone, Fox's exec would run
+   inside Mario's move, so those lines become no-ops. A line the common module registers is refused
+   until it is wired.
+4. **Params.** The source's code reads `WorkModule::get_param_*` off the host's accessor, whose
+   table is the host's. A hook answers the source's values for the param objects its code names, on
+   this character only, as Rat of Doom's `src/params` answers Incineroar's.
+5. **Status numbering.** Every fighter numbers its own statuses from the same base, so Incineroar's
+   side-B statuses (0x1E1–0x1E5) are Fox's up-B and down-B (0x1E1–0x1E6). A status installed at its
+   number replaces the host's. `needs.collisions` refuses a port whose statuses land on anything the
+   character still uses. That allows 51% of the 14,877 (host, self-contained special) pairs today.
+   The rest need **remapping** (stage 3).
+6. **Instance work.** Each fighter's arrays end at its own `*_TERM` (common: int 0x100000BD, float
+   0x4C, flag 0x200000E0; Fox's floats run to 0x5E, Incineroar's ints to 0xC5). Above the common
+   range, two fighters give the same slot their own meanings (Fox's float 0x4C is his posture
+   log). Moves that use fighter instance work are refused until a shim exists (stage 2).
+7. **Scripts and status code talk through flags.** Mario's up-B game script tests
+   `FIGHTER_MARIO_STATUS_SPECIAL_HI_FLAG_CAPPY`, which Mario's status code sets. A normal port strips
+   the source's constants (nothing would set them); a native port keeps them.
+8. **Fallback.** If the source module has not loaded, each line runs the host's own function, so a
+   failure gives the host's move, not a broken one.
+
+## Stages
+
+Each stage is proven on hardware before the next widens the set.
+
+1. **Native, collision-free, self-contained** (built, experimental, untested on hardware). The
+   first test is "Native Test": Fox with Mario's Super Jump Punch run natively. It has one common
+   status, 12 params, and no instance work or articles.
+2. **Instance-work shim.** Route the source's fighter-specific instance-work ids to a per-object
+   side table, by hooking the WorkModule get/set family for this character. That frees the moves
+   refused only for instance work. The source's fighter-level callbacks (for example a flag reset on
+   landing) have to come along, and the status map does not list them yet.
+3. **Status-kind remapping.** Install source statuses at free numbers above the host's count
+   (smashline already raises `globalTable[0xC]` to the highest kind installed) and translate at the
+   boundaries: `change_status` requests, and `StatusModule::status_kind`/`prev_status_kind` while
+   a ported status runs. The open question is the status code's own inline reads of
+   `globalTable[STATUS_KIND]`, which no hook sees. Measure how often they occur before committing.
+4. **Articles.** `smashline::clone_weapon` from the donor, with article ids translated in
+   `ArticleModule` calls. Rat of Doom's article work applies (docs/the-article-path.md): audit each
+   weapon's vtable for donor-param reads (`tools/check-article-donor-params.sh`), attach with
+   `ArticleModule::have`, one new article per build. That covers 218 normals plus the articles tier.
+5. **Fighter systems and grabs.** Per fighter: specializer functions answered or emulated, meters
+   carried. Grabs need the victim's side (handbook/grabs-and-victims.md) and stay last.
+6. **Mii sources.** Allow their normals (fixed sets); specials by variant.
+
+## Version
+
+Status-map offsets and the module-manager offsets are 13.0.5's, like everything else in this
+project. A game update means regenerating the maps (`tools/rea-elf.py`) and the constants table,
+and smashline's own offsets moving with its runtime.
