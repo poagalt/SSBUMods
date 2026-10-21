@@ -28,6 +28,7 @@ import catalog  # noqa: E402
 import gamedb  # noqa: E402
 import generate  # noqa: E402
 import deploy  # noqa: E402
+import pose  # noqa: E402
 
 WEB = os.path.join(HERE, "web")
 CHARS = os.path.join(ROOT, "work", "builder", "characters")
@@ -314,6 +315,10 @@ class Handler(BaseHTTPRequestHandler):
             if m:
                 d = move_detail(m.group(1), m.group(2))
                 return self.send(200, d) if d else self.send(404, {"error": "no such move"})
+            m = re.match(r"^/api/pose/([a-z0-9_]+)/([a-z0-9_]+)$", path)
+            if m:
+                # One motion posed frame by frame, its hitboxes on their bones (pose.py).
+                return self.send(200, pose.move_pose(m.group(1), m.group(2)))
             m = re.match(r"^/api/jobs/([^/]+)$", path)
             if m:
                 job = JOBS.get(m.group(1))

@@ -756,13 +756,211 @@ async function loadDetail(f, slotId, el) {
       d.sounds.length ? h("p", { class: "muted", style: { fontSize: "12px" } }, "Sounds: ", d.sounds.map((e) => h("span", { class: "badge" }, e))) : null),
     h("div", { class: "panel" }, h("h3", {}, "Hitboxes"),
       d.hitboxes.length ? h("div", { class: "table-wrap", style: { maxHeight: "300px" } }, hitboxTable(d.hitboxes)) : h("p", { class: "muted" }, "No ATTACK calls in its game script."))));
+  if (d.motions.length) el.appendChild(posePlayer(f, slotId, d));
   if (d.source) el.appendChild(h("details", { class: "panel", style: { marginTop: "12px" } }, h("summary", {}, "Its game script, as the generator copies it"), h("pre", { class: "code" }, d.source)));
+}
+
+// ---- the move in motion: its own skeleton, its own animation, its boxes on their bones ----------
+const BOX_HUES = ["#ff3b4a", "#ff9f1c", "#ffd23f", "#3ccf8e", "#5aa9ff", "#b07cff", "#ff6fd8", "#3fe0d0"];
+const poseCache = {};
+async function getPose(f, kind) {
+  const key = f + "/" + kind;
+  poseCache[key] = poseCache[key] || await api("/api/pose/" + f + "/" + kind);
+  return poseCache[key];
+}
+function posePrefs(set) {
+  let p = { speed: 1, mirror: false, trail: false, ghost: false, bones: true };
+  try { p = Object.assign(p, JSON.parse(localStorage.getItem("fb-pose") || "{}")); } catch { /* private mode */ }
+  if (set) {
+    p = Object.assign(p, set);
+    try { localStorage.setItem("fb-pose", JSON.stringify(p)); } catch { /* private mode */ }
+  }
+  return p;
+}
+function posePlayer(f, slotId, d) {
+  const withBoxes = d.motions.filter((m) => d.hitboxes.some((b) => b.kind === m.kind));
+  const st = { kind: (withBoxes[0] || d.motions[0]).kind, f: 0, playing: false, data: null, ghost: null, last: 0, acc: 0, ...posePrefs() };
+  const stage = h("div", { class: "pose-stage", tabindex: "0", title: "← → step a frame · Space plays · Home/End jump" });
+  const strip = h("div", { class: "pose-strip" });
+  const label = h("span", { class: "mono", style: { minWidth: "190px" } });
+  const status = h("span", { class: "muted", style: { fontSize: "12px" } });
+  const slider = h("input", { type: "range", min: 0, max: 0, value: 0, style: { flex: "1" }, "aria-label": "frame",
+    oninput: (e) => { st.f = +e.target.value; stop(); paint(); } });
+  const playBtn = h("button", { class: "small primary", title: "Play / pause (Space)", onclick: () => toggle() }, "▶");
+  const step = (n) => { if (!st.data) return; stop(); st.f = (st.f + n + st.data.frames) % st.data.frames; paint(); };
+  const pref = (k, v) => { st[k] = v; posePrefs({ [k]: v }); paint(); };
+  const hostMove = moveOf(S.cur.host, slotId);
+  const controls = h("div", { class: "row", style: { flexWrap: "wrap", gap: "6px", marginTop: "8px" } },
+    h("button", { class: "small", title: "First frame (Home)", onclick: () => { stop(); st.f = 0; paint(); } }, "⏮"),
+    h("button", { class: "small", title: "Back a frame (←)", onclick: () => step(-1) }, "◀"),
+    playBtn,
+    h("button", { class: "small", title: "Forward a frame (→)", onclick: () => step(1) }, "▶|"),
+    slider, label);
+  const options = h("div", { class: "row", style: { flexWrap: "wrap", gap: "12px", marginTop: "6px", fontSize: "12px" } },
+    d.motions.length > 1 ? h("select", { title: "Which of the move's motions", onchange: (e) => { st.kind = e.target.value; st.f = 0; load(); } },
+      d.motions.map((m) => h("option", { value: m.kind, selected: m.kind === st.kind }, m.kind + (d.hitboxes.some((b) => b.kind === m.kind) ? "" : " (no boxes)")))) : null,
+    h("select", { title: "Playback speed (the game runs at 60 frames a second)", onchange: (e) => pref("speed", +e.target.value) },
+      [[0.1, "0.1×"], [0.25, "¼×"], [0.5, "½×"], [1, "1×"]].map(([v, l]) => h("option", { value: v, selected: st.speed === v }, l))),
+    h("label", { class: "row", title: "Face left" }, h("input", { type: "checkbox", checked: st.mirror, onchange: (e) => pref("mirror", e.target.checked) }), "mirror"),
+    h("label", { class: "row", title: "The boxes of the three frames before, faintly: the sweep of the move" }, h("input", { type: "checkbox", checked: st.trail, onchange: (e) => pref("trail", e.target.checked) }), "trail"),
+    h("label", { class: "row", title: "Draw the skeleton" }, h("input", { type: "checkbox", checked: st.bones, onchange: (e) => pref("bones", e.target.checked) }), "skeleton"),
+    hostMove && f !== S.cur.host ? h("label", { class: "row", title: "Your host's own " + S.slotById[slotId].label + ", in grey, frame for frame: compare reach and timing" },
+      h("input", { type: "checkbox", checked: st.ghost, onchange: (e) => { pref("ghost", e.target.checked); if (e.target.checked) loadGhost(); } }), "ghost of " + fname(S.cur.host) + "'s") : null,
+    status);
+  const wrap = h("div", { class: "panel pose-panel", style: { marginTop: "12px" } },
+    h("h3", {}, "In motion", h("span", { class: "faint", style: { fontWeight: "400", fontSize: "12px", marginLeft: "8px" } },
+      fname(f) + "'s own skeleton and animation, side view; boxes on the bones they ride")),
+    stage, strip, controls, options);
+  stage.addEventListener("keydown", (e) => {
+    const k = { ArrowLeft: () => step(-1), ArrowRight: () => step(1), " ": () => toggle(), Home: () => { stop(); st.f = 0; paint(); },
+      End: () => { stop(); st.f = st.data.frames - 1; paint(); } }[e.key];
+    if (k && st.data) { e.preventDefault(); e.stopPropagation(); k(); }
+  });
+  function stop() { st.playing = false; playBtn.textContent = "▶"; }
+  function toggle() {
+    if (!st.data) return;
+    st.playing = !st.playing;
+    playBtn.textContent = st.playing ? "⏸" : "▶";
+    st.last = 0; st.acc = 0;
+    if (st.playing) requestAnimationFrame(tick);
+  }
+  function tick(t) {
+    if (!wrap.isConnected || !st.playing) { st.playing = false; return; }
+    if (st.last) st.acc += (t - st.last) / 1000 * 60 * st.speed;
+    st.last = t;
+    let moved = false;
+    while (st.acc >= 1) { st.acc -= 1; st.f = (st.f + 1) % st.data.frames; moved = true; }
+    if (moved) paint();
+    requestAnimationFrame(tick);
+  }
+  async function load() {
+    stage.innerHTML = "";
+    stage.appendChild(h("div", { class: "muted", style: { padding: "20px" } }, h("span", { class: "spinner" }), " posing ", fname(f), "…"));
+    try { st.data = await getPose(f, st.kind); } catch (e) { st.data = { error: e.message }; }
+    if (st.data.error) { stage.innerHTML = ""; stage.appendChild(h("div", { class: "msg warn" }, st.data.error)); st.data = null; return; }
+    slider.max = st.data.frames - 1;
+    st.f = Math.min(st.f, st.data.frames - 1);
+    if (st.ghost) await loadGhost(); else paint();
+  }
+  async function loadGhost() {
+    st.ghostData = null;
+    for (const k of (hostMove || {}).motions || []) {
+      try {
+        const g = await getPose(S.cur.host, k);
+        if (!g.error && g.boxes.length) { st.ghostData = g; break; }
+      } catch { /* the next motion */ }
+    }
+    paint();
+  }
+  function xluAt(fr) {
+    const m = d.motions.find((x) => x.kind === st.kind);
+    return !!(m && m.xlu && m.xlu[0] != null && m.xlu[1] > m.xlu[0] && fr >= m.xlu[0] && fr < m.xlu[1]);
+  }
+  function paint() {
+    const P = st.data;
+    if (!P) return;
+    slider.value = st.f;
+    const ghost = st.ghost && st.ghostData ? st.ghostData : null;
+    let [x0, y0, x1, y1] = P.bounds;
+    if (ghost) { x0 = Math.min(x0, ghost.bounds[0]); y0 = Math.min(y0, ghost.bounds[1]); x1 = Math.max(x1, ghost.bounds[2]); y1 = Math.max(y1, ghost.bounds[3]); }
+    y0 = Math.min(y0, 0);
+    const pad = 2;
+    const vb = [x0 - pad, -(y1 + pad), (x1 - x0) + 2 * pad, (y1 - y0) + 2 * pad];
+    const svg = s("svg", { viewBox: vb.join(" "), class: "pose-svg", role: "img", "aria-label": fname(f) + " " + st.kind + " frame " + st.f });
+    const g = s("g", { transform: st.mirror ? `translate(${2 * (vb[0] + vb[2] / 2)} 0) scale(-1 1)` : null });
+    // The ground, and a 5-unit scale bar so sizes read as game units.
+    svg.appendChild(s("line", { x1: vb[0], x2: vb[0] + vb[2], y1: 0, y2: 0, stroke: "var(--line2)", "stroke-width": 0.15 }));
+    svg.appendChild(s("line", { x1: vb[0] + 1, x2: vb[0] + 6, y1: vb[1] + 1, y2: vb[1] + 1, stroke: "var(--faint)", "stroke-width": 0.2 }));
+    svg.appendChild(s("text", { x: vb[0] + 1, y: vb[1] + 2.4, fill: "var(--faint)", "font-size": 1.1 }, "5 units"));
+    const drawBody = (Q, fr, cls) => {
+      const pts = Q.pos[Math.min(fr, Q.frames - 1)];
+      if (!st.bones && cls !== "ghost") return;
+      for (let i = 0; i < Q.bones.length; i++) {
+        const par = Q.bones[i][1];
+        if (par == null) continue;
+        g.appendChild(s("line", { x1: pts[par][0], y1: -pts[par][1], x2: pts[i][0], y2: -pts[i][1], class: "pose-bone " + cls }));
+      }
+      if (cls !== "ghost") for (const pt of pts) g.appendChild(s("circle", { cx: pt[0], cy: -pt[1], r: 0.28, class: "pose-joint " + cls }));
+    };
+    const drawBoxes = (Q, fr, cls, alpha) => {
+      for (const on of Q.live[Math.min(fr, Q.frames - 1)] || []) {
+        const b = Q.boxes[on[0]];
+        const hue = cls === "ghost" ? "var(--faint)" : BOX_HUES[(parseInt(b.id, 10) || 0) % BOX_HUES.length];
+        const tip = `id ${b.id} · ${fmt(b.damage, 1)}% · angle ${b.angle} · BKB ${b.bkb} · KBG ${b.kbg} · size ${b.r} · on ${b.bone}${b.cond ? " · conditional" : ""}`;
+        const el = on.length > 3
+          // A capsule is one round-capped stroke as wide as the box; inline, so the class's hairline cannot thin it.
+          ? s("line", { x1: on[1], y1: -on[2], x2: on[3], y2: -on[4], stroke: hue, style: "stroke-width:" + 2 * b.r, "stroke-linecap": "round", opacity: alpha, class: "pose-box capsule " + cls }, s("title", {}, tip))
+          : s("circle", { cx: on[1], cy: -on[2], r: b.r, fill: hue, stroke: hue, opacity: alpha, class: "pose-box " + cls + (b.cond ? " cond" : "") }, s("title", {}, tip));
+        g.appendChild(el);
+        const a = parseFloat(b.angle);
+        if (cls === "" && alpha > 0.3 && a >= 0 && a <= 360) {
+          const r = a * Math.PI / 180;
+          g.appendChild(s("line", { x1: on[1], y1: -on[2], x2: on[1] + Math.cos(r) * b.r * 0.9, y2: -on[2] - Math.sin(r) * b.r * 0.9, class: "pose-angle" }));
+        }
+      }
+    };
+    if (ghost) { drawBody(ghost, st.f, "ghost"); drawBoxes(ghost, st.f, "ghost", 0.35); }
+    drawBody(P, st.f, xluAt(st.f) ? "xlu" : "");
+    if (st.trail) for (let k = 3; k >= 1; k--) if (st.f - k >= 0) drawBoxes(P, st.f - k, "trail", 0.1 + 0.05 * (3 - k));
+    drawBoxes(P, st.f, "", 0.5);
+    svg.appendChild(g);
+    stage.innerHTML = "";
+    stage.appendChild(svg);
+    const live = P.live[st.f] || [];
+    label.textContent = `frame ${st.f} / ${P.frames - 1} · game frame ${st.f + 1}`;
+    const dmg = live.length ? Math.max(...live.map((on) => P.boxes[on[0]].damage || 0)) : 0;
+    status.textContent = (live.length ? `${live.length} box(es) out, up to ${fmt(dmg, 1)}%` : "no boxes out") + (xluAt(st.f) ? " · intangible" : "")
+      + (P.missing_bones.length ? " · not on the skeleton: " + P.missing_bones.join(", ") : "") + (P.rate.length ? " · FT_MOTION_RATE in the script: timing differs in game" : "")
+      + (ghost ? " · grey: " + fname(S.cur.host) + "'s " + ghost.kind : "");
+    paintStrip();
+    // The Hitboxes table above lights the rows whose boxes are out on this frame.
+    const out = new Set(live.map((on) => st.kind + "|" + P.boxes[on[0]].frame + "|" + P.boxes[on[0]].id));
+    const holder = wrap.parentElement;
+    if (holder) for (const tr of holder.querySelectorAll("tr[data-box]")) tr.classList.toggle("live", out.has(tr.dataset.box));
+  }
+  function paintStrip() {
+    const P = st.data;
+    const W = 1000, H = 12, w = W / P.frames;
+    const svg = s("svg", { viewBox: `0 0 ${W} ${H}`, preserveAspectRatio: "none", class: "pose-strip-svg" });
+    for (let fr = 0; fr < P.frames; fr++) {
+      const on = (P.live[fr] || []).length;
+      const fill = on ? "var(--bad)" : xluAt(fr) ? "var(--info)" : "var(--bg2)";
+      svg.appendChild(s("rect", { x: fr * w, y: 0, width: Math.max(w - 0.6, 0.6), height: H, fill, opacity: on ? 0.85 : 1 }));
+    }
+    svg.appendChild(s("rect", { x: st.f * w, y: 0, width: Math.max(w, 2), height: H, fill: "var(--accent)" }));
+    strip.innerHTML = "";
+    strip.appendChild(svg);
+  }
+  S.posePlayer = {
+    seek: async (kind, fr) => {
+      stop();
+      if (kind !== st.kind && d.motions.some((m) => m.kind === kind)) {
+        st.kind = kind;
+        const sel = options.querySelector("select");
+        if (sel && d.motions.length > 1) sel.value = kind;
+        await load();
+      }
+      if (!st.data) return;
+      st.f = Math.max(0, Math.min(st.data.frames - 1, Math.round(fr)));
+      paint();
+      stage.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    },
+  };
+  strip.addEventListener("click", (e) => {
+    if (!st.data) return;
+    const r = strip.getBoundingClientRect();
+    st.f = Math.max(0, Math.min(st.data.frames - 1, Math.floor((e.clientX - r.left) / r.width * st.data.frames)));
+    stop(); paint();
+  });
+  load();
+  return wrap;
 }
 function hitboxTable(boxes) {
   const t = h("table", { class: "data" });
   t.appendChild(h("thead", {}, h("tr", {}, ["Frames", "ID", "Bone", "Dmg", "Angle", "BKB", "KBG", "Size", "Motion"].map((x) => h("th", {}, x)))));
   const tb = h("tbody");
-  for (const b of boxes) tb.appendChild(h("tr", {},
+  for (const b of boxes) tb.appendChild(h("tr", { "data-box": b.kind + "|" + b.frame + "|" + b.id, style: { cursor: "pointer" }, title: "Show this box in motion",
+    onclick: () => { if (S.posePlayer) S.posePlayer.seek(b.kind, b.frame); } },
     h("td", { class: "num" }, fmt(b.frame) + (b.until ? "–" + fmt(b.until) : "+")), h("td", { class: "num" }, b.id), h("td", {}, b.bone),
     h("td", { class: "num" }, b.damage), h("td", { class: "num" }, b.angle), h("td", { class: "num" }, b.bkb), h("td", { class: "num" }, b.kbg),
     h("td", { class: "num" }, b.size), h("td", { class: "faint" }, b.kind)));
