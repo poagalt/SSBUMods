@@ -63,6 +63,21 @@ extern "C" fn sli_callback(hash: u64, data: *mut u8, length: usize, out_size: &m
     }
 }
 
+/// The table as the chain served it, to the card next to the telemetry log. A probe for reading
+/// the real layout offline; remove it once the table is understood.
+fn dump(bytes: &[u8]) {
+    let prefix = crate::telemetry::sink::prefix();
+    if prefix.is_empty() {
+        say("no card prefix yet; table not saved".into());
+        return;
+    }
+    let path = format!("{prefix}rat-soundlabelinfo.sli");
+    match std::fs::write(&path, bytes) {
+        Ok(()) => say(format!("saved the table as loaded to {path}")),
+        Err(e) => say(format!("could not save the table to {path}: {e}")),
+    }
+}
+
 fn say(line: String) {
     crate::telemetry::sink::diag(format!("[rat] NARRATION sli: {line}"));
 }
@@ -98,8 +113,23 @@ unsafe fn patch(hash: u64, data: *mut u8, length: usize) -> Option<usize> {
             (read_u64(buf, at), read_u32(buf, at + 8), read_u32(buf, at + 12))
         })
         .collect();
-    if entries.windows(2).any(|w| w[0].0 >= w[1].0) || entries.iter().any(|e| e.0 & !HASH_MASK != 0) {
-        say("the table is not sorted 40-bit labels, so the game's binary search is not what was read; left as loaded".into());
+    // THE FIRST BUILD REFUSED THE REAL TABLE HERE: it demanded strictly increasing labels and got
+    // something else, which it did not say. The game's search only needs them non-decreasing (a
+    // repeated label is found either way), so repeats are allowed now. Every count is logged, and
+    // the table as loaded is written to the card for reading offline: the arc server that would
+    // pull it was not answering on 10-20.
+    let descents: Vec<usize> = (1..count).filter(|&i| entries[i - 1].0 > entries[i].0).collect();
+    let repeats = (1..count).filter(|&i| entries[i - 1].0 == entries[i].0).count();
+    let wide = entries.iter().filter(|e| e.0 & !HASH_MASK != 0).count();
+    say(format!(
+        "{count} entries ({loaded:#x} bytes): {} out of order, {repeats} repeated, {wide} wider than 40 bits; first {:x?}; first out of order {:x?}",
+        descents.len(),
+        &entries[..count.min(3)],
+        descents.first().map(|&i| (i, entries[i - 1], entries[i]))
+    ));
+    dump(&buf[..loaded]);
+    if !descents.is_empty() || wide != 0 {
+        say("the labels are not in the order the game's binary search needs, so this is not the table it reads; left as loaded".into());
         return None;
     }
     let Some(&(_, bank, tone)) = entries.iter().find(|e| e.0 == TEMPLATE_LABEL) else {
