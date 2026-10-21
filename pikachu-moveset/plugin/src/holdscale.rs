@@ -73,6 +73,14 @@ unsafe fn setup_read(ctx: &mut skyline::hooks::InlineCtx) {
 }
 
 pub fn install() {
+    // THE FIGHTER COMES FROM crate::stats's setup hook, so without it this would install, run at
+    // every setup and never apply (review, 2026-10-21). lib.rs installs stats first.
+    if !crate::stats::installed() {
+        crate::telemetry::sink::diag(
+            "[rat] HOLDSCALE NOT INSTALLED: crate::stats is not installed, and its setup hook is where the fighter comes from".into(),
+        );
+        return;
+    }
     let first = SMASHES[0].2;
     if SMASHES.iter().any(|s| s.2 != first) {
         crate::telemetry::sink::diag(format!(

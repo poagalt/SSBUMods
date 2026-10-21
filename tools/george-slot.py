@@ -127,6 +127,52 @@ def md5(path):
     return hashlib.md5(open(path, "rb").read()).hexdigest()
 
 
+def signature(path):
+    """size:sha1 of a local file, the form tools/deploy.sh's manifests use."""
+    return "%d:%s" % (os.path.getsize(path), hashlib.sha1(open(path, "rb").read()).hexdigest())
+
+
+def manifest_path():
+    """One manifest per console, as tools/deploy.sh keeps (a shared one left console #2 a month
+    stale): what was VERIFIED on that card, by local signature."""
+    host = open(os.path.join(ROOT, ".console-host.local")).read().strip()
+    return os.path.join(WORK, ".card-manifest-%s" % host.replace(":", "_"))
+
+
+def load_manifest():
+    out = {}
+    try:
+        for line in open(manifest_path(), encoding="utf-8"):
+            sig, _, rel = line.rstrip("\n").partition("\t")
+            if rel:
+                out[rel] = sig
+    except OSError:
+        pass
+    return out
+
+
+def save_manifest(entries):
+    with open(manifest_path(), "w", encoding="utf-8", newline="\n") as fh:
+        for rel in sorted(entries):
+            fh.write("%s\t%s\n" % (entries[rel], rel))
+
+
+def send_plugin(curl, url):
+    """libgeorge_moveset.nro onto the card, verified by md5 read back. Returns True if it was sent."""
+    tmp = os.path.join(tempfile.mkdtemp(), "nro")
+    curl([url(PLUGINS + "/libgeorge_moveset.nro"), "-o", tmp])
+    if os.path.isfile(tmp) and md5(tmp) == md5(NRO):
+        print("  libgeorge_moveset.nro on the card is the build (md5 %s)" % md5(NRO)[:8])
+        return False
+    r = curl(["-T", NRO, url(PLUGINS + "/libgeorge_moveset.nro")])
+    back = os.path.join(tempfile.mkdtemp(), "nro")
+    curl([url(PLUGINS + "/libgeorge_moveset.nro"), "-o", back])
+    if r.returncode != 0 or not os.path.isfile(back) or md5(back) != md5(NRO):
+        die("libgeorge_moveset.nro did not arrive intact")
+    print("  libgeorge_moveset.nro uploaded and verified, md5 %s" % md5(NRO)[:8])
+    return True
+
+
 def pull():
     curl, url = ftp()
     files = listing(curl, url, ORIGINAL)
@@ -165,7 +211,34 @@ def motion_list_bin(yml, out):
                 die("could not write %s from %s" % (out, yml))
 
 
+def costume_lists():
+    """George's costumes, from the two places that name them, which must agree (review, 2026-10-21).
+    charaslot/mod.rs drives his row, his stats and config.json; his own plugin's lib.rs (written by
+    tools/george/costumes.patch) gates his moveset. Moving one without the other leaves George's row
+    playing vanilla Diddy Kong."""
+    import re
+    lists = {}
+    for name, path, pat in (
+        ("charaslot/mod.rs", os.path.join(ROOT, "pikachu-moveset", "plugin", "src", "charaslot", "mod.rs"),
+         r"pub const GEORGE_COSTUMES: &\[usize\] = &\[([0-9, ]+)\];"),
+        ("costumes.patch", os.path.join(ROOT, "tools", "george", "costumes.patch"),
+         r"pub const GEORGE_COSTUMES: \[usize; \d+\] = \[([0-9, ]+)\];"),
+        ("work/george/src lib.rs", os.path.join(WORK, "src", "src", "lib.rs"),
+         r"pub const GEORGE_COSTUMES: \[usize; \d+\] = \[([0-9, ]+)\];"),
+    ):
+        if not os.path.isfile(path):
+            continue
+        m = re.search(pat, open(path, encoding="utf-8").read())
+        if not m:
+            die("no GEORGE_COSTUMES list in %s" % name)
+        lists[name] = [int(x) for x in m.group(1).split(",") if x.strip()]
+    if len(set(map(tuple, lists.values()))) > 1:
+        die("George's costume lists disagree: %s" % "; ".join("%s %s" % kv for kv in lists.items()))
+    return lists
+
+
 def assemble():
+    costume_lists()
     for rel in KEEP:
         if not os.path.isfile(os.path.join(CARD, rel)):
             die("work/george/card/%s is missing -- run `pull` first" % rel)
@@ -275,19 +348,27 @@ def deploy(go):
     if bad:
         die("%d file(s) wrong on the card after upload, e.g. %s" % (len(bad), bad[:3]))
     print("  uploaded and verified %d file(s) to %s" % (len(local), TARGET))
+    save_manifest({rel: signature(os.path.join(SHIP, rel)) for rel in local})
+    # THE ORIGINAL PLUGIN MUST BE GONE, not merely asked to go (review, 2026-10-21): it is the
+    # ungated one, so left beside the new plugin it puts George's moveset on every Diddy again.
     mkdirs(PLUGIN_PARKED)
-    curl([url("/"), "-Q", "RNFR " + PLUGINS + "/plugin.nro", "-Q", "RNTO " + PLUGIN_PARKED + "/plugin.nro", "-o", os.devnull])
-    r = curl(["-T", NRO, url(PLUGINS + "/libgeorge_moveset.nro")])
-    tmp = os.path.join(tempfile.mkdtemp(), "nro")
-    curl([url(PLUGINS + "/libgeorge_moveset.nro"), "-o", tmp])
-    if r.returncode != 0 or not os.path.isfile(tmp) or md5(tmp) != md5(NRO):
-        die("libgeorge_moveset.nro did not arrive intact")
-    print("  libgeorge_moveset.nro on the card, md5 %s; the original plugin.nro is in %s" % (md5(NRO)[:8], PLUGIN_PARKED))
+    plugins = [rel for _s, rel in listing(curl, url, PLUGINS)]
+    if "plugin.nro" in plugins:
+        r = curl([url("/"), "-Q", "RNFR " + PLUGINS + "/plugin.nro", "-Q", "RNTO " + PLUGIN_PARKED + "/plugin.nro", "-o", os.devnull])
+        if r.returncode != 0 or "plugin.nro" in [rel for _s, rel in listing(curl, url, PLUGINS)]:
+            die("could not move the original plugin.nro aside (curl rc %d); George's files are up, "
+                "his plugin is not -- move %s/plugin.nro by hand, then run `update --go`" % (r.returncode, PLUGINS))
+    send_plugin(curl, url)
+    print("  the original plugin.nro is in %s" % PLUGIN_PARKED)
 
 
 def update(go):
-    """An installed George, brought up to work/george/ship: every file the card lacks or holds at a
-    different size, and config.json always (an edit to it can keep its size)."""
+    """An installed George, brought up to work/george/ship and the rebuilt plugin.
+
+    WHAT IS SENT (review, 2026-10-21): every file the card lacks or holds at a different size, every
+    file whose local size:sha1 differs from what this console's manifest says was verified there --
+    a same-size change (a motion list's cancel frames, a re-encoded texture) used to be skipped --
+    config.json always, and libgeorge_moveset.nro whenever the card's copy is not the build."""
     if not os.path.isfile(os.path.join(SHIP, "config.json")):
         die("no work/george/ship/config.json -- run `assemble` first")
     curl, url = ftp()
@@ -298,8 +379,14 @@ def update(go):
     for base, _dirs, names in os.walk(SHIP):
         for f in names:
             local.append(os.path.relpath(os.path.join(base, f), SHIP).replace(os.sep, "/"))
+    verified = load_manifest()
+    sigs = {rel: signature(os.path.join(SHIP, rel)) for rel in local}
     send = sorted(rel for rel in local
-                  if rel == "config.json" or card.get(rel) != os.path.getsize(os.path.join(SHIP, rel)))
+                  if rel == "config.json"
+                  or card.get(rel) != os.path.getsize(os.path.join(SHIP, rel))
+                  or verified.get(rel) != sigs[rel])
+    if not verified:
+        print("  no manifest for this console yet (%s): every file is sent once" % os.path.basename(manifest_path()))
     stale = sorted(rel for rel in card if rel not in local)
     print("  %d of %d file(s) to upload: %s" % (len(send), len(local), ", ".join(send[:6]) + (" ..." if len(send) > 6 else "")))
     for rel in stale:
@@ -326,11 +413,21 @@ def update(go):
     curl([url(TARGET + "/config.json"), "-o", tmp])
     if md5(tmp) != md5(os.path.join(SHIP, "config.json")):
         die("config.json on the card does not match the build")
+    save_manifest(sigs)
     print("  uploaded and verified %d file(s); config.json md5 %s" % (len(send), md5(tmp)[:8]))
+    if os.path.isfile(NRO):
+        send_plugin(curl, url)
+    else:
+        print("  no rebuilt plugin at %s; the card's libgeorge_moveset.nro is left as it is" % NRO)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2 or sys.argv[1] not in ("pull", "assemble", "deploy", "update"):
-        die("usage: george-slot.py pull | assemble | deploy [--go] | update [--go]")
+    if len(sys.argv) < 2 or sys.argv[1] not in ("pull", "assemble", "deploy", "update", "check"):
+        die("usage: george-slot.py pull | assemble | deploy [--go] | update [--go] | check")
     go = "--go" in sys.argv
-    {"pull": pull, "assemble": assemble, "deploy": lambda: deploy(go), "update": lambda: update(go)}[sys.argv[1]]()
+
+    def check():
+        lists = costume_lists()
+        print("  ok  George's costume lists agree (%s): %s" % (", ".join(lists), next(iter(lists.values()), [])))
+    {"pull": pull, "assemble": assemble, "deploy": lambda: deploy(go), "update": lambda: update(go),
+     "check": check}[sys.argv[1]]()

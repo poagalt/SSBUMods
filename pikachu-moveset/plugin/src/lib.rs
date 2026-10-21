@@ -95,12 +95,12 @@ pub fn main() {
     // Also no bisect group: its two hooks run both Revenge's (SPECIALS) and the armor cue's (CUES)
     // native slot code.
     specializer::install();
-    // The smash-charge scale from the smashes' donors (one inline hook on the fighter-setup read;
-    // see holdscale.rs). Outside the bisect groups like the two above: a value, not a feature.
-    holdscale::install();
     // Each added row's own fighter_param values, written into that fighter's own copy of the
-    // table (stats/mod.rs). Outside the bisect groups for the same reason: values, not a feature.
+    // table (stats/mod.rs). Outside the bisect groups: values, not a feature.
     stats::install();
+    // The smash-charge scale from the smashes' donors (one inline hook on the fighter-setup read;
+    // see holdscale.rs). AFTER stats, whose setup hook tells it which fighter is being set up.
+    holdscale::install();
     if WEAPONS {
         sword::install();
         articles::install();

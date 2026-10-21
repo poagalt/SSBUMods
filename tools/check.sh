@@ -987,6 +987,15 @@ done
 return $rc
 }
 
+gate_def gate_4u "4u. George's costume lists agree (his row, his stats, his plugin)"
+gate_4u() {
+[ -f "$ROOT/tools/george-slot.py" ] || return 0
+local PY_BIN=""
+for c in py python3 python; do command -v "$c" >/dev/null 2>&1 && { PY_BIN="$c"; break; }; done
+[ -n "$PY_BIN" ] || { echo "  !! no python on PATH -- George's costume lists are unchecked"; return 1; }
+"$PY_BIN" -I "$ROOT/tools/george-slot.py" check
+}
+
 gate_def gate_4t "4t. no added colour depends on a patch file it does not physically hold"
 gate_4t() {
 # A shared .yml/.motdiff/.prcx/.xmsbt is a name only: ARCropolis patches from real files. George's

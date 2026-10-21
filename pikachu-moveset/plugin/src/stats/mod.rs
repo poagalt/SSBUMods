@@ -75,11 +75,13 @@ struct Split {
     fields: &'static [(u64, V, &'static str)],
 }
 
-fn splits() -> Vec<Split> {
-    vec![
-        Split { name: "Rat of Doom", kind: *FIGHTER_KIND_PIKACHU, costumes: crate::charaslot::RAT_COSTUMES, fields: RAT_FIELDS },
-        Split { name: "George", kind: *FIGHTER_KIND_DIDDY, costumes: crate::charaslot::GEORGE_COSTUMES, fields: GEORGE_FIELDS },
-    ]
+/// The splits, built once by `install`: the kinds are lazy statics, so this cannot be a const, and
+/// it is read on the param-read hot path, where a fresh Vec per call was an allocation per read
+/// (review, 2026-10-21). Empty until install, which is also when every hook goes in.
+static mut SPLITS: Vec<Split> = Vec::new();
+
+fn splits() -> &'static [Split] {
+    unsafe { &*core::ptr::addr_of!(SPLITS) }
 }
 
 #[repr(C)]
@@ -96,6 +98,9 @@ struct OwnTable {
 }
 
 static mut ENABLED: bool = false;
+/// Whether any fighter set up since boot is a split. Checked before anything else on the param-read
+/// path, so a match with no Rat of Doom or George pays one load per read and nothing more.
+static mut ANY_SPLIT: bool = false;
 /// The boma whose setup is running, and (kind, colour) from its FighterManager entry, for
 /// src/holdscale.rs: during setup the WorkModule and get_kind do not know either yet.
 pub static mut SETTING_UP: *mut BattleObjectModuleAccessor = core::ptr::null_mut();
@@ -242,26 +247,32 @@ fn accessor_for(value: V) -> usize {
 }
 
 /// Writes the split's values into one row, at the addresses the game's own lookup gives.
+///
+/// ALL OR NOTHING (review, 2026-10-21). Every field is looked up and checked first; only then is
+/// anything written. Writing as it went left a half-written row in a live copy when a later field
+/// failed, with no jump speeds derived again, and every recheck repeated the same partial write.
 unsafe fn write_row(row: *mut u8, fields: &[(u64, V, &str)]) -> Result<usize, String> {
-    let mut n = 0;
+    let mut at_of = Vec::with_capacity(fields.len());
     for &(hash, value, name) in fields {
         let Some((at, accessor)) = field_entry(row, hash) else {
-            return Err(format!("{name} is not in the row"));
+            return Err(format!("{name} is not in the row; nothing written"));
         };
         // A WRITE IS ONLY AS WIDE AS THE FIELD THE GAME SAYS IT IS. See tools/gen-stats.py's
         // enum_value: an 8-byte write into a 4-byte enum crashed the game on an aerial jump.
         if accessor != accessor_for(value) {
-            return Err(format!("{name} is stored as accessor {accessor:#x}, not the {:#x} its value needs; nothing written for it",
+            return Err(format!("{name} is stored as accessor {accessor:#x}, not the {:#x} its value needs; nothing written",
                                accessor_for(value)));
         }
+        at_of.push(at);
+    }
+    for (&at, &(_, value, _)) in at_of.iter().zip(fields) {
         match value {
             V::F(v) => *(at as *mut f32) = v,
             V::I(v) | V::E(v) => *(at as *mut i32) = v,
             V::B(v) => *at = v as u8,
         }
-        n += 1;
     }
-    Ok(n)
+    Ok(at_of.len())
 }
 
 /// Whether a row already holds the split's values.
@@ -357,7 +368,13 @@ unsafe fn write_own(boma: *mut BattleObjectModuleAccessor, split: usize, entry: 
             }
             "own copy written, jump speeds derived again"
         }
-        Err(_) => "own copy not writable",
+        Err(e) => {
+            if UNRECOGNISED[entry] < 3 {
+                UNRECOGNISED[entry] += 1;
+                log(format!("{} p{entry}: own copy not written: {e}", s.name));
+            }
+            "own copy not writable"
+        }
     }
 }
 
@@ -376,6 +393,9 @@ unsafe fn fighter_setup(fighter: *mut u8, a1: u64, a2: u64, a3: u64, a4: u64, a5
     SETTING_UP = boma;
     SETTING_UP_WHO = (kind, colour);
     SPLIT_OF[entry] = split_index(kind, colour);
+    if SPLIT_OF[entry].is_some() {
+        ANY_SPLIT = true;
+    }
     VERIFIED[entry] = false;
     READS[entry] = 0;
     LOST[entry] = 0;
@@ -431,7 +451,7 @@ unsafe fn fighter_entry(fighter: *mut u8, a1: u64, a2: u64, a3: u64, a4: u64, a5
 
 /// The split this boma is, if any: (split, entry).
 unsafe fn split_fighter(boma: *mut BattleObjectModuleAccessor) -> Option<(usize, usize)> {
-    if !ENABLED || boma.is_null() || smash::app::utility::get_category(&mut *boma) != *BATTLE_OBJECT_CATEGORY_FIGHTER {
+    if !ANY_SPLIT || boma.is_null() || smash::app::utility::get_category(&mut *boma) != *BATTLE_OBJECT_CATEGORY_FIGHTER {
         return None;
     }
     let entry = WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_ENTRY_ID);
@@ -512,6 +532,12 @@ pub fn motion(key: u64) -> Option<f32> {
     })
 }
 
+/// Whether the split is installed: src/holdscale.rs takes its fighter from this module's setup hook,
+/// so without it the hold scale has nothing to apply to.
+pub fn installed() -> bool {
+    unsafe { ENABLED }
+}
+
 pub fn install() {
     unsafe {
         let base = text();
@@ -526,6 +552,10 @@ pub fn install() {
             crate::telemetry::sink::diag(format!("[rat] STATS NOT INSTALLED -- {}; every fighter keeps its host's stats", differs.join("; ")));
             return;
         }
+        SPLITS = vec![
+            Split { name: "Rat of Doom", kind: *FIGHTER_KIND_PIKACHU, costumes: crate::charaslot::RAT_COSTUMES, fields: RAT_FIELDS },
+            Split { name: "George", kind: *FIGHTER_KIND_DIDDY, costumes: crate::charaslot::GEORGE_COSTUMES, fields: GEORGE_FIELDS },
+        ];
         ENABLED = true;
     }
     skyline::install_hooks!(fighter_setup, fighter_entry);

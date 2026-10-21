@@ -143,6 +143,20 @@ DIR_C00 = re.compile(r"/c00/")
 SFX_C00 = re.compile(r"_c00(\.[A-Za-z0-9]+)$")
 
 
+# A PATH IS THE HOST'S BY A WHOLE NAME, NOT A SUBSTRING (review, 2026-10-21). The main bucket's
+# sound-bank prefixes are every fighter's, and `FIGHTER in p` let a host whose name is inside
+# another's take that fighter's banks: `--fighter mario` declared se_mariod_c120, and likewise
+# samus/samusd, pit/pitb, link/younglink/toonlink, koopa/koopajr. The host is a whole path element
+# (`fighter/mario/`, `effect/fighter/mario/`) or its banks' `se_mario_` / `vc_mario_` prefix (the
+# trailing underscore keeps `vc_mariod_` out and `vc_mario_cheer_` in); Kirby's
+# copy paths pass on `/kirby/` and their buckets name the host exactly.
+OWN = re.compile(r"(^|/)%s(/|$)|(^|/)(se|vc)_%s_" % (re.escape(FIGHTER), re.escape(FIGHTER)))
+
+
+def belongs(p):
+    return "/kirby/" in p or OWN.search(p) is not None
+
+
 def to_slot(p):
     if DIR_C00.search(p):
         return DIR_C00.sub("/%s/" % rat, p, count=1)
@@ -162,14 +176,14 @@ def bucket_of(p):
 need = {name: {} for name, _ in BUCKETS}
 unbucketed = []
 for p in arc:
-    if FIGHTER not in p and "/kirby/" not in p:
+    if not belongs(p):
         continue
     tgt = to_slot(p)
     if tgt is None or tgt == p:
         continue
     b = bucket_of(p)
     if b is None:
-        if FIGHTER in p:
+        if OWN.search(p):
             unbucketed.append(p)
         continue
     need[b][tgt] = p
@@ -296,7 +310,7 @@ for k, colour in enumerate(others, start=1):
     # the colour ships its own.
     ck = "c%02d" % k
     for x in sorted(arc):
-        if FIGHTER not in x and "/kirby/" not in x:
+        if not belongs(x):
             continue
         if "/%s/" % ck in x:
             c00 = x.replace("/%s/" % ck, "/c00/", 1)

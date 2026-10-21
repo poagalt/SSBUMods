@@ -116,9 +116,8 @@ use table::{FLOATS, INTS};
 /// Incineroar's `param_special_s` and Piranha Plant's `param_special_n` -- objects he has no scripts for,
 /// answered for a moveset he is not running.
 unsafe fn is_pikachu(boma: *mut BattleObjectModuleAccessor) -> bool {
-    !boma.is_null()
-        && utility::get_kind(&mut *boma) == *FIGHTER_KIND_PIKACHU
-        && crate::charaslot::is_rat_costume(boma)
+    // is_rat_costume tests the kind itself (since 2026-10-21) and null.
+    crate::charaslot::is_rat_costume(boma)
 }
 
 /// Is this accessor a spikeball that a RAT OF DOOM spat? Called only after the object hash has
