@@ -1664,6 +1664,7 @@ function tabBuild() {
     h("h3", {}, job ? `${job.kind} — ${job.state}${job.state === "running" ? "" : " in " + job.elapsed + "s"}` : "Log", job && job.state === "running" ? h("span", { class: "spinner", style: { marginLeft: "8px" } }) : null),
     job && job.state === "running" ? h("div", { class: "progress" }, h("div")) : null, log));
   setTimeout(() => { const l = $("#job-log"); if (l) l.scrollTop = l.scrollHeight; }, 0);
+  wrap.appendChild(hostFilesPanel(c));
   if (rep && rep.ok) wrap.appendChild(reportPanel(rep));
   if (genAt && c.host === "pikachu") wrap.appendChild(parityPanel(c.id));
   if (genAt) wrap.appendChild(h("div", { class: "row", style: { margin: "4px 0 12px" } },
@@ -1680,6 +1681,22 @@ function tabBuild() {
     h("p", { class: "muted" }, "On the card: ", h("span", { class: "mono" }, "/ultimate/mods/" + (c.name || "").replace(/[^A-Za-z0-9 ._()&'-]+/g, "")), ", ",
       h("span", { class: "mono" }, "skyline/plugins/libcustom_" + c.name_id + ".nro"), ", ", h("span", { class: "mono" }, "/ultimate/rat-roster/" + c.name_id + ".row"), ".")));
   return wrap;
+}
+function hostFilesPanel(c) {
+  // The game's own model files for the costumes this character wears: shipped as its own, so no skin
+  // over the host on the card can break it (generate.body_files). Pulled once per host from Smash.
+  const body = h("div", { class: "muted" }, h("span", { class: "spinner" }), " counting…");
+  api("/api/vanilla/" + c.id).then((v) => {
+    body.innerHTML = "";
+    const ok = v.total && !v.missing;
+    body.appendChild(h("div", { class: "row", style: { flexWrap: "wrap", gap: "10px" } },
+      h("span", { class: "badge " + (ok ? "ok" : "warn") }, ok ? "body shipped" : "body shared"),
+      h("span", {}, ok ? `all ${v.total} of ${fname(c.host)}'s model files for these colours are on disk: the body ships as this character's own.`
+        : `${v.missing} of ${v.total} of ${fname(c.host)}'s model files are not on disk, so the body is shared from ${fname(c.host)}'s costumes, and a skin over ${fname(c.host)} on the console can break it.`),
+      ok ? null : h("button", { class: "primary small", title: "Smash must be running, with libarc_network in the skyline plugins (tools/arc-fetch.sh)",
+        onclick: () => runJob("fetch") }, "Fetch from the running game")));
+  }).catch((e) => { body.innerHTML = ""; body.appendChild(h("div", { class: "msg warn" }, e.message)); });
+  return h("div", { class: "panel", style: { marginTop: "14px" } }, h("h3", {}, "The host's own files"), body);
 }
 function parityPanel(id) {
   const body = h("div", {}, h("button", { onclick: async () => {
@@ -1791,6 +1808,7 @@ async function runJob(kind) {
   try {
     if (kind === "generate") job = await api("/api/generate/" + c.id, { method: "POST" });
     else if (kind === "build") job = await api("/api/build/" + c.id, { method: "POST" });
+    else if (kind === "fetch") job = await api("/api/fetch-vanilla/" + c.id, { method: "POST" });
     else job = await api("/api/deploy/" + c.id, { method: "POST", body: { go: kind === "deploy" } });
   } catch (e) { toast(e.message, "bad"); return; }
   S.activeJob[c.id] = job;

@@ -1290,6 +1290,29 @@ def generate(spec, db=None, progress=None):
                 say(r.stdout.strip())
                 rep.say(r.stdout.strip())
 
+    # THE BODY IS SHIPPED, NOT SHARED, when the host's vanilla files are on disk. Shared from the
+    # host's c0K (share-to-added), the added costume takes whatever a skin on the card did to c0K:
+    # the first hardware test of a generated character (Test Fox, 2026-10-21) drew nothing but a
+    # scrap of the face, because "Melee style Fox" replaces Fox's numshb/numdlb/numatb in every
+    # costume and the added slot read them out of step with the rest. A copy of the vanilla files
+    # under c<base+K> is the costume's own, whatever else is installed. gen-config shares only what
+    # the mod does not ship, so shipping them is the whole change.
+    body = body_files(host, n)
+    if body["missing"]:
+        rep.warn("body", "%d of %d of %s's model files are not on disk (work/builder/vanilla), so the body is SHARED from "
+                 "%s's costumes: a skin over %s on the card can break it. Fetch the host's files (Build tab, Smash running) "
+                 "and generate again." % (len(body["missing"]), len(body["paths"]), hf["name"], hf["name"], hf["name"]))
+    else:
+        for path in body["paths"]:
+            m = re.match(r"^fighter/%s/model/([a-z0-9_]+)/c(\d\d)/(.+)$" % host, path)
+            k = int(m.group(2))
+            dst = os.path.join(mod, "fighter", host, "model", m.group(1), "c%d" % (base + k), *m.group(3).split("/"))
+            if os.path.exists(dst):
+                continue   # a ported move's own file (an article model) wins
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            shutil.copyfile(os.path.join(VANILLA, *path.split("/")), dst)
+        rep.say("body: %d vanilla model file(s) shipped for c%d-c%d" % (len(body["paths"]), base, base + n - 1))
+
     # config.json, from the files actually generated.
     listing = os.path.join(work, "listing.txt")
     files = []
@@ -1372,6 +1395,35 @@ def generate(spec, db=None, progress=None):
     }
     json.dump(result, open(os.path.join(out, "report.json"), "w", encoding="utf-8"), indent=2)
     return result
+
+
+# The game's own files, pulled from the running game's data.arc (tools/arc-fetch.sh: arc-pull through
+# libarc_network, which reads rom:/data.arc, so they are vanilla whatever mods the card has).
+VANILLA = os.path.join(ROOT, "work", "builder", "vanilla")
+ARC_PATHS = os.path.join(ROOT, "work", "acquire", "arc-paths.txt")
+_ARC_LIST = None
+
+
+def arc_list():
+    global _ARC_LIST
+    if _ARC_LIST is None:
+        _ARC_LIST = [l.strip() for l in open(ARC_PATHS, encoding="utf-8", errors="replace")] if os.path.isfile(ARC_PATHS) else []
+    return _ARC_LIST
+
+
+def body_files(host, colours):
+    """The host's model files for the costumes the colours wear (colour K wears c0K): every part
+    (body, and props like Fox's blaster), from the archive's own file list. {paths, missing}."""
+    pat = re.compile(r"^fighter/%s/model/[a-z0-9_]+/c(0[0-7])/" % re.escape(host))
+    want = {"%02d" % k for k in range(min(colours, 8))}
+    paths = [p for p in arc_list() if (lambda m: m and m.group(1) in want)(pat.match(p))]
+    missing = [p for p in paths if not os.path.isfile(os.path.join(VANILLA, *p.split("/")))]
+    return {"paths": paths, "missing": missing}
+
+
+def vanilla_needed(spec):
+    """The arc paths a spec's character needs from the game and does not have yet, for the fetch."""
+    return body_files(spec["host"], int(spec.get("colours") or 1))["missing"]
 
 
 # ONE TARGET DIRECTORY FOR EVERY CHARACTER. The crates share their whole dependency tree (skyline,

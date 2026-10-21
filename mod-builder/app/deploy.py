@@ -94,6 +94,21 @@ class Card:
         r = self._curl([self.url("/"), "-Q", "RNFR %s%s" % (self.root, src), "-Q", "RNTO %s%s" % (self.root, dst), "-o", os.devnull])
         return r.returncode == 0
 
+    def names(self, path):
+        """The entries of a directory (NLST), [] if it is absent."""
+        r = self._curl(["-l", self.url(path.rstrip("/") + "/")], timeout=20)
+        if r.returncode != 0:
+            return []
+        return [x.rsplit("/", 1)[-1] for x in r.stdout.decode("utf-8", "replace").replace("\r", "").split("\n") if x.strip()]
+
+    def skins_over(self, host):
+        """Mod folders on the card that ship the host's own body model."""
+        out = []
+        for m in self.names("/ultimate/mods"):
+            if self.names("/ultimate/mods/%s/fighter/%s/model/body" % (m, host)):
+                out.append(m)
+        return out
+
     def put(self, local, remote):
         r = self._curl(["--ftp-create-dirs", "-T", local, self.url(remote)])
         return r.returncode == 0
@@ -187,6 +202,14 @@ def deploy(spec, go, log):
             return {"ok": False, "errors": ["%s already exists on the card and is not this character's (its info.toml "
                                             "has no builder_id \"%s\"): rename the character, or move that folder yourself"
                                             % (target, spec["name_id"])]}
+    # A SHARED BODY TAKES WHATEVER A SKIN DID TO THE HOST: said before anything moves.
+    shipped_body = os.path.isdir(os.path.join(mod, "fighter", spec["host"], "model", "body", "c%d" % int(spec["base"])))
+    if not shipped_body:
+        skins = card.skins_over(spec["host"])
+        if skins:
+            log("  WARNING: the body is shared from %s's own costumes, and %s replace(s) them on the card: the "
+                "added costumes can draw broken. Fetch the host's files (Build tab, Smash running), generate and build "
+                "again to ship the body." % (spec["host"], ", ".join(skins)))
     old_plugin = [rel for _s, rel in card.listing(PLUGINS) if rel == "libcustom_%s.nro" % spec["name_id"]]
     old_row = [rel for _s, rel in card.listing(ROSTER_DIR) if rel == spec["name_id"] + ".row"]
     renamed = None
