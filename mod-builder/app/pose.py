@@ -7,8 +7,9 @@ THE CONVENTIONS, each from the file formats (ssbh_data) and the move index:
   * an animated bone's local matrix is scale * rotation * translation, from its track's frame;
     a bone the animation does not name keeps its rest (skeleton) transform
   * the fighter faces +Z, so the side view is (z, y)
-  * the move index counts SCRIPT frames: a box issued at frame(N) is drawn on animation frames
-    N .. until-1, and script frame N is game frame N+1 (the frame-data convention)
+  * the move index's frames are the frame data's: a box issued at frame N is out on frames
+    N .. until-1 (checked against Ultimate Frame Data: Pikachu's ftilt, frame 6 to 9, is listed
+    as startup 6, active 6-8), and frame f is drawn with the animation's frame f
 The view is the fighter's own frame: Trans, the root motion the game moves the fighter by, is
 held at the origin, and `top`-anchored boxes sit relative to it, as the game places them.
 FT_MOTION_RATE is not applied (the move index records it, and so does this: `rate`).

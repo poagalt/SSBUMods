@@ -711,7 +711,7 @@ function drawBrowser() {
       [["all", "Any class"], ["2", "Class 2 only"], ["3", "Class 3 only"]].map(([v, l]) => h("option", { value: v, selected: b.klass === v }, l))),
     h("label", { class: "row", title: "Same scale as the host: the animation needs no size correction" }, h("input", { type: "checkbox", checked: b.sameScale, onchange: (e) => { b.sameScale = e.target.checked; drawBrowser(); } }), "same scale"),
     h("label", { class: "row", title: "Moves that spawn no article" }, h("input", { type: "checkbox", checked: b.noArticles, onchange: (e) => { b.noArticles = e.target.checked; drawBrowser(); } }), "no articles"),
-    h("span", { class: "muted" }, list.length + " fighters · ↑↓ to move, Enter to use"),
+    h("span", { class: "muted", title: "Startup and FAF are game frames, as frame data lists them. * marks a move that changes its own speed (FT_MOTION_RATE)." }, list.length + " fighters · ↑↓ to move, Enter to use"),
     h("span", { class: "spacer" }),
     h("button", { onclick: () => { edit((x) => { delete x.moves[slotId]; }); closeDrawer(); } }, "Use the host's"),
     h("button", { class: "primary", disabled: !b.pick, onclick: () => { assign(slotId, b.pick); closeDrawer(); } }, "Use " + fname(b.pick))));
@@ -734,7 +734,8 @@ function drawBrowser() {
     tbody.appendChild(h("tr", { class: r.f.id === b.pick ? "selected" : "", style: { cursor: "pointer" }, onclick: () => { b.pick = r.f.id; drawBrowser(); }, ondblclick: () => { assign(slotId, r.f.id); closeDrawer(); } },
       h("td", {}, h("div", { class: "row" }, avatar(r.f.id, "s"), r.f.name, isHost ? h("span", { class: "badge" }, "host") : null,
         (S.fxDonors || new Set()).has(r.f.id) && r.m.fx_own.length ? h("span", { class: "badge ok", title: "its own effects can be transplanted (Identity → Effects)" }, "fx") : null)),
-      h("td", { class: "num" }, fmt(r.m.first_active), hm ? delta(r.m.first_active, hm.first_active, true) : null),
+      h("td", { class: "num", title: r.m.rate_scaled ? "game frames: the move changes its speed (FT_MOTION_RATE)" : null }, fmt(r.m.first_active), r.m.rate_scaled ? h("span", { class: "faint" }, "*") : null,
+        hm ? delta(r.m.first_active, hm.first_active, true) : null),
       h("td", { class: "num" }, fmt(r.m.faf), hm ? delta(r.m.faf, hm.faf, true) : null),
       h("td", { class: "num" }, fmt(r.m.max_damage, 1), hm ? delta(r.m.max_damage, hm.max_damage, false) : null),
       h("td", { class: "num" }, r.m.hitboxes), h("td", { class: "num" }, fmt(r.m.frames)),
@@ -800,11 +801,14 @@ async function loadDetail(f, slotId, el) {
     h("div", { class: "panel" }, h("h3", {}, fname(f) + " · " + S.slotById[slotId].label),
       warn,
       timeline(d),
-      h("div", { class: "grid3", style: { marginTop: "10px" } }, kv("Startup", fmt(m.first_active)), kv("FAF", fmt(m.faf)), kv("Max damage", fmt(m.max_damage, 1)),
+      h("div", { class: "grid3", style: { marginTop: "10px" } },
+        kv("Startup", fmt(m.first_active) + (m.first_active_script != null && m.first_active_script !== m.first_active ? " (script frame " + fmt(m.first_active_script) + ")" : "")),
+        kv("FAF", fmt(m.faf) + (m.faf_script != null && m.faf_script !== m.faf ? " (script " + fmt(m.faf_script) + ")" : "")), kv("Max damage", fmt(m.max_damage, 1)),
         kv("Hitboxes", m.hitboxes), kv("Animation", fmt(m.frames) + "f"), kv("Bones", m.bones.join(", ") || "–")),
       d.effects.length ? h("p", { class: "muted", style: { fontSize: "12px" } }, "Effects: ", d.effects.map((e) => h("span", { class: "badge" + (e.startsWith("sys_") ? " ok" : ""), title: e.startsWith("sys_") ? "kept" : "dropped" }, e))) : null,
       d.sounds.length ? h("p", { class: "muted", style: { fontSize: "12px" } }, "Sounds: ", d.sounds.map((e) => h("span", { class: "badge" }, e))) : null),
     h("div", { class: "panel" }, h("h3", {}, "Hitboxes"),
+      m.rate_scaled ? h("p", { class: "faint", style: { fontSize: "12px", margin: "0 0 6px" } }, "This move changes its own speed (FT_MOTION_RATE): the frames below are script frames; startup and FAF above are game frames.") : null,
       d.hitboxes.length ? h("div", { class: "table-wrap", style: { maxHeight: "300px" } }, hitboxTable(d.hitboxes)) : h("p", { class: "muted" }, "No ATTACK calls in its game script."))));
   if (d.motions.length) el.appendChild(posePlayer(f, slotId, d));
   if (d.source) el.appendChild(h("details", { class: "panel", style: { marginTop: "12px" } }, h("summary", {}, "Its game script, as the generator copies it"), h("pre", { class: "code" }, d.source)));
@@ -979,7 +983,7 @@ function posePlayer(f, slotId, d, opts = {}) {
     stage.innerHTML = "";
     stage.appendChild(svg);
     const live = P.live[st.f] || [];
-    label.textContent = `frame ${st.f} / ${P.frames - 1} · game frame ${st.f + 1}`;
+    label.textContent = (P.rate.length ? "script frame " : "frame ") + `${st.f} / ${P.frames - 1}`;
     const dmg = live.length ? Math.max(...live.map((on) => P.boxes[on[0]].damage || 0)) : 0;
     status.textContent = (live.length ? `${live.length} box(es) out, up to ${fmt(dmg, 1)}%` : "no boxes out") + (xluAt(st.f) ? " · intangible" : "")
       + (P.missing_bones.length ? " · not on the skeleton: " + P.missing_bones.join(", ") : "") + (P.rate.length ? " · FT_MOTION_RATE in the script: timing differs in game" : "")

@@ -89,9 +89,9 @@ fighter's own skeleton with its own animation (`pose.py`): the skeleton from `mo
 frame from the `.nuanmb` decoded by `vendor/ssbh_lib/ssbh_data_json.exe`, every hitbox placed on
 the bone it is anchored to (spheres and capsules, coloured by id, launch angle drawn), the body's
 hurtboxes from `vl.prc` `hit_data` (blue while intangible), and optionally a grey ghost of the
-host's own move for reach. Frames are the move index's script frames; script frame N is game frame
-N+1. FT_MOTION_RATE is shown, not applied, so a move that changes its rate plays at the
-animation's own pace.
+host's own move for reach. Frames are the frame data's: a box issued at frame N is out on frame N,
+as Ultimate Frame Data lists it. FT_MOTION_RATE is shown, not applied, so a move that changes its
+rate plays at the animation's own pace.
 
 ## Files
 

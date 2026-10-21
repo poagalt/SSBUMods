@@ -16,6 +16,7 @@ SOURCES, all already on this machine (handbook/sources-of-truth.md):
 Nothing here is authored: catalog.py names things, this file measures them.
 """
 import json
+import math
 import os
 import re
 import sqlite3
@@ -42,7 +43,7 @@ SSBH = os.path.join(ROOT, "vendor", "ssbh_lib", "ssbh_data_json.exe")
 SCALES = os.path.join(ROOT, "tools", "scales.tsv")
 ARCMAP = os.path.join(ROOT, "work", "acquire", "arc-paths.txt")
 STATUS_ROOT = os.path.join(ROOT, "vendor", "ssbu-status-all", "ghidra_scripts")
-VERSION = 8
+VERSION = 10
 
 # THE CLASS-3 TEST IS ONE `ls` (handbook/porting-a-move.md): a move whose source has its own
 # status/<Status>/ directory is a status machine, not a script. Which directories belong to a slot,
@@ -116,6 +117,28 @@ def read_costumes():
     return {k: sorted(v) for k, v in out.items()}
 
 
+def to_game(script_frame, rates):
+    """A script frame as the game frame it happens on, under the script's unconditional rate calls.
+
+    FT_MOTION_RATE(r): from that script frame on, each script frame takes r game frames
+    (MotionModule::set_rate(x), the motion's speed, is 1/x). A rate set at frame 0 acts from
+    frame 1: the first frame always takes one. The frame is the first whole game frame the script
+    reaches it on. Checked against Ultimate Frame Data: Captain Falcon's ftilt (0.75 from 1, box at
+    9) is startup 7, Link's dtilt (0.7 from 1, box at 13) 10, Cloud's usmash (0.83, then 0.738
+    from 7, box at 14) 12; without a rate the script frame is the game frame (Pikachu's ftilt, 6)."""
+    if script_frame is None:
+        return None
+    t, last, per = 0.0, 0.0, 1.0
+    for f, p in rates:
+        f = max(f, 1.0)
+        if f >= script_frame:
+            break
+        t += (f - last) * per
+        last, per = f, p
+    t += (script_frame - last) * per
+    return int(math.ceil(t - 1e-6))
+
+
 def read_bones(fighter):
     skel = os.path.join(EXTRACTED, "fighter", fighter, "model", "body", "c00", "model.nusktb")
     cache = os.path.join(WORK, "skel", fighter + ".json")
@@ -128,6 +151,11 @@ def read_bones(fighter):
         return [b["name"] for b in json.load(open(cache, encoding="utf-8"))["bones"]]
     except (OSError, ValueError, KeyError):
         return []
+
+
+def split_last(args):
+    """The last argument of a call's argument text ("agent, 0.75" -> "0.75")."""
+    return (args or "").rsplit(",", 1)[-1].strip().rstrip(")")
 
 
 def parse_value(text):
@@ -221,6 +249,22 @@ def read_moves(db, fighters):
                 "select script, frame, until, bone, damage, angle, kbg, bkb, size from hitboxes "
                 "where fighter=? and agent=?", (f, f)):
             hit.setdefault(script, []).append((frame, until, bone, dmg, angle, kbg, bkb, size))
+        # Each script's unconditional rate changes, in order, for to_game.
+        rates = {}
+        for script, frame, call, args in c.execute(
+                "select script, frame, call, args from events where fighter=? and agent=? and cond=0 and loop=0 "
+                "and call in ('FT_MOTION_RATE', 'MotionModule::set_rate') order by script, frame, seq", (f, f)):
+            try:
+                v = float(split_last(args))
+            except (TypeError, ValueError):
+                continue
+            if v > 0 and frame is not None:
+                rates.setdefault(script, []).append((frame, v if call == "FT_MOTION_RATE" else 1.0 / v))
+        # Grab boxes are CATCH calls, not ATTACKs: a grab's startup is its first CATCH.
+        catch = {}
+        for script, frame in c.execute("select script, frame from events where fighter=? and agent=? and call='CATCH'", (f, f)):
+            if frame is not None:
+                catch[script] = min(catch.get(script, frame), frame)
         arts = {}
         for script, art in c.execute("select script, article from articles where fighter=? and agent=?", (f, f)):
             if art:
@@ -242,24 +286,36 @@ def read_moves(db, fighters):
             if not mine:
                 continue
             boxes, bones, articles, effects, statuses = [], set(), set(), set(), set()
+            starts, catches = [], []
             for k in mine:
                 m = motions[k]
                 g = m["game"] or ("game_" + k.replace("_", ""))
                 for frame, until, bone, dmg, angle, kbg, bkb, size in hit.get(g, []):
                     boxes.append((frame, until, dmg, angle, kbg, bkb, size))
+                    # Startup is the move's own: an aerial's landing hit (landing_air_*, frame 1 of
+                    # the landing) is not when the aerial comes out (Ultimate Frame Data agrees).
+                    if frame is not None and not k.startswith("landing_"):
+                        starts.append((to_game(frame, rates.get(g, [])), frame))
                     if bone:
                         bones.add(bone)
                 for s in (g, "effect_" + g[5:], "sound_" + g[5:], "expression_" + g[5:]):
                     articles |= arts.get(s, set())
                 effects |= effs.get("effect_" + g[5:], set())
                 statuses |= status_links.get(f, {}).get("0x%x" % m["hash"], set()) if m["hash"] else set()
+                if g in catch and not k.startswith("landing_"):
+                    catches.append((to_game(catch[g], rates.get(g, [])), catch[g]))
             dmg_vals = []
             for b in boxes:
                 try:
                     dmg_vals.append(float(b[2]))
                 except (TypeError, ValueError):
                     pass
-            first = min((b[0] for b in boxes if b[0] is not None), default=None)
+            # Startup and FAF in GAME frames, as frame data lists them; the script frame is kept too.
+            first, first_script = min(starts, default=None) or min(catches, default=None) or (None, None)
+            if first is None:
+                first_script = min((b[0] for b in boxes if b[0] is not None), default=None)
+                first = first_script
+            main_rates = rates.get(motions[mine[0]]["game"] or "", [])
             main = motions[mine[0]]
             special = slot_id in catalog.SPECIAL_PREFIX
             own_dirs = sorted(x for x in (dirs or []) if any(
@@ -273,12 +329,15 @@ def read_moves(db, fighters):
             per[slot_id] = {
                 "motions": mine,
                 "frames": main["frames"],
-                "faf": main["faf"] or None,
+                "faf": to_game(main["faf"], main_rates) if main["faf"] else None,
+                "faf_script": main["faf"] or None,
+                "rate_scaled": bool(main_rates),
                 "xlu": main["xlu"] if main["xlu"][1] else None,
                 "anim": main["anim"],
                 "anim_local": all(motions[k]["local"] for k in mine if motions[k]["anim"]),
                 "hitboxes": len(boxes),
                 "first_active": first,
+                "first_active_script": first_script,
                 "max_damage": max(dmg_vals) if dmg_vals else None,
                 "bones": sorted(bones),
                 "articles": sorted(articles),
