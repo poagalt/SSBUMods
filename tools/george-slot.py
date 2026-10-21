@@ -4,6 +4,7 @@
     python -I tools/george-slot.py pull                 the original mod's files, card -> work/george/card
     python -I tools/george-slot.py assemble             -> work/george/ship, with its config.json
     python -I tools/george-slot.py deploy [--go]        card: move the original aside, upload the new
+    python -I tools/george-slot.py update [--go]        card: re-upload what changed in an installed one
 
 WHY (the user's call, 2026-10-20: "make the george mod its own slot"). "George over diddy kong
 (GAMEPLAY)" (GameBanana, Lily Lambda and TCNick3, v3.0) replaced all eight of Diddy Kong's own
@@ -260,7 +261,45 @@ def deploy(go):
     print("  libgeorge_moveset.nro on the card, md5 %s; the original plugin.nro is in %s" % (md5(NRO)[:8], PLUGIN_PARKED))
 
 
+def update(go):
+    """An installed George, brought up to work/george/ship: every file the card lacks or holds at a
+    different size, and config.json always (an edit to it can keep its size)."""
+    if not os.path.isfile(os.path.join(SHIP, "config.json")):
+        die("no work/george/ship/config.json -- run `assemble` first")
+    curl, url = ftp()
+    card = dict((p, s) for s, p in listing(curl, url, TARGET))
+    if not card:
+        die("no George installed at %s -- use `deploy`" % TARGET)
+    local = []
+    for base, _dirs, names in os.walk(SHIP):
+        for f in names:
+            local.append(os.path.relpath(os.path.join(base, f), SHIP).replace(os.sep, "/"))
+    send = sorted(rel for rel in local
+                  if rel == "config.json" or card.get(rel) != os.path.getsize(os.path.join(SHIP, rel)))
+    stale = sorted(rel for rel in card if rel not in local)
+    print("  %d of %d file(s) to upload: %s" % (len(send), len(local), ", ".join(send[:6]) + (" ..." if len(send) > 6 else "")))
+    if stale:
+        print("  NOTE %d file(s) on the card are no longer shipped (left in place): %s" % (len(stale), stale[:4]))
+    if not go:
+        print("  (dry run; pass --go)")
+        return
+    for rel in send:
+        r = curl(["--ftp-create-dirs", "-T", os.path.join(SHIP, rel), url(TARGET + "/" + rel)])
+        if r.returncode != 0:
+            die("upload of %s failed (curl rc %d)" % (rel, r.returncode))
+    card = dict((p, s) for s, p in listing(curl, url, TARGET))
+    bad = [rel for rel in send if card.get(rel) != os.path.getsize(os.path.join(SHIP, rel))]
+    if bad:
+        die("%d file(s) wrong on the card after upload, e.g. %s" % (len(bad), bad[:3]))
+    tmp = os.path.join(tempfile.mkdtemp(), "config.json")
+    curl([url(TARGET + "/config.json"), "-o", tmp])
+    if md5(tmp) != md5(os.path.join(SHIP, "config.json")):
+        die("config.json on the card does not match the build")
+    print("  uploaded and verified %d file(s); config.json md5 %s" % (len(send), md5(tmp)[:8]))
+
+
 if __name__ == "__main__":
-    if len(sys.argv) < 2 or sys.argv[1] not in ("pull", "assemble", "deploy"):
-        die("usage: george-slot.py pull | assemble | deploy [--go]")
-    {"pull": pull, "assemble": assemble}.get(sys.argv[1], lambda: deploy("--go" in sys.argv))()
+    if len(sys.argv) < 2 or sys.argv[1] not in ("pull", "assemble", "deploy", "update"):
+        die("usage: george-slot.py pull | assemble | deploy [--go] | update [--go]")
+    go = "--go" in sys.argv
+    {"pull": pull, "assemble": assemble, "deploy": lambda: deploy(go), "update": lambda: update(go)}[sys.argv[1]]()

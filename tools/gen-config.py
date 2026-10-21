@@ -230,6 +230,13 @@ for name, _ in BUCKETS:
 # colour's own shipped file, or the vanilla c00 file the first colour already shares. That is how
 # Sans's c121-c127 hold three files each.
 #
+# EACH COLOUR WEARS THE HOST'S MATCHING COSTUME (the user's call, 2026-10-20: "right now every alt
+# is just the default skin, which would make it confusing in a ditto"). Colour K's unshipped files
+# come from the host's own costume K -- c03's for the fourth colour -- wherever the host has that
+# file, and from c00 where it does not (Pikachu's c07 has no model.nuanmb, for one). George's
+# materials name Diddy's own textures, and Diddy's eight costumes keep one set of texture NAMES
+# with the colour in the content, so this alone gives George Diddy's eight colourings.
+#
 # A FILE SHIPPED FOR A COLOUR IS NOT SHARED TO IT. The sound bank is the case that needs this:
 # ARCropolis gives an ADDED bank a fresh ID, and a shared copy keeps its source's, so two Rats of
 # Doom in different colours in one match would be two banks claiming one ID. build-sound-bank.py
@@ -241,10 +248,20 @@ def to_other(path, colour):
     return q
 
 
+def host_costume(vanilla, k):
+    """The host's costume-k copy of a vanilla c00 path, if the archive has one."""
+    if k == 0:
+        return vanilla
+    alt = DIR_C00.sub("/c%02d/" % k, vanilla, count=1) if DIR_C00.search(vanilla) \
+        else SFX_C00.sub(r"_c%02d\1" % k, vanilla, count=1)
+    return alt if alt != vanilla and alt in arc else vanilla
+
+
 van_of = {tgt: van for name in need for tgt, van in need[name].items()}
+from_host = 0
 first_dirs = dict(new_dir_files)
 n_own = 0
-for colour in others:
+for k, colour in enumerate(others, start=1):
     infos.append("fighter/%s/%s" % (FIGHTER, colour))
     for name, _ in BUCKETS:
         if name:
@@ -263,8 +280,13 @@ for colour in others:
             if q in shipped:
                 n_own += 1
                 continue
-            source = x if x in shipped else van_of.get(x)
-            if source is None:
+            if x in shipped:
+                source = x
+            elif x in van_of:
+                source = host_costume(van_of[x], k)
+                if source != van_of[x]:
+                    from_host += 1
+            else:
                 die("%s is neither shipped nor shared from c00, so %s has nothing to share" % (x, q))
             share_to_added.setdefault(source, []).append(q)
 
@@ -291,10 +313,12 @@ ui_shared = 0
 for p in sorted(arc):
     m = re.match(r"^(ui/replace(?:_patch)?/chara/chara_\d+/chara_\d+_)%s_00(\.bntx)$" % FIGHTER, p)
     if m:
-        # One portrait per colour of the row, all the host's _00: every colour of these rows is the
-        # same model (Rat of Doom's eight, and George's eight identical copies).
+        # One portrait per colour of the row: the host's portrait of the matching costume, since
+        # each colour now wears it (see "the other colours"); _00 where the host has no such image.
         for k in range(len(costumes)):
-            share_to_added.setdefault(p, []).append("%s%s_%02d%s" % (m.group(1), NAME_ID, k, m.group(2)))
+            alt = "%s%s_%02d%s" % (m.group(1), FIGHTER, k, m.group(2))
+            source = alt if alt in arc else p
+            share_to_added.setdefault(source, []).append("%s%s_%02d%s" % (m.group(1), NAME_ID, k, m.group(2)))
             ui_shared += 1
 
 # ---- the transplanted effect archive (tools/build-effects.py) ------------------------------------
@@ -326,9 +350,9 @@ n_ship = sum(1 for p in shipped if slot_dir in p)
 print("  wrote %s for slots %s: %d declared path(s) across %d directory/ies, "
       "%d shipped for %s, %d shared source file(s)"
       % (os.path.relpath(OUT, ROOT), "-".join(sorted({rat, "c%02d" % costumes[-1]})), n_decl, len(new_dir_files), n_ship, rat, len(share_to_added)))
-print("    %d other colour(s) share %s's files; %d per-colour file(s) are their own"
-      % (len(others), rat, n_own))
-print("    CSS art: %d portrait(s) shared from %s's own as chara_*_%s_NN.bntx"
+print("    %d other colour(s) share %s's files; %d per-colour file(s) are their own; %d come from %s's matching costume"
+      % (len(others), rat, n_own, from_host, FIGHTER))
+print("    CSS art: %d portrait(s) shared from %s's matching costumes as chara_*_%s_NN.bntx"
       % (ui_shared, FIGHTER, NAME_ID))
 print("    effect transplant: %d file(s) declared under fighter/%s/cmn" % (len(transplant), FIGHTER))
 if unbucketed:
