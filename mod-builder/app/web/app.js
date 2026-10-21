@@ -1305,8 +1305,14 @@ async function showOutput(id, path) {
       const t = h("table", { class: "data" });
       t.appendChild(h("thead", {}, h("tr", {}, h("th", {}, "File"), h("th", {}, "Size"))));
       const tb = h("tbody");
-      for (const f of files) tb.appendChild(h("tr", { style: { cursor: "pointer" }, onclick: () => showOutput(id, f.path) },
-        h("td", { class: "mono" }, f.path), h("td", { class: "num" }, f.bytes > 2048 ? (f.bytes / 1024).toFixed(1) + " KiB" : f.bytes + " B")));
+      const fill = (q) => {
+        tb.innerHTML = "";
+        for (const f of files.filter((x) => !q || x.path.toLowerCase().includes(q))) tb.appendChild(h("tr", { style: { cursor: "pointer" }, onclick: () => showOutput(id, f.path) },
+          h("td", { class: "mono" }, f.path), h("td", { class: "num" }, f.bytes > 2048 ? (f.bytes / 1024).toFixed(1) + " KiB" : f.bytes + " B")));
+      };
+      fill("");
+      body.appendChild(h("input", { type: "search", placeholder: "Filter files (e.g. scaffold, .rs, motion_list)", style: { width: "100%", marginBottom: "8px" },
+        oninput: (e) => fill(e.target.value.toLowerCase()) }));
       t.appendChild(tb);
       body.appendChild(h("div", { class: "table-wrap", style: { maxHeight: "75vh" } }, t));
       return;
@@ -1315,7 +1321,14 @@ async function showOutput(id, path) {
     body.innerHTML = "";
     body.appendChild(h("div", { class: "row", style: { marginBottom: "8px" } }, h("button", { class: "small", onclick: () => showOutput(id, "") }, "← all files"),
       h("span", { class: "muted" }, (f.bytes / 1024).toFixed(1) + " KiB"), f.text ? h("button", { class: "small", onclick: () => { navigator.clipboard.writeText(f.text); toast("Copied", "good", 1200); } }, "Copy") : null));
-    body.appendChild(f.binary ? h("p", { class: "muted" }, "A binary file (" + f.bytes + " bytes): an animation or motion list, written by ssbh / motion_lib.") : h("pre", { class: "code", style: { maxHeight: "78vh" } }, f.text));
+    if (path.startsWith("scaffold/")) {
+      // A scaffold is a folder read together: its README and one file per status, a click apart.
+      const dir = path.split("/").slice(0, 2).join("/") + "/";
+      const sibs = (await api("/api/output/" + id)).filter((x) => x.path.startsWith(dir));
+      body.appendChild(h("div", { class: "row", style: { marginBottom: "8px", flexWrap: "wrap" } },
+        sibs.map((x) => h("button", { class: "small" + (x.path === path ? " primary" : ""), onclick: () => showOutput(id, x.path) }, x.path.slice(dir.length)))));
+    }
+    body.appendChild(f.binary ? h("p", { class: "muted" }, "A binary file (" + f.bytes + " bytes): an animation or motion list, written by ssbh / motion_lib.") : h("pre", { class: "code", style: { maxHeight: "78vh", whiteSpace: path.endsWith(".md") ? "pre-wrap" : "pre" } }, f.text));
   } catch (e) { body.innerHTML = ""; body.appendChild(h("div", { class: "msg err" }, e.message)); }
 }
 function stepCard(n, t, state, sub, action) {
@@ -1339,7 +1352,9 @@ function reportPanel(rep) {
     const res = { ported: h("span", { class: "klass k2" }, "ported"), "kept-host": h("span", { class: "klass k3" }, "host's kept"), missing: h("span", { class: "klass kh" }, "missing") }[r.status] || r.status;
     tb.appendChild(h("tr", {}, h("td", {}, slot.label), h("td", {}, res), h("td", {}, fname(r.source)),
       h("td", { class: "mono", style: { fontSize: "12px" } }, (r.motions || []).join(", ")),
-      h("td", { style: { fontSize: "12px" } }, r.reason ? h("div", {}, r.reason) : null, (r.warnings || []).map((w) => h("div", { class: "faint" }, "• " + w)))));
+      h("td", { style: { fontSize: "12px" } }, r.reason ? h("div", {}, r.reason) : null, (r.warnings || []).map((w) => h("div", { class: "faint" }, "• " + w)),
+        r.scaffold ? h("button", { class: "small", style: { marginTop: "4px" }, title: "One function per status line, the game's decompiled code inline",
+          onclick: () => showOutput(S.cur.id, r.scaffold + "/README.md") }, "Open the transcription scaffold") : null)));
   }
   t.appendChild(tb);
   const cnt = rep.counts || {};

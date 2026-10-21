@@ -297,6 +297,11 @@ class Handler(BaseHTTPRequestHandler):
         url = urllib.parse.urlparse(self.path)
         path, q = url.path, urllib.parse.parse_qs(url.query)
         try:
+            if path == "/favicon.ico":
+                # The page carries its own SVG icon; this is only the browser's automatic probe.
+                self.send_response(204)
+                self.end_headers()
+                return
             if path == "/api/db":
                 return self.send(200, db_json())
             if path == "/api/characters":
@@ -327,7 +332,7 @@ class Handler(BaseHTTPRequestHandler):
                 rel = q.get("path", [""])[0]
                 if not rel:
                     files = []
-                    for sub in ("mod", "plugin/src", "roster"):
+                    for sub in ("mod", "plugin/src", "roster", "scaffold"):
                         top = os.path.join(base, sub)
                         for b, _d, names in os.walk(top):
                             for f in names:
@@ -342,7 +347,7 @@ class Handler(BaseHTTPRequestHandler):
                 # Inside this character's folder: a sibling with the same prefix (test vs test2) is not.
                 if not full.startswith(os.path.normpath(base) + os.sep) or not os.path.isfile(full):
                     return self.send(404, {"error": "no such file"})
-                if not full.endswith((".rs", ".toml", ".json", ".row", ".txt", ".xmsbt")):
+                if not full.endswith((".rs", ".toml", ".json", ".row", ".txt", ".xmsbt", ".md", ".yml")):
                     return self.send(200, {"path": rel, "binary": True, "bytes": os.path.getsize(full)})
                 raw = open(full, "rb").read()
                 text = raw.decode("utf-16") if raw[:2] == bytes([0xFF, 0xFE]) else raw.decode("utf-8", "replace")
