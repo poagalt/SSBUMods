@@ -22,13 +22,14 @@ The same three pieces George is made of (`tools/george-slot.py`):
 |---|---|---|
 | **Costume slots** | an ARCropolis folder declaring added costumes on the host (`c120`–`c127` by convention), every file shared from the host except what the moves need | `/ultimate/mods/<Name>/` |
 | **Moveset** | a smashline plugin whose one agent is gated to those costumes, so the host's own eight never run any of it | `skyline/plugins/libcustom_<id>.nro` |
-| **Roster row + stats** | a `.row` file: the character select row, its costumes, and every stat that differs from the host | `/ultimate/rat-roster/<id>.row` |
+| **Roster row + stats** | a `.row` file: the character select row, its costumes, every fighter_param stat that differs from the host, and its dodge and roll values (fighter_param_motion) | `/ultimate/rat-roster/<id>.row` |
 
 The roster row is **data, not code**. The patches that make an added row work on the character
 select screen can have one owner (see `pikachu-moveset/plugin/src/charaslot/native.rs`), and that
 owner is Rat of Doom's plugin: it reads every `.row` file at boot (`charaslot/roster.rs`),
-registers the row, and writes the stats into that fighter's own copy of the param table, exactly as
-it does for George. So **Rat of Doom's plugin must be installed** for a generated character to get
+registers the row, writes the stats into that fighter's own copy of the param table, exactly as it
+does for George, and answers the dodge values in its script-param hook, as it does Rat of Doom's
+air dodges (that table has no per-fighter copy). So **Rat of Doom's plugin must be installed** for a generated character to get
 its own CSS row and stats.
 
 ## How each move is ported

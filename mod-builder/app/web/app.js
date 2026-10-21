@@ -129,6 +129,13 @@ async function loadDb() {
     if (!vals.length) continue;
     S.statRange[f.name] = { min: vals[0], max: vals[vals.length - 1], median: vals[Math.floor(vals.length / 2)], n: vals.length };
   }
+  S.motionType = Object.fromEntries(((S.db.motion || {}).fields || []).map((f) => [f.name, f.type]));
+  S.motionRange = {};
+  for (const f of ((S.db.motion || {}).fields || [])) {
+    if (f.type !== "float" && f.type !== "int") continue;
+    const vals = Object.values(S.db.motion.rows).map((r) => r[f.name]).filter((v) => typeof v === "number").sort((a, b) => a - b);
+    if (vals.length) S.motionRange[f.name] = { min: vals[0], max: vals[vals.length - 1], median: vals[Math.floor(vals.length / 2)], n: vals.length };
+  }
   const nMoves = Object.values(S.db.moves).reduce((a, m) => a + Object.keys(m).length, 0);
   $("#db-status").textContent = `Game Database ${S.db.game}: ${S.db.fighters.length} fighters, ${nMoves} moves, ${S.db.stats.fields.length} stats — built ${S.db.built}`;
   $("#side-foot").innerHTML = "";
@@ -337,7 +344,7 @@ function renderHeader() {
   $("#char-sub").textContent = `${fname(c.host)} body · costumes c${c.base}–c${c.base + c.colours - 1} · name id “${c.name_id}”`;
   $("#pill-moves").textContent = charMoves(c);
   $("#pill-moves").classList.toggle("on", charMoves(c) > 0);
-  const nStats = Object.keys(c.stats || {}).length;
+  const nStats = Object.keys(c.stats || {}).length + Object.keys(c.motion || {}).length;
   $("#pill-stats").textContent = nStats;
   $("#pill-stats").classList.toggle("on", nStats > 0);
   const e = S.validation.errors.length, w = S.validation.warnings.length;
@@ -785,8 +792,16 @@ function timeline(d) {
 // ---- Stats -------------------------------------------------------------------------------------
 function tabStats() {
   const c = S.cur, u = S.ui;
-  const host = hostStats(c.host);
+  const tn = u.statTable === "motion" && S.db.motion ? "motion" : "stats";
+  const T = TBL(tn);
+  const host = T.rows[c.host] || {};
   const wrap = h("div", {});
+  const nMotion = ((S.db.motion || {}).fields || []).length;
+  wrap.appendChild(h("div", { class: "row", style: { marginBottom: "10px", gap: "0" } },
+    [["stats", "Fighter params (" + S.db.stats.fields.length + ")", "weight, speeds, jumps, gravity, jab combo… (fighter_param)"],
+     ["motion", "Dodges & rolls (" + nMotion + ")", "spot dodge, rolls and air dodges: their intangibility, cancel and stiff frames (fighter_param_motion)"]].map(([k, l, tip]) =>
+      h("button", { class: (tn === k ? "primary" : ""), title: tip, disabled: k === "motion" && !nMotion, onclick: () => { u.statTable = k; renderTab(); } }, l))));
+  if (tn === "motion") { wrap.appendChild(motionStats(host)); return wrap; }
   const copyAll = h("select", { onchange: (e) => { const f = e.target.value; e.target.value = ""; if (f) copyAllFrom(f); } },
     h("option", { value: "" }, "Copy every stat from…"), S.db.fighters.filter((f) => f.has_stats).sort((a, b) => a.name.localeCompare(b.name)).map((f) => h("option", { value: f.id }, f.name)));
   const list = h("div", {});
@@ -895,29 +910,68 @@ const STAT_HELP = {
   attack_4_hold_scale: "How much a smash attack grows while charged.",
   shield_radius: "Shield size.",
 };
+function motionStats(host) {
+  const c = S.cur, u = S.ui;
+  const T = TBL("motion");
+  const fields = S.db.motion.fields.map((f) => f.name).filter((n) => !n.startsWith("0x") && (T.type[n] === "float" || T.type[n] === "int"));
+  const groups = (S.db.motion_groups || []).map((g) => ({ name: g.name, prefix: g.prefix, fields: [] }));
+  const byLen = groups.slice().sort((a, b) => b.prefix.length - a.prefix.length);
+  const other = { name: "Other", fields: [] };
+  for (const f of fields) (byLen.find((g) => f.startsWith(g.prefix)) || other).fields.push(f);
+  if (other.fields.length) groups.push(other);
+  const wrap = h("div", {});
+  wrap.appendChild(h("div", { class: "group-note", style: { color: "var(--muted)", borderColor: "var(--line)", background: "var(--bg2)" } },
+    "These live in a table with no per-fighter copy, so the roster owner answers them for this character when its status scripts ask (as it does Rat of Doom's air dodges). Frames are game frames."));
+  const q = (u.statSearch || "").toLowerCase();
+  wrap.appendChild(h("div", { class: "toolbar" },
+    h("input", { type: "search", placeholder: "Search " + fields.length + " dodge stats", value: u.statSearch, oninput: (e) => { u.statSearch = e.target.value; renderTab(); } }),
+    h("span", { class: "spacer" }),
+    h("select", { onchange: (e) => { const f = e.target.value; e.target.value = ""; if (f) copyGroup({ name: "Every dodge stat", fields }, f, "motion"); } },
+      h("option", { value: "" }, "Copy every dodge stat from…"), S.db.fighters.filter((f) => T.rows[f.id]).sort((a, b) => a.name.localeCompare(b.name)).map((f) => h("option", { value: f.id }, f.name))),
+    h("button", { class: "danger", onclick: () => edit((x) => { x.motion = {}; }) }, "Reset all")));
+  for (const g of groups) {
+    const fs = g.fields.filter((f) => !q || f.includes(q));
+    if (!fs.length) continue;
+    const sel = h("select", { onchange: (e) => { const f = e.target.value; e.target.value = ""; if (f) copyGroup(g, f, "motion"); } },
+      h("option", { value: "" }, "Copy group from…"), S.db.fighters.filter((f) => T.rows[f.id]).sort((a, b) => a.name.localeCompare(b.name)).map((f) => h("option", { value: f.id }, f.name)));
+    wrap.appendChild(h("div", { class: "group-head" }, h("h4", {}, g.name), h("span", { class: "pill" }, fs.filter((f) => f in (c.motion || {})).length + "/" + fs.length),
+      h("span", { class: "spacer" }), sel, h("button", { class: "small", onclick: () => edit((x) => { for (const f of g.fields) if (x.motion) delete x.motion[f]; }) }, "Reset group")));
+    const t = h("table", { class: "data" });
+    t.appendChild(h("thead", {}, h("tr", {}, ["Stat", fname(c.host), "Yours", "Against the roster", ""].map((x) => h("th", {}, x)))));
+    t.appendChild(h("tbody", {}, fs.map((f) => statRow(f, host, "motion"))));
+    wrap.appendChild(h("div", { class: "panel", style: { padding: "4px 8px" } }, t));
+  }
+  return wrap;
+}
+function TBL(name) {
+  return name === "motion"
+    ? { name, key: "motion", rows: (S.db.motion || {}).rows || {}, type: S.motionType || {}, range: S.motionRange || {}, label: "dodge stat" }
+    : { name: "stats", key: "stats", rows: S.db.stats.rows, type: S.statType, range: S.statRange, label: "stat" };
+}
 function groupedFields() { return new Set(S.db.stat_groups.flatMap((g) => g.fields)); }
-function statRow(f, host) {
-  const c = S.cur, t = S.statType[f];
+function statRow(f, host, tn = "stats") {
+  const T = TBL(tn);
+  const c = S.cur, t = T.type[f];
   const hv = host[f];
-  const mine = (c.stats || {})[f];
+  const mine = (c[T.key] || {})[f];
   const val = mine !== undefined ? mine : hv;
   const changed = mine !== undefined && mine !== hv;
   let input;
   if (t === "bool") {
-    input = h("input", { type: "checkbox", checked: !!val, onchange: (e) => setStat(f, e.target.checked) });
+    input = h("input", { type: "checkbox", checked: !!val, disabled: tn === "motion", onchange: (e) => setStat(f, e.target.checked, tn) });
   } else if (t === "hash40") {
-    const opts = [...new Set(Object.values(S.db.stats.rows).map((r) => r[f]).filter((v) => typeof v === "string"))].sort();
-    input = h("select", { onchange: (e) => setStat(f, e.target.value) }, opts.map((o) => h("option", { value: o, selected: o === val }, o)));
+    const opts = [...new Set(Object.values(T.rows).map((r) => r[f]).filter((v) => typeof v === "string"))].sort();
+    input = h("select", { disabled: tn === "motion", onchange: (e) => setStat(f, e.target.value, tn) }, opts.map((o) => h("option", { value: o, selected: o === val }, o)));
   } else {
     input = h("input", { type: "number", step: t === "int" ? 1 : "any", value: val ?? "", onchange: (e) => {
       const raw = e.target.value;
-      if (raw === "") { setStat(f, undefined); return; }
+      if (raw === "") { setStat(f, undefined, tn); return; }
       const n = t === "int" ? Math.round(+raw) : +raw;
       if (!Number.isFinite(n)) { toast(f + " needs a number", "warn"); return; }
-      setStat(f, n);
+      setStat(f, n, tn);
     } });
   }
-  const range = S.statRange[f];
+  const range = T.range[f];
   let bar = h("span", { class: "faint" }, t === "hash40" ? "enum" : t === "bool" ? "" : "–");
   if (range && typeof val === "number") {
     const span = (range.max - range.min) || 1;
@@ -931,36 +985,41 @@ function statRow(f, host) {
     h("td", { class: "name mono", title: STAT_HELP[f] ? f + ": " + STAT_HELP[f] : f }, f, STAT_HELP[f] ? h("div", { class: "faint", style: { fontFamily: "var(--sans)", fontSize: "11px", fontWeight: 400 } }, STAT_HELP[f]) : null),
     h("td", { class: "num" }, fmt(hv)),
     h("td", { class: "val" }, input),
-    h("td", range && typeof val === "number" ? { class: "bar-cell", title: "Click for every fighter's " + f, onclick: () => statPicker(f) } : {}, bar),
-    h("td", {}, mine !== undefined ? h("button", { class: "small ghost", title: "Back to the host's", onclick: () => setStat(f, undefined) }, "↺") : null));
+    h("td", range && typeof val === "number" ? { class: "bar-cell", title: "Click for every fighter's " + f, onclick: () => statPicker(f, tn) } : {}, bar),
+    h("td", {}, mine !== undefined ? h("button", { class: "small ghost", title: "Back to the host's", onclick: () => setStat(f, undefined, tn) }, "↺") : null));
 }
-function statPicker(f) {
-  const rows = S.db.fighters.filter((x) => typeof (S.db.stats.rows[x.id] || {})[f] === "number").map((x) => ({ x, v: S.db.stats.rows[x.id][f] }));
+function statPicker(f, tn = "stats") {
+  const T = TBL(tn);
+  const rows = S.db.fighters.filter((x) => typeof (T.rows[x.id] || {})[f] === "number").map((x) => ({ x, v: T.rows[x.id][f] }));
   rows.sort((a, b) => b.v - a.v);
-  const r = S.statRange[f];
-  const mine = (S.cur.stats || {})[f] ?? hostStats(S.cur.host)[f];
+  const r = T.range[f];
+  const mine = (S.cur[T.key] || {})[f] ?? (T.rows[S.cur.host] || {})[f];
   const list = h("div", { style: { maxHeight: "55vh", overflow: "auto" } }, rows.map(({ x, v }) => h("div", {
     class: "lib-item" + (x.id === S.cur.host ? " active" : ""), style: { animation: "none" },
-    onclick: () => { $("#modal").classList.add("hidden"); setStat(f, v); toast(f + " = " + fmt(v) + " (" + x.name + "'s)", "good", 1800); },
+    onclick: () => { $("#modal").classList.add("hidden"); setStat(f, v, tn); toast(f + " = " + fmt(v) + " (" + x.name + "'s)", "good", 1800); },
   }, avatar(x.id, "s"), h("div", { class: "meta" }, h("div", { class: "nm" }, x.name), h("div", { class: "sub" }, x.id === S.cur.host ? "the host" : x.series)),
     h("div", { style: { width: "120px" } }, h("div", { class: "bar-track" }, h("div", { class: "b mine", style: { width: Math.max(2, ((v - r.min) / ((r.max - r.min) || 1)) * 100) + "%" } }))),
     h("b", { class: "mono", style: { width: "70px", textAlign: "right", color: v === mine ? "var(--accent)" : "" } }, fmt(v)))));
   modal(f, h("div", {}, STAT_HELP[f] ? h("p", { class: "muted" }, STAT_HELP[f]) : null, h("p", { class: "faint" }, "Every fighter's value, highest first. Click one to use it."), list), [{ label: "Close" }]);
 }
-function setStat(f, v) {
+function setStat(f, v, tn = "stats") {
+  const T = TBL(tn);
   edit((x) => {
-    x.stats = x.stats || {};
-    const hv = hostStats(x.host)[f];
-    if (v === undefined || v === hv) delete x.stats[f]; else x.stats[f] = v;
+    x[T.key] = x[T.key] || {};
+    const hv = (T.rows[x.host] || {})[f];
+    if (v === undefined || v === hv) delete x[T.key][f]; else x[T.key][f] = v;
   }, { quiet: true });
   renderTab();
 }
-function copyGroup(g, f) {
-  const src = hostStats(f);
+function copyGroup(g, f, tn = "stats") {
+  const T = TBL(tn);
+  const src = T.rows[f] || {};
   edit((x) => {
-    x.stats = x.stats || {};
-    const hv = hostStats(x.host);
-    for (const k of g.fields) if (k in src) { if (src[k] === hv[k]) delete x.stats[k]; else x.stats[k] = src[k]; }
+    x[T.key] = x[T.key] || {};
+    const hv = T.rows[x.host] || {};
+    for (const k of g.fields) if (k in src && (tn !== "motion" || typeof src[k] === "number")) {
+      if (src[k] === hv[k]) delete x[T.key][k]; else x[T.key][k] = src[k];
+    }
   });
   toast(g.name + " copied from " + fname(f), "good");
 }
@@ -1108,15 +1167,18 @@ function tabBuild() {
   const rep = S.report;
   const built = (S.chars.find((x) => x.id === c.id) || {})._built;
   const genAt = (S.chars.find((x) => x.id === c.id) || {})._generated;
+  // A plugin older than the last generation does not match the mod tree it would be shipped with.
+  const stale = !!(built && genAt && built < genAt - 1);
   const steps = h("div", { class: "steps" },
     stepCard("1", "Check", v.errors.length ? "failed" : "done", v.errors.length ? v.errors.length + " to fix" : (v.warnings.length + " note(s)"), null),
     stepCard("2", "Generate", genAt ? "done" : "", genAt ? "generated " + ago(genAt) : "mod tree, plugin source, roster row",
       h("button", { class: "primary", disabled: v.errors.length > 0, onclick: () => runJob("generate") }, "Generate")),
-    stepCard("3", "Compile", built ? "done" : "", built ? "built " + ago(built) : "cargo skyline build (scripts that do not compile are quarantined)",
-      h("button", { disabled: !genAt, onclick: () => runJob("build") }, "Build plugin")),
-    stepCard("4", "Deploy", "", "to the console over FTP; a dry run first",
-      h("div", { class: "row" }, h("button", { disabled: !built, onclick: () => runJob("deploy-dry") }, "Dry run"),
-        h("button", { class: "primary", disabled: !built, onclick: () => confirmBox("Send " + c.name + " to the console?",
+    stepCard("3", "Compile", stale ? "failed" : built ? "done" : "", stale ? "out of date: generated since it was built — build again"
+      : built ? "built " + ago(built) : "cargo skyline build (scripts that do not compile are quarantined)",
+      h("button", { class: stale ? "primary" : "", disabled: !genAt, onclick: () => runJob("build") }, "Build plugin")),
+    stepCard("4", "Deploy", "", stale ? "build first: the plugin does not match the generated mod" : "to the console over FTP; a dry run first",
+      h("div", { class: "row" }, h("button", { disabled: !built || stale, onclick: () => runJob("deploy-dry") }, "Dry run"),
+        h("button", { class: "primary", disabled: !built || stale, onclick: () => confirmBox("Send " + c.name + " to the console?",
           "Uploads the mod folder, the plugin and the roster row. Anything already there under the same names is moved to /ultimate/disabled/, never deleted. Restart Smash afterwards.",
           "Deploy", () => runJob("deploy")) }, "Deploy"))));
   wrap.appendChild(steps);
@@ -1439,6 +1501,9 @@ function bind() {
   $("#btn-jobs").onclick = showJobs;
   $("#btn-help").onclick = help;
   $("#btn-palette").onclick = palette;
+  $("#btn-lib").onclick = () => document.querySelector(".sidebar").classList.toggle("open");
+  // On a narrow window the library is an overlay: picking a character closes it.
+  $("#library").addEventListener("click", () => document.querySelector(".sidebar").classList.remove("open"));
   $("#btn-fighters").onclick = () => compendium();
   $("#btn-theme").onclick = () => theme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
   $("#drawer-close").onclick = closeDrawer;

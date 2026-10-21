@@ -146,55 +146,10 @@ def build_env():
     return env
 
 
-def fn_at_lines(moves_rs, lines):
-    """The generated function each error line falls in."""
-    text = open(moves_rs, encoding="utf-8").read().split("\n")
-    owner, cur = {}, None
-    for i, l in enumerate(text, 1):
-        m = re.match(r'^unsafe extern "C" fn ([a-z0-9_]+)\(', l)
-        if m:
-            cur = m.group(1)
-        elif l.startswith("pub fn install"):
-            cur = None
-        owner[i] = cur
-    return sorted({owner.get(n) for n in lines if owner.get(n)})
-
-
-def build_plugin(job, char_id, rounds=4):
-    """cargo skyline build for a generated character.
-
-    A SCRIPT THAT DOES NOT COMPILE IS QUARANTINED, NOT HAND-FIXED. The dumps are decompiler output,
-    and some of it is not code (PLAN.md decision 16: never a stub that compiles). Each failing
-    function is named from the compiler's own error lines, written to quarantine.json, and the
-    character is generated again without it -- the host's own script then plays for that motion,
-    and the report says so. Up to `rounds` passes."""
-    plugin = os.path.join(generate.OUT_ROOT, char_id, "plugin")
-    if not os.path.isfile(os.path.join(plugin, "Cargo.toml")):
-        return {"ok": False, "errors": ["generate the character first"]}
+def build_plugin(job, char_id):
+    """The character's plugin, built with quarantine (generate.build)."""
     spec = json.load(open(os.path.join(CHARS, char_id + ".json"), encoding="utf-8"))
-    qpath = os.path.join(generate.OUT_ROOT, char_id, "quarantine.json")
-    quarantined = []
-    for n in range(rounds):
-        job.log("== build pass %d: cargo skyline build --release ==" % (n + 1))
-        start = len(job.lines)
-        rc = run_streamed(job, [cargo_exe(), "skyline", "build", "--release"], plugin, build_env())
-        nro = os.path.join(plugin, "target", "aarch64-skyline-switch", "release", "libcustom_%s.nro" % spec["name_id"])
-        if rc == 0 and os.path.isfile(nro):
-            return {"ok": True, "nro": os.path.relpath(nro, ROOT).replace(os.sep, "/"), "bytes": os.path.getsize(nro),
-                    "quarantined": quarantined, "passes": n + 1}
-        lines = [int(m.group(1)) for l in job.lines[start:] for m in [re.search(r"src[\\/]moves\.rs:(\d+):\d+", l)] if m]
-        bad = fn_at_lines(os.path.join(plugin, "src", "moves.rs"), lines)
-        if not bad:
-            return {"ok": False, "errors": ["the plugin did not compile (rc %d), and not in a ported script" % rc],
-                    "quarantined": quarantined}
-        old = set(json.load(open(qpath, encoding="utf-8"))) if os.path.isfile(qpath) else set()
-        json.dump(sorted(old | set(bad)), open(qpath, "w", encoding="utf-8"), indent=1)
-        quarantined += bad
-        job.log("quarantined %d script(s) that do not compile: %s" % (len(bad), ", ".join(bad)))
-        res = generate.generate(spec, db(), job.log)
-        if not res.get("ok"):
-            return res
-    return {"ok": False, "errors": ["still not compiling after %d passes" % rounds], "quarantined": quarantined}
+    return generate.build(spec, db(), job.log)
 
 
 def spec_name_id(char_id):
@@ -265,10 +220,16 @@ def preset_rat():
     moves.setdefault("fthrow", "donkey")
     moves.setdefault("neutralb", "packun")
     moves.setdefault("grab", "plizardon")
-    stats = {}
+    stats, motion = {}, {}
     gen = os.path.join(ROOT, "pikachu-moveset", "plugin", "src", "stats", "generated.rs")
     if os.path.isfile(gen):
-        text = open(gen, encoding="utf-8").read().split("pub const RAT_MOTION")[0]
+        whole = open(gen, encoding="utf-8").read()
+        # Rat of Doom's air dodges (Fox's windows), the fighter_param_motion values.
+        mtext = whole.split("pub const RAT_MOTION")[1].split("pub const")[0] if "pub const RAT_MOTION" in whole else ""
+        for kind, val, name in re.findall(r"V::(\w)\(([^)]*)\), \"([a-z0-9_]+)\"", mtext):
+            if kind in ("F", "I"):
+                motion[name] = float(val)
+        text = whole.split("pub const RAT_MOTION")[0]
         for kind, val, name in re.findall(r"V::(\w)\(([^)]*)\), \"([a-z0-9_]+)\"", text):
             if kind == "F":
                 stats[name] = float(val)
@@ -277,7 +238,7 @@ def preset_rat():
             elif kind == "B":
                 stats[name] = val == "true"
     return {"id": "preset-ratofdoom", "name": "Rat of Doom (reference)", "name_id": "ratofdoomref", "host": "pikachu",
-            "base": 130, "colours": 8, "moves": moves, "stats": stats, "color": "#c0392b", "tags": ["reference"],
+            "base": 130, "colours": 8, "moves": moves, "stats": stats, "motion": motion, "color": "#c0392b", "tags": ["reference"],
             "notes": "Rat of Doom's move map (tools/moves.tsv) and stats (plugin/src/stats/generated.rs), as a spec. "
                      "The shipped Rat of Doom is hand-built; this is what the builder makes of the same choices."}
 

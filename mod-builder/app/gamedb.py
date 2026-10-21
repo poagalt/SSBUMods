@@ -36,11 +36,13 @@ PRCDUMP = os.path.join(ROOT, "tools", "prc-tool", "target", "release", "prcdump.
 GETPARAM = os.path.join(ROOT, "tools", "prc-tool", "target", "release", "getparam.exe")
 LABELS = os.path.join(ROOT, "vendor", "param-labels", "ParamLabels.csv")
 FIGHTER_PARAM = os.path.join(EXTRACTED, "fighter", "common", "param", "fighter_param.prc")
+FIGHTER_PARAM_MOTION = os.path.join(EXTRACTED, "fighter", "common", "param", "fighter_param_motion.prc")
+MOTIONPARAM = os.path.join(ROOT, "tools", "prc-tool", "target", "release", "motionparam.exe")
 SSBH = os.path.join(ROOT, "vendor", "ssbh_lib", "ssbh_data_json.exe")
 SCALES = os.path.join(ROOT, "tools", "scales.tsv")
 ARCMAP = os.path.join(ROOT, "work", "acquire", "arc-paths.txt")
 STATUS_ROOT = os.path.join(ROOT, "vendor", "ssbu-status-all", "ghidra_scripts")
-VERSION = 7
+VERSION = 8
 
 # THE CLASS-3 TEST IS ONE `ls` (handbook/porting-a-move.md): a move whose source has its own
 # status/<Status>/ directory is a status machine, not a script. Which directories belong to a slot,
@@ -140,9 +142,10 @@ def parse_value(text):
         return t
 
 
-def read_stats():
-    """{fields: [{name, type}], rows: {fighter: {field: value}}} from fighter_param.prc's table."""
-    r = subprocess.run([PRCDUMP, FIGHTER_PARAM, LABELS, "--depth", "4"], capture_output=True, text=True)
+def read_stats(prc=FIGHTER_PARAM, typer=GETPARAM):
+    """{fields: [{name, type}], rows: {fighter: {field: value}}} from a per-fighter param table:
+    fighter_param.prc's, or fighter_param_motion.prc's (the dodges and rolls)."""
+    r = subprocess.run([PRCDUMP, prc, LABELS, "--depth", "4"], capture_output=True, text=True)
     rows = {}
     order = []
     cur = None
@@ -162,8 +165,8 @@ def read_stats():
                 cur[key] = parse_value(val)
     types = {}
     named = [k for k in order if not k.startswith("0x")]
-    if named and os.path.isfile(GETPARAM):
-        gp = subprocess.run([GETPARAM, FIGHTER_PARAM, LABELS, "mario"] + named, capture_output=True, text=True)
+    if named and os.path.isfile(typer):
+        gp = subprocess.run([typer, prc, LABELS, "mario"] + named, capture_output=True, text=True)
         for line in gp.stdout.splitlines():
             p = line.split("\t")
             if len(p) == 3:
@@ -305,6 +308,8 @@ def build():
     costumes = read_costumes()
     stats = read_stats()
     log("fighter_param: %d rows x %d fields" % (len(stats["rows"]), len(stats["fields"])))
+    motion = read_stats(FIGHTER_PARAM_MOTION, MOTIONPARAM)
+    log("fighter_param_motion: %d rows x %d fields" % (len(motion["rows"]), len(motion["fields"])))
     db = sqlite3.connect(SQLITE)
     moves = read_moves(db, fighters)
     log("moves: %d fighters" % len(moves))
@@ -334,6 +339,8 @@ def build():
         "slots": [{"id": s[0], "label": s[1], "group": s[2], "kinds": s[3]} for s in catalog.SLOTS],
         "slot_groups": catalog.SLOT_GROUPS,
         "stats": stats,
+        "motion": motion,
+        "motion_groups": [{"name": n, "prefix": p} for n, p in catalog.MOTION_GROUPS],
         "stat_groups": [{"name": n, "fields": fs, "coupled": c} for n, fs, c in catalog.STAT_GROUPS],
         "coupled": catalog.COUPLED,
         "moves": moves,

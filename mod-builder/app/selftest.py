@@ -45,8 +45,8 @@ def main():
     db = gamedb.load()
     rnd = random.Random(args.seed)
     srcs = [f["id"] for f in db["fighters"] if f["source"] == "ok"]
-    exe, env = cargo()
     failed = 0
+    quarantines = 0
     for i, host in enumerate(args.hosts.split(",")):
         moves = {}
         for slot in db["slots"]:
@@ -67,20 +67,16 @@ def main():
             continue
         line = "%-10s %d slots, %d scripts, %d animations" % (host, r["counts"]["ported"], r["counts"]["scripts"], r["counts"]["animations"])
         if args.build:
-            if not exe:
-                print("  !! no cargo on PATH; generate only")
-                args.build = False
-            else:
-                plugin = os.path.join(generate.OUT_ROOT, cid, "plugin")
-                b = subprocess.run([exe, "skyline", "build", "--release"], cwd=plugin, env=env, capture_output=True, text=True)
-                errs = [l for l in re.sub(r"\x1b\[[0-9;]*m", "", b.stdout + b.stderr).splitlines() if l.startswith("error")]
-                if b.returncode != 0:
-                    failed += 1
-                    print("  FAIL %s; does not compile: %s" % (line, "; ".join(errs[:3])))
-                    continue
-                line += ", compiles"
+            b = generate.build(spec, db)
+            if not b.get("ok"):
+                failed += 1
+                print("  FAIL %s; does not compile: %s" % (line, b.get("errors")))
+                continue
+            q = b.get("quarantined") or []
+            line += ", compiles" + (" after quarantining %d script(s): %s" % (len(q), ", ".join(q)) if q else " in one pass")
+            quarantines += len(q)
         print("  ok   %s (%.0fs)" % (line, time.time() - t0))
-    print("\n%d character(s), %d failed" % (len(args.hosts.split(",")), failed))
+    print("\n%d character(s), %d failed, %d script(s) quarantined in all" % (len(args.hosts.split(",")), failed, quarantines))
     sys.exit(1 if failed else 0)
 
 

@@ -20,6 +20,7 @@
 //!     host_layout=0x...            hash40("ui_chara_<host>_00")
 //!     costumes=120,121
 //!     stat=0x0607cd5541;f;110.0;weight     hash; f|i|b|e; value; name
+//!     motion=0x...;f;40.0;escape_air_cancel_frame   a fighter_param_motion value (dodges, rolls)
 //!
 //! A file that does not read cleanly, or whose row collides with one already registered (the same
 //! ui_chara, or the same host with an overlapping costume), is skipped and logged. Nothing else
@@ -32,6 +33,8 @@ pub struct Loaded {
     pub row: &'static Row,
     pub kind: i32,
     pub fields: &'static [(u64, V, &'static str)],
+    /// fighter_param_motion values, answered by src/params' script-param hook (stats::motion_for).
+    pub motion: &'static [(u64, V, &'static str)],
 }
 
 const DIRS: &[&str] = &["sd:/ultimate/rat-roster", "sdmc:/ultimate/rat-roster"];
@@ -46,13 +49,14 @@ fn hex(v: &str) -> Option<u64> {
     u64::from_str_radix(v.trim().trim_start_matches("0x"), 16).ok()
 }
 
-fn parse(text: &str) -> Result<(Row, i32, Vec<(u64, V, &'static str)>), String> {
+fn parse(text: &str) -> Result<(Row, i32, Vec<(u64, V, &'static str)>, Vec<(u64, V, &'static str)>), String> {
     let mut name = None;
     let mut name_id = None;
     let mut kind = None;
     let (mut ui_chara, mut layout, mut host, mut host_layout) = (None, None, None, None);
     let mut costumes: Vec<usize> = Vec::new();
     let mut fields = Vec::new();
+    let mut motion = Vec::new();
     let mut format = None;
     for raw in text.lines() {
         let line = raw.trim();
@@ -76,7 +80,8 @@ fn parse(text: &str) -> Result<(Row, i32, Vec<(u64, V, &'static str)>), String> 
                     costumes.push(c.trim().parse::<usize>().map_err(|_| format!("bad costume {c}"))?);
                 }
             }
-            "stat" => {
+            "stat" | "motion" => {
+                let into_motion = k.trim() == "motion";
                 let p: Vec<&str> = v.split(';').collect();
                 if p.len() != 4 {
                     return Err(format!("bad stat line: {v}"));
@@ -89,7 +94,11 @@ fn parse(text: &str) -> Result<(Row, i32, Vec<(u64, V, &'static str)>), String> 
                     "e" => V::E(p[2].parse::<i32>().map_err(|_| format!("bad enum {}", p[2]))?),
                     t => return Err(format!("bad stat type {t}")),
                 };
-                fields.push((hash, value, leak(p[3].trim())));
+                if into_motion {
+                    motion.push((hash, value, leak(p[3].trim())));
+                } else {
+                    fields.push((hash, value, leak(p[3].trim())));
+                }
             }
             _ => {}
         }
@@ -118,7 +127,7 @@ fn parse(text: &str) -> Result<(Row, i32, Vec<(u64, V, &'static str)>), String> 
         costumes: Box::leak(costumes.into_boxed_slice()),
         calls: None,
     };
-    Ok((row, kind, fields))
+    Ok((row, kind, fields, motion))
 }
 
 fn collides(a: &Row, b: &Row) -> bool {
@@ -142,7 +151,7 @@ fn load() -> Vec<Loaded> {
             }
         };
         match parse(&text) {
-            Ok((row, kind, fields)) => {
+            Ok((row, kind, fields, motion)) => {
                 if let Some(other) = super::BUILT_IN.iter().copied().chain(out.iter().map(|l| l.row)).find(|o| collides(&row, o)) {
                     crate::telemetry::sink::diag(format!(
                         "[rat] ROSTER {name}: {} collides with {} (same id, or the same host with an overlapping costume); skipped",
@@ -150,9 +159,10 @@ fn load() -> Vec<Loaded> {
                     continue;
                 }
                 crate::telemetry::sink::diag(format!(
-                    "[rat] ROSTER {name}: {} ({:#x}) on kind {kind}, costumes {:?}, {} stat(s)",
-                    row.name, row.ui_chara, row.costumes, fields.len()));
-                out.push(Loaded { row: Box::leak(Box::new(row)), kind, fields: Box::leak(fields.into_boxed_slice()) });
+                    "[rat] ROSTER {name}: {} ({:#x}) on kind {kind}, costumes {:?}, {} stat(s), {} dodge value(s)",
+                    row.name, row.ui_chara, row.costumes, fields.len(), motion.len()));
+                out.push(Loaded { row: Box::leak(Box::new(row)), kind, fields: Box::leak(fields.into_boxed_slice()),
+                                  motion: Box::leak(motion.into_boxed_slice()) });
             }
             Err(e) => crate::telemetry::sink::diag(format!("[rat] ROSTER {name}: {e}; skipped")),
         }

@@ -138,6 +138,17 @@ STAT_GROUPS = [
     ("Shield & guard", ["shield_size", "shield_break_y", "guard_off_cancel_frame", "shield_strength_mul"], None),
     ("Smash charge", ["attack_4_hold_scale", "attack_4_hold_frame"], None),
 ]
+# fighter_param_motion fields, grouped by the prefix the game names them with. The longest prefix
+# wins, so the directional air dodge is not filed under the neutral one.
+MOTION_GROUPS = [
+    ("Spot dodge", "escape_n_"),
+    ("Forward roll", "escape_f_"),
+    ("Back roll", "escape_b_"),
+    ("Directional air dodge", "escape_air_slide_"),
+    ("Air dodge", "escape_air_"),
+    ("Other dodges", "escape_"),
+]
+
 COUPLED = {
     "jumps": "Jump heights are initial velocities: they only give a fighter's jump at that fighter's "
              "gravity (air_accel_y). Copy the whole group from one fighter, or check the heights in game.",

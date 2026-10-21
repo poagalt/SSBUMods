@@ -73,6 +73,8 @@ struct Split {
     kind: i32,
     costumes: &'static [usize],
     fields: &'static [(u64, V, &'static str)],
+    /// fighter_param_motion values (dodges, rolls), answered from src/params: `motion_for`.
+    motion: &'static [(u64, V, &'static str)],
 }
 
 /// The splits, built once by `install`: the kinds are lazy statics, so this cannot be a const, and
@@ -525,10 +527,18 @@ pub unsafe fn observe(boma: *mut BattleObjectModuleAccessor, object: u64, key: u
                 s.name, WATCH[i].1, held, want.unwrap_or_else(|| "(not a split field)".into())));
 }
 
-/// Rat of Doom's own air-dodge values, for src/params' script-param hook: (key) -> value, for a
-/// Rat of Doom asking the motion table.
-pub fn motion(key: u64) -> Option<f32> {
-    RAT_MOTION.iter().find(|(k, _, _)| *k == key).map(|(_, v, _)| match v {
+/// A split fighter's own fighter_param_motion value, for src/params' script-param hook: Rat of
+/// Doom's air dodges, and each generated character's dodges and rolls (charaslot/roster.rs). None
+/// for every other object, so the hook falls through to the game.
+pub unsafe fn motion_for(boma: *mut BattleObjectModuleAccessor, key: u64) -> Option<f32> {
+    // Rat of Doom answers by costume even if his setup was not recorded as a split, as this hook
+    // did before the generated characters' rows existed: his air dodges never depend on setup.
+    let table: &[(u64, V, &str)] = match split_fighter(boma) {
+        Some((split, _)) => splits()[split].motion,
+        None if crate::charaslot::is_rat_costume(boma) => RAT_MOTION,
+        None => return None,
+    };
+    table.iter().find(|(k, _, _)| *k == key).map(|(_, v, _)| match v {
         V::F(f) => *f,
         V::I(i) => *i as f32,
         V::B(b) => *b as u8 as f32,
@@ -557,12 +567,12 @@ pub fn install() {
             return;
         }
         SPLITS = vec![
-            Split { name: "Rat of Doom", kind: *FIGHTER_KIND_PIKACHU, costumes: crate::charaslot::RAT_COSTUMES, fields: RAT_FIELDS },
-            Split { name: "George", kind: *FIGHTER_KIND_DIDDY, costumes: crate::charaslot::GEORGE_COSTUMES, fields: GEORGE_FIELDS },
+            Split { name: "Rat of Doom", kind: *FIGHTER_KIND_PIKACHU, costumes: crate::charaslot::RAT_COSTUMES, fields: RAT_FIELDS, motion: RAT_MOTION },
+            Split { name: "George", kind: *FIGHTER_KIND_DIDDY, costumes: crate::charaslot::GEORGE_COSTUMES, fields: GEORGE_FIELDS, motion: &[] },
         ];
         // The generated characters' rows (charaslot/roster.rs), each with the stats its file names.
         for l in crate::charaslot::roster::loaded() {
-            SPLITS.push(Split { name: l.row.name, kind: l.kind, costumes: l.row.costumes, fields: l.fields });
+            SPLITS.push(Split { name: l.row.name, kind: l.kind, costumes: l.row.costumes, fields: l.fields, motion: l.motion });
         }
         ENABLED = true;
     }

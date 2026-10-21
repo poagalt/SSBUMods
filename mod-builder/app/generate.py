@@ -179,6 +179,12 @@ def validate(spec, db):
                         % (opts.get("damage_mul", 1.0), opts.get("kbg_mul", 1.0)))
     if opts.get("scale_hitboxes", True) is False:
         warnings.append("size correction is off: each ported move keeps its source's world reach, so a big source on a small host reaches past the body")
+    mtypes = {f["name"]: f["type"] for f in db.get("motion", {}).get("fields", [])}
+    for k, v in (spec.get("motion") or {}).items():
+        if k not in mtypes:
+            errors.append("unknown dodge stat %s" % k)
+        elif not isinstance(v, (int, float)) or isinstance(v, bool):
+            errors.append("%s must be a number" % k)
     stats = spec.get("stats") or {}
     types = {f["name"]: f["type"] for f in db["stats"]["fields"]}
     for k, v in stats.items():
@@ -475,6 +481,25 @@ COLOUR_READ = re.compile(r"WorkModule::get_int\(agent\.module_accessor, \*FIGHTE
 
 
 _KNOWN_MACROS = None
+_ARITY = {}
+
+
+def macro_arity(name):
+    """How many arguments macros::NAME takes after the agent, from its signature in smash_script's
+    (or acmd_ext's) source, or None when the signature cannot be read."""
+    known_macros()
+    return _ARITY.get(name)
+
+
+def _read_arity(text):
+    for m in re.finditer(r"pub (?:unsafe )?fn ([A-Za-z0-9_]+)\s*(?:<[^>]*>)?\s*\(", text):
+        i, depth = m.end(), 1
+        while i < len(text) and depth:
+            depth += {"(": 1, ")": -1}.get(text[i], 0)
+            i += 1
+        params = [x for x in split_args(text[m.end():i - 1]) if x.strip()]
+        if params and "L2CAgentBase" in params[0]:
+            _ARITY.setdefault(m.group(1), len(params) - 1)
 
 
 def known_macros():
@@ -497,9 +522,32 @@ def known_macros():
     roots.append(os.path.join(RAT_PLUGIN, "src", "acmd_ext", "mod.rs"))
     for r in roots:
         if os.path.isfile(r):
-            names |= set(re.findall(r"pub (?:unsafe )?fn ([A-Za-z0-9_]+)", open(r, encoding="utf-8").read()))
+            text = open(r, encoding="utf-8").read()
+            names |= set(re.findall(r"pub (?:unsafe )?fn ([A-Za-z0-9_]+)", text))
+            _read_arity(text)
     _KNOWN_MACROS = names
     return names
+
+
+MACRO_CALL = re.compile(r"(\bmacros::([A-Za-z0-9_]+)\(agent,\s*)(.*)(\);\s*)$")
+
+
+def fit_arity(line):
+    """A macro call written with more arguments than the crate's macro takes keeps the ones it
+    takes (the dumps carry trailing arguments a later game added, RUMBLE_HIT's fourth); one with
+    fewer is returned as None, to be dropped."""
+    m = MACRO_CALL.search(line)
+    if not m:
+        return line
+    want = macro_arity(m.group(2))
+    if want is None:
+        return line
+    args = split_args(m.group(3))
+    if len(args) == want:
+        return line
+    if len(args) > want:
+        return line[:m.start()] + m.group(1) + ", ".join(args[:want]) + m.group(4)
+    return None
 
 
 UNKNOWN_CALL = re.compile(r"\bmacros::([A-Za-z0-9_]+)\(")
@@ -507,10 +555,13 @@ BARE_ARGN = re.compile(r"^\s*[A-Z][A-Z0-9_]*_arg\d+\(")
 
 
 def unexported(line):
-    """A statement calling a macro the crate does not export, or the dump's bare `NAME_argN(...)`
-    spelling: dropped with its block, as tools/reach deforeign drops them."""
+    """A statement calling a macro the crate does not export, or with fewer arguments than it
+    takes, or the dump's bare `NAME_argN(...)` spelling: dropped with its block, as tools/reach
+    deforeign drops them."""
     known = known_macros()
     if BARE_ARGN.search(line):
+        return True
+    if fit_arity(line) is None:
         return True
     return bool(known) and any(m not in known for m in UNKNOWN_CALL.findall(line))
 
@@ -539,6 +590,9 @@ def sanitize(lines):
             l = l.replace("physics(", "physics!(agent, ", 1)
         for pat, sub in API_FIXES:
             l = pat.sub(sub, l)
+        fitted = fit_arity(l)
+        if fitted is not None:
+            l = fitted
         # The dump's function spelling of smash_script's effect! macro, like physics! above.
         if st.startswith("effect(*"):
             l = l.replace("effect(", "effect!(agent, ", 1)
@@ -994,6 +1048,13 @@ def generate(spec, db=None, progress=None):
         elif f["type"] == "float":
             v = repr(float(v))
         lines.append("stat=%s;%s;%s;%s" % (f["hash"], code[f["type"]], v, f["name"]))
+    # The dodges and rolls (fighter_param_motion): no per-instance copy, read by the status scripts,
+    # so the roster owner answers them in its script-param hook for this character, as it does Rat
+    # of Doom's air dodges. Answered as floats, the table's own type.
+    mtypes = {f["name"]: f["type"] for f in db.get("motion", {}).get("fields", [])}
+    for k, v in sorted((spec.get("motion") or {}).items()):
+        if k in mtypes and isinstance(v, (int, float)) and not isinstance(v, bool):
+            lines.append("motion=%s;f;%r;%s" % (hx(k), float(v), k))
     with open(os.path.join(out, "roster", name_id + ".row"), "w", encoding="utf-8", newline="\n") as fh:
         fh.write("\n".join(lines) + "\n")
 
@@ -1007,6 +1068,75 @@ def generate(spec, db=None, progress=None):
     }
     json.dump(result, open(os.path.join(out, "report.json"), "w", encoding="utf-8"), indent=2)
     return result
+
+
+def cargo_env():
+    home = os.path.expanduser("~")
+    path = os.pathsep.join([os.path.join(home, ".cargo", "bin"), os.environ.get("PATH", ""), os.path.join(home, "w64devkit", "bin")])
+    return shutil.which("cargo", path=path), dict(os.environ, PATH=path)
+
+
+def nro_path(spec):
+    return os.path.join(OUT_ROOT, spec["id"], "plugin", "target", "aarch64-skyline-switch", "release", "libcustom_%s.nro" % spec["name_id"])
+
+
+def fn_at_lines(moves_rs, lines):
+    """The generated function each compiler error line falls in."""
+    owner, cur = {}, None
+    for i, l in enumerate(open(moves_rs, encoding="utf-8").read().split("\n"), 1):
+        m = re.match(r'^unsafe extern "C" fn ([a-z0-9_]+)\(', l)
+        if m:
+            cur = m.group(1)
+        elif l.startswith("pub fn install"):
+            cur = None
+        owner[i] = cur
+    return sorted({owner.get(n) for n in lines if owner.get(n)})
+
+
+def build(spec, db=None, log=None, rounds=4):
+    """cargo skyline build, quarantining what does not compile.
+
+    A SCRIPT THAT DOES NOT COMPILE IS QUARANTINED, NOT HAND-FIXED (PLAN.md decision 16: never a stub
+    that compiles). Each failing function is named from the compiler's own error lines, recorded
+    in quarantine.json, and the character generated again without it -- the host's own script then
+    plays for that motion, and the report says so."""
+    log = log or (lambda m: None)
+    exe, env = cargo_env()
+    if not exe:
+        return {"ok": False, "errors": ["cargo is not installed (looked in ~/.cargo/bin and PATH)"]}
+    plugin = os.path.join(OUT_ROOT, spec["id"], "plugin")
+    if not os.path.isfile(os.path.join(plugin, "Cargo.toml")):
+        return {"ok": False, "errors": ["generate the character first"]}
+    qpath = os.path.join(OUT_ROOT, spec["id"], "quarantine.json")
+    quarantined = []
+    ansi = re.compile(r"\x1b\[[0-9;]*m")
+    for n in range(rounds):
+        log("== build pass %d: cargo skyline build --release ==" % (n + 1))
+        p = subprocess.Popen([exe, "skyline", "build", "--release"], cwd=plugin, env=env, stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace")
+        lines = []
+        for line in p.stdout:
+            line = ansi.sub("", line.rstrip("\n"))
+            lines.append(line)
+            log(line)
+        rc = p.wait()
+        nro = nro_path(spec)
+        if rc == 0 and os.path.isfile(nro):
+            return {"ok": True, "nro": os.path.relpath(nro, ROOT).replace(os.sep, "/"), "bytes": os.path.getsize(nro),
+                    "quarantined": quarantined, "passes": n + 1}
+        at = [int(m.group(1)) for l in lines for m in [re.search(r"src[\\/]moves\.rs:(\d+):\d+", l)] if m]
+        bad = fn_at_lines(os.path.join(plugin, "src", "moves.rs"), at)
+        if not bad:
+            return {"ok": False, "errors": ["the plugin did not compile (rc %d), and not in a ported script" % rc],
+                    "quarantined": quarantined}
+        old = set(json.load(open(qpath, encoding="utf-8"))) if os.path.isfile(qpath) else set()
+        json.dump(sorted(old | set(bad)), open(qpath, "w", encoding="utf-8"), indent=1)
+        quarantined += bad
+        log("quarantined %d script(s) that do not compile: %s" % (len(bad), ", ".join(bad)))
+        res = generate(spec, db, log)
+        if not res.get("ok"):
+            return res
+    return {"ok": False, "errors": ["still not compiling after %d passes" % rounds], "quarantined": quarantined}
 
 
 ANGLES = {"attack_s3_hi": "attack_s3_s", "attack_s3_lw": "attack_s3_s",

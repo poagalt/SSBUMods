@@ -290,3 +290,22 @@ pre.code { background: var(--bg2); border: 1px solid var(--line); border-radius:
 @keyframes sweep { from { transform: translateX(-100%); } to { transform: translateX(300%); } }
 .button-link { display: inline-block; background: linear-gradient(135deg, var(--accent), var(--accent2)); color: var(--accent-ink); border-radius: var(--radius-s); padding: 6px 12px; text-decoration: none; font-weight: 600; }
 .button-link:hover { filter: brightness(1.08); }
+
+/* ---- narrow windows: the header stacks, the long status line hides ---- */
+@media (max-width: 1000px) {
+  .brand-sub { display: none; }
+  .topbar-actions kbd { display: none; }
+  .char-head { flex-wrap: wrap; }
+  .char-title { flex: 1 1 260px; }
+  .char-actions { flex: 1 1 100%; justify-content: flex-start; }
+  .editor { padding: 14px 12px 40px; }
+  .field { grid-template-columns: 1fr; gap: 4px; }
+  .field .hint { grid-column: 1; }
+  .steps { grid-template-columns: 1fr 1fr; }
+  .bar-row { grid-template-columns: 90px 1fr 50px; }
+}
+.lib-toggle { display: none; font-size: 18px; }
+@media (max-width: 820px) {
+  .lib-toggle { display: inline-block; }
+  .sidebar.open { display: flex; position: fixed; top: 56px; left: 0; bottom: 0; width: min(320px, 88vw); z-index: 45; box-shadow: var(--shadow); animation: slide .2s ease both; }
+}

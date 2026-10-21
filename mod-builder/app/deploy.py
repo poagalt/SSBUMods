@@ -114,6 +114,11 @@ def deploy(spec, go, log):
                 if not os.path.isfile(p)]
     if problems:
         return {"ok": False, "errors": ["%s the character first" % problems[0]]}
+    report = os.path.join(out, "report.json")
+    if os.path.isfile(report) and os.path.getmtime(nro) < os.path.getmtime(report) - 1:
+        # The plugin's scripts are named for the motion list it was generated with: shipping it with
+        # a newer mod tree points motions at scripts that are not there.
+        return {"ok": False, "errors": ["the plugin is older than the last generation: build it again first"]}
     target = "/ultimate/mods/" + safe_folder(spec["name"])
     plugin_path = PLUGINS + "/libcustom_%s.nro" % spec["name_id"]
     roster_path = ROSTER_DIR + "/" + spec["name_id"] + ".row"
