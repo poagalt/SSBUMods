@@ -1,0 +1,170 @@
+"""A generated character onto the console's SD card, over FTP, the way the project's own tools do it.
+
+THE RULES, each from a tool that paid for it:
+  * one console, named in .console-host.local; no default (tools/console.sh)
+  * the FTP server's shape is detected, not assumed: sys-ftpd (a login, the card at the root) or
+    sphaira (anonymous, the card under /sdmc:) (tools/console.sh)
+  * nothing on the card is deleted: an existing install is moved aside to /ultimate/disabled/
+    first (the project's standing rule)
+  * every upload is verified: file sizes by listing, the plugin by md5 read back
+    (tools/deploy.sh, tools/george-slot.py)
+  * a dry run prints the plan and changes nothing
+The password is read from .ftp-credentials.local and never printed.
+"""
+import hashlib
+import json
+import os
+import re
+import subprocess
+import time
+import urllib.parse
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+OUT_ROOT = os.path.join(ROOT, "work", "builder", "out")
+PLUGINS = "/atmosphere/contents/01006A800016E000/romfs/skyline/plugins"
+ROSTER_DIR = "/ultimate/rat-roster"
+PORT = 5000
+
+
+def console_info():
+    hp = os.path.join(ROOT, ".console-host.local")
+    host = open(hp).read().strip() if os.path.isfile(hp) else None
+    return {"host": host, "credentials": os.path.isfile(os.path.join(ROOT, ".ftp-credentials.local")),
+            "plugins": PLUGINS, "roster": ROSTER_DIR}
+
+
+class Card:
+    def __init__(self, log):
+        info = console_info()
+        if not info["host"]:
+            raise RuntimeError("no console set: write its address to .console-host.local")
+        self.host, self.log = info["host"], log
+        pw_path = os.path.join(ROOT, ".ftp-credentials.local")
+        self._pw = open(pw_path).read().strip() if os.path.isfile(pw_path) else ""
+        self.user, self.root = self._profile()
+
+    def _curl(self, args, user=None, timeout=300):
+        u = user or self.user
+        auth = "%s:%s" % (u, self._pw if u != "anonymous" else "")
+        return subprocess.run(["curl", "-s", "--max-time", str(timeout), "-u", auth] + args, capture_output=True)
+
+    def _profile(self):
+        for user in (("poaga", "anonymous") if self._pw else ("anonymous",)):
+            r = self._curl(["-l", "--connect-timeout", "4", "ftp://%s:%d/" % (self.host, PORT)], user=user, timeout=8)
+            if r.returncode == 0 and r.stdout.strip():
+                names = r.stdout.decode("utf-8", "replace").replace("\r", "").split("\n")
+                return user, "/sdmc:" if "sdmc:" in names else ""
+        raise RuntimeError("FTP unreachable on %s:%d -- is the FTP server running?" % (self.host, PORT))
+
+    def url(self, path):
+        return "ftp://%s:%d%s" % (self.host, PORT, urllib.parse.quote(self.root + path))
+
+    def listing(self, path, missing_ok=True):
+        """(size, relative path) of every file under path; [] if the directory is absent."""
+        r = self._curl([self.url(path.rstrip("/") + "/")])
+        if r.returncode != 0:
+            if missing_ok and r.returncode in (9, 78):
+                return []
+            raise RuntimeError("could not list %s (curl rc %d)" % (path, r.returncode))
+        out = []
+        for line in r.stdout.decode("utf-8", "replace").splitlines():
+            f = line.split(None, 8)
+            if len(f) < 9 or f[8] in (".", ".."):
+                continue
+            if f[0].startswith("d"):
+                out += [(sz, f[8] + "/" + rel) for sz, rel in self.listing(path.rstrip("/") + "/" + f[8])]
+            else:
+                out.append((int(f[4]), f[8]))
+        return out
+
+    def mkdirs(self, path):
+        parts = path.strip("/").split("/")
+        for i in range(1, len(parts) + 1):
+            self._curl([self.url("/"), "-Q", "MKD %s/%s" % (self.root, "/".join(parts[:i])), "-o", os.devnull])
+
+    def rename(self, src, dst):
+        self.mkdirs(os.path.dirname(dst))
+        r = self._curl([self.url("/"), "-Q", "RNFR %s%s" % (self.root, src), "-Q", "RNTO %s%s" % (self.root, dst), "-o", os.devnull])
+        return r.returncode == 0
+
+    def put(self, local, remote):
+        r = self._curl(["--ftp-create-dirs", "-T", local, self.url(remote)])
+        return r.returncode == 0
+
+    def get(self, remote, local):
+        r = self._curl([self.url(remote), "-o", local])
+        return r.returncode == 0 and os.path.isfile(local)
+
+
+def md5(path):
+    return hashlib.md5(open(path, "rb").read()).hexdigest()
+
+
+def safe_folder(name):
+    return re.sub(r"[^A-Za-z0-9 ._()&'-]+", "", name).strip() or "Custom fighter"
+
+
+def deploy(spec, go, log):
+    out = os.path.join(OUT_ROOT, spec["id"])
+    mod = os.path.join(out, "mod")
+    roster = os.path.join(out, "roster", spec["name_id"] + ".row")
+    nro = os.path.join(out, "plugin", "target", "aarch64-skyline-switch", "release", "libcustom_%s.nro" % spec["name_id"])
+    problems = [what for what, p in (("generate", os.path.join(mod, "config.json")), ("generate", roster), ("build", nro))
+                if not os.path.isfile(p)]
+    if problems:
+        return {"ok": False, "errors": ["%s the character first" % problems[0]]}
+    target = "/ultimate/mods/" + safe_folder(spec["name"])
+    plugin_path = PLUGINS + "/libcustom_%s.nro" % spec["name_id"]
+    roster_path = ROSTER_DIR + "/" + spec["name_id"] + ".row"
+    local = []
+    for b, _d, names in os.walk(mod):
+        for f in names:
+            local.append(os.path.relpath(os.path.join(b, f), mod).replace(os.sep, "/"))
+    log("plan:")
+    log("  1. if %s exists, move it to /ultimate/disabled/builder-%s-<time>/ (nothing is deleted)" % (target, spec["id"]))
+    log("  2. upload %d file(s) to %s, and verify their sizes" % (len(local), target))
+    log("  3. upload libcustom_%s.nro (%d bytes) to the skyline plugins folder, and verify its md5" % (spec["name_id"], os.path.getsize(nro)))
+    log("  4. upload the roster row to %s for the roster owner (Rat of Doom's plugin) to read at boot" % roster_path)
+    card = Card(log)
+    log("console %s, FTP as %s%s" % (card.host, card.user, ", card under /sdmc:" if card.root else ""))
+    existing = card.listing(target)
+    old_plugin = [rel for _s, rel in card.listing(PLUGINS) if rel == "libcustom_%s.nro" % spec["name_id"]]
+    if existing:
+        log("  %s holds %d file(s) now: it will be moved aside" % (target, len(existing)))
+    if old_plugin:
+        log("  an earlier libcustom_%s.nro is on the card: it will be moved aside" % spec["name_id"])
+    if not go:
+        log("(dry run: nothing changed; deploy for real to apply)")
+        return {"ok": True, "dry": True, "files": len(local), "target": target}
+    stamp = time.strftime("%Y%m%d-%H%M%S")
+    parked = "/ultimate/disabled/builder-%s-%s" % (spec["id"], stamp)
+    if existing:
+        if not card.rename(target, parked + "/mod") or card.listing(target):
+            return {"ok": False, "errors": ["could not move the earlier install aside; nothing uploaded"]}
+        log("moved the earlier install to %s/mod" % parked)
+    if old_plugin:
+        if not card.rename(plugin_path, parked + "/libcustom_%s.nro" % spec["name_id"]):
+            return {"ok": False, "errors": ["could not move the earlier plugin aside; nothing uploaded"]}
+    for i, rel in enumerate(sorted(local), 1):
+        if not card.put(os.path.join(mod, rel), target + "/" + rel):
+            return {"ok": False, "errors": ["upload of %s failed" % rel]}
+        if i % 10 == 0 or i == len(local):
+            log("  uploaded %d/%d" % (i, len(local)))
+    remote = dict((p, s) for s, p in card.listing(target))
+    bad = [rel for rel in local if remote.get(rel) != os.path.getsize(os.path.join(mod, rel))]
+    if bad:
+        return {"ok": False, "errors": ["%d file(s) wrong on the card after upload, e.g. %s" % (len(bad), bad[:3])]}
+    log("verified %d file(s) by size" % len(local))
+    if not card.put(nro, plugin_path):
+        return {"ok": False, "errors": ["the plugin did not upload"]}
+    back = os.path.join(out, "work", "nro.readback")
+    if not card.get(plugin_path, back) or md5(back) != md5(nro):
+        return {"ok": False, "errors": ["the plugin did not arrive intact"]}
+    log("plugin verified, md5 %s" % md5(nro)[:8])
+    card.mkdirs(ROSTER_DIR)
+    if not card.put(roster, roster_path):
+        return {"ok": False, "errors": ["the roster row did not upload"]}
+    log("roster row uploaded: %s" % roster_path)
+    log("done. Restart Smash: ARCropolis reads config.json and the roster owner reads its rows at boot.")
+    return {"ok": True, "dry": False, "files": len(local), "target": target, "parked": parked if (existing or old_plugin) else None}

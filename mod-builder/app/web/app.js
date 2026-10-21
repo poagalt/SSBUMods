@@ -1,0 +1,1150 @@
+/* Fighter Builder -- the GUI. Vanilla JS, no build step: one state object, small render functions,
+   and a JSON API (mod-builder/app/server.py). Every number shown comes from the Game Database. */
+"use strict";
+
+const S = {
+  db: null, fighters: {}, slotById: {}, statType: {}, statRange: {},
+  chars: [], rows: [], cur: null, tab: "identity",
+  hist: [], fut: [], saveTimer: null, dirty: false,
+  validation: { errors: [], warnings: [] }, validateTimer: null,
+  jobs: {}, activeJob: {}, report: null,
+  ui: {
+    hostSearch: "", hostSort: "name", hostFilter: "all",
+    statSearch: "", statChanged: false, statOther: false,
+    moveFilter: "all",
+    browser: { slot: null, sort: "fighter", asc: true, search: "", klass: "all", pick: null, sameScale: false, noArticles: false, order: [] },
+    statSort: "group", compare: "",
+  },
+};
+
+// ---- tiny DOM helpers ---------------------------------------------------------------------------
+const $ = (sel, root = document) => root.querySelector(sel);
+function h(tag, attrs, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) {
+    if (v === false || v === null || v === undefined) continue;
+    if (k === "class") el.className = v;
+    else if (k === "style" && typeof v === "object") Object.assign(el.style, v);
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (k === "html") el.innerHTML = v;
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat(Infinity)) {
+    if (kid === null || kid === undefined || kid === false) continue;
+    el.appendChild(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  }
+  return el;
+}
+const svgNS = "http://www.w3.org/2000/svg";
+function s(tag, attrs, ...kids) {
+  const el = document.createElementNS(svgNS, tag);
+  for (const [k, v] of Object.entries(attrs || {})) if (v !== null && v !== undefined) el.setAttribute(k, v);
+  for (const kid of kids.flat(Infinity)) if (kid !== null && kid !== undefined) el.appendChild(kid instanceof Node ? kid : document.createTextNode(String(kid)));
+  return el;
+}
+const clone = (o) => JSON.parse(JSON.stringify(o));
+const fmt = (v, d = 3) => {
+  if (v === null || v === undefined || v === "") return "–";
+  if (typeof v === "number") return Number.isInteger(v) ? String(v) : String(+v.toFixed(d));
+  return String(v);
+};
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, {
+    method: opts.method || "GET",
+    headers: opts.body ? { "Content-Type": "application/json" } : {},
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const text = await r.text();
+  let data;
+  try { data = text ? JSON.parse(text) : {}; } catch { data = { error: text }; }
+  if (!r.ok) throw new Error(data.error || ("HTTP " + r.status));
+  return data;
+}
+
+function toast(msg, kind = "info", ms = 3200) {
+  const t = h("div", { class: "toast " + kind }, msg);
+  $("#toasts").appendChild(t);
+  setTimeout(() => { t.style.opacity = "0"; t.style.transition = "opacity .3s"; setTimeout(() => t.remove(), 320); }, ms);
+}
+
+function modal(title, body, actions) {
+  const card = $("#modal-card");
+  card.innerHTML = "";
+  card.appendChild(h("h2", {}, title));
+  card.appendChild(typeof body === "string" ? h("p", { class: "muted" }, body) : body);
+  const row = h("div", { class: "modal-actions" });
+  const close = () => $("#modal").classList.add("hidden");
+  for (const a of actions || [{ label: "Close" }]) {
+    row.appendChild(h("button", { class: a.kind || "", onclick: () => { close(); a.run && a.run(); } }, a.label));
+  }
+  card.appendChild(row);
+  $("#modal").classList.remove("hidden");
+}
+function confirmBox(title, body, label, run, kind = "primary") {
+  modal(title, body, [{ label: "Cancel" }, { label, kind, run }]);
+}
+
+// ---- fighters: colour and avatar --------------------------------------------------------------
+function hue(str) {
+  let x = 0;
+  for (const c of str) x = (x * 31 + c.charCodeAt(0)) >>> 0;
+  return x % 360;
+}
+function fighterColour(id) {
+  const f = S.fighters[id];
+  return `hsl(${hue((f && f.series) || id)} 62% 48%)`;
+}
+function initials(name) {
+  const parts = String(name).replace(/[^A-Za-z0-9 .&]/g, "").split(/[\s.&]+/).filter(Boolean);
+  return ((parts[0] || "?")[0] + (parts[1] ? parts[1][0] : (parts[0] || "")[1] || "")).toUpperCase();
+}
+function avatar(id, size = "") {
+  const f = S.fighters[id] || { name: id };
+  return h("div", { class: "avatar " + size, style: { background: `linear-gradient(135deg, ${fighterColour(id)}, hsl(${(hue((f.series || id)) + 40) % 360} 60% 35%))` }, title: f.name }, initials(f.name));
+}
+function charAvatar(spec, size = "") {
+  const c = spec.color || "#ff7a45";
+  return h("div", { class: "avatar " + size, style: { background: `linear-gradient(135deg, ${c}, ${shade(c, -30)})` } }, initials(spec.name || "?"));
+}
+function shade(hex, pct) {
+  const m = /^#?([0-9a-f]{6})$/i.exec(hex || "");
+  if (!m) return hex;
+  const n = parseInt(m[1], 16);
+  const f = (v) => Math.max(0, Math.min(255, Math.round(v + (pct / 100) * 255)));
+  return "#" + [f(n >> 16), f((n >> 8) & 255), f(n & 255)].map((v) => v.toString(16).padStart(2, "0")).join("");
+}
+const fname = (id) => (S.fighters[id] ? S.fighters[id].name : id || "–");
+
+// ---- the Game Database --------------------------------------------------------------------------
+async function loadDb() {
+  S.db = await api("/api/db");
+  S.fighters = Object.fromEntries(S.db.fighters.map((f) => [f.id, f]));
+  S.slotById = Object.fromEntries(S.db.slots.map((x) => [x.id, x]));
+  S.statType = Object.fromEntries(S.db.stats.fields.map((f) => [f.name, f.type]));
+  for (const f of S.db.stats.fields) {
+    if (f.type !== "float" && f.type !== "int") continue;
+    const vals = Object.values(S.db.stats.rows).map((r) => r[f.name]).filter((v) => typeof v === "number").sort((a, b) => a - b);
+    if (!vals.length) continue;
+    S.statRange[f.name] = { min: vals[0], max: vals[vals.length - 1], median: vals[Math.floor(vals.length / 2)], n: vals.length };
+  }
+  const nMoves = Object.values(S.db.moves).reduce((a, m) => a + Object.keys(m).length, 0);
+  $("#db-status").textContent = `Game Database ${S.db.game}: ${S.db.fighters.length} fighters, ${nMoves} moves, ${S.db.stats.fields.length} stats — built ${S.db.built}`;
+  $("#side-foot").innerHTML = "";
+  $("#side-foot").appendChild(h("div", { class: "row" }, h("span", {}, "Game Database"), h("span", { class: "spacer" }),
+    h("button", { class: "small", onclick: rebuildDb, title: "Re-read the move index, fighter_param and skeletons" }, "Rebuild")));
+}
+async function rebuildDb() {
+  const job = await api("/api/rebuild-db", { method: "POST" });
+  toast("Rebuilding the Game Database…");
+  followJob(job.id, async (j) => {
+    if (j.state === "done") { await loadDb(); toast("Game Database rebuilt", "good"); render(); }
+  });
+}
+function hostStats(host) { return (S.db.stats.rows[host] || {}); }
+function moveOf(fighter, slot) { return ((S.db.moves[fighter] || {})[slot]) || null; }
+
+// ---- library -----------------------------------------------------------------------------------
+async function loadLibrary() {
+  S.chars = await api("/api/characters");
+  renderLibrary();
+}
+function charMoves(spec) { return Object.entries(spec.moves || {}).filter(([k, v]) => v && v !== spec.host).length; }
+function renderLibrary() {
+  const q = $("#lib-search").value.trim().toLowerCase();
+  const sort = $("#lib-sort").value;
+  let list = S.chars.filter((c) => !q || [c.name, c.name_id, fname(c.host), ...(c.tags || [])].join(" ").toLowerCase().includes(q));
+  list.sort((a, b) => sort === "name" ? (a.name || "").localeCompare(b.name || "")
+    : sort === "host" ? fname(a.host).localeCompare(fname(b.host)) || (a.name || "").localeCompare(b.name || "")
+    : sort === "moves" ? charMoves(b) - charMoves(a)
+    : (b._saved || 0) - (a._saved || 0));
+  const lib = $("#library");
+  lib.innerHTML = "";
+  if (!list.length) lib.appendChild(h("div", { class: "faint", style: { padding: "10px" } }, q ? "No character matches." : "No characters yet."));
+  list.forEach((c, i) => {
+    const item = h("div", { class: "lib-item" + (S.cur && S.cur.id === c.id ? " active" : ""), style: { animationDelay: (i * 18) + "ms" }, onclick: () => openChar(c.id) },
+      charAvatar(c),
+      h("div", { class: "meta" },
+        h("div", { class: "nm" }, c.name || c.id),
+        h("div", { class: "sub" }, `${fname(c.host)} · c${c.base}–${c.base + (c.colours || 1) - 1} · ${charMoves(c)} moves`),
+        h("div", { class: "badges" },
+          c._generated ? h("span", { class: "badge ok" }, "generated") : h("span", { class: "badge" }, "draft"),
+          c._built ? h("span", { class: "badge ok" }, "built") : null,
+          (c.tags || []).slice(0, 2).map((t) => h("span", { class: "badge" }, t)))));
+    lib.appendChild(item);
+  });
+}
+
+function freeBase(host, exceptId) {
+  const taken = [];
+  for (const r of S.rows) if (r.host === host) taken.push([Math.min(...r.costumes), Math.max(...r.costumes)]);
+  for (const c of S.chars) if (c.host === host && c.id !== exceptId) taken.push([c.base, c.base + (c.colours || 1) - 1]);
+  for (let b = 120; b <= 120; b++) { /* the convention first */ }
+  const candidates = [120, 130, 140, 100, 110, 90, 80, 70, 60, 50, 40, 32, 24, 16];
+  for (const b of candidates) {
+    if (!taken.some(([lo, hi]) => !(b + 7 < lo || b > hi))) return b;
+  }
+  return 120;
+}
+
+function slugify(s) { return (s || "").toLowerCase().replace(/[^a-z0-9]+/g, "").replace(/^[0-9]+/, "").slice(0, 24) || "custom"; }
+function uniqueId(base) {
+  let id = base, n = 2;
+  while (S.chars.some((c) => c.id === id)) id = base + n++;
+  return id;
+}
+const PALETTE = ["#ff7a45", "#e84393", "#6c5ce7", "#0984e3", "#00b894", "#fdcb6e", "#d63031", "#2d3436", "#a29bfe", "#55efc4", "#fab1a0", "#74b9ff"];
+
+async function newChar(preset) {
+  let spec;
+  if (preset) {
+    spec = clone(preset);
+    spec.id = uniqueId(slugify(spec.name_id || spec.name));
+    spec.name_id = uniqueNameId(spec.name_id || spec.id);
+    spec.base = freeBase(spec.host, spec.id);
+  } else {
+    const host = "mario";
+    const name = "New fighter";
+    const id = uniqueId("fighter");
+    spec = { id, name, name_id: uniqueNameId("newfighter"), host, base: freeBase(host, id), colours: 8, moves: {}, stats: {},
+             color: PALETTE[S.chars.length % PALETTE.length], tags: [], notes: "" };
+  }
+  await api("/api/characters/" + spec.id, { method: "PUT", body: spec });
+  await loadLibrary();
+  await openChar(spec.id);
+  toast(preset ? "Started from " + (preset.name || "the preset") : "New character created", "good");
+}
+function uniqueNameId(base) {
+  base = slugify(base);
+  const taken = new Set([...S.rows.map((r) => r.name_id), ...S.chars.filter((c) => !S.cur || c.id !== S.cur.id).map((c) => c.name_id)]);
+  let id = base, n = 2;
+  while (taken.has(id)) id = base + n++;
+  return id;
+}
+
+async function openChar(id) {
+  if (S.dirty) await saveNow();
+  const spec = await api("/api/characters/" + id);
+  S.cur = spec;
+  S.hist = []; S.fut = [];
+  S.report = null;
+  $("#empty").classList.add("hidden");
+  $("#editor").classList.remove("hidden");
+  try { S.report = await api("/api/report/" + id); } catch { S.report = null; }
+  renderLibrary();
+  render();
+  validateSoon();
+}
+
+// Every edit goes through here: history for undo, autosave, live validation.
+function edit(fn, opts = {}) {
+  if (!S.cur) return;
+  S.hist.push(clone(S.cur));
+  if (S.hist.length > 200) S.hist.shift();
+  S.fut = [];
+  fn(S.cur);
+  markDirty();
+  if (!opts.quiet) render();
+  else renderHeader();
+}
+function markDirty() {
+  S.dirty = true;
+  $("#save-state").textContent = "unsaved";
+  $("#save-state").classList.add("dirty");
+  clearTimeout(S.saveTimer);
+  S.saveTimer = setTimeout(saveNow, 700);
+  validateSoon();
+}
+async function saveNow() {
+  if (!S.cur || !S.dirty) return;
+  clearTimeout(S.saveTimer);
+  const spec = clone(S.cur);
+  try {
+    await api("/api/characters/" + spec.id, { method: "PUT", body: spec });
+    S.dirty = false;
+    $("#save-state").textContent = "saved";
+    $("#save-state").classList.remove("dirty");
+    const i = S.chars.findIndex((c) => c.id === spec.id);
+    if (i >= 0) S.chars[i] = Object.assign({}, S.chars[i], spec, { _saved: Date.now() / 1000 });
+    renderLibrary();
+  } catch (e) { toast("Save failed: " + e.message, "bad"); }
+}
+function undo() { if (!S.hist.length) return; S.fut.push(clone(S.cur)); S.cur = S.hist.pop(); markDirty(); render(); toast("Undone", "info", 1200); }
+function redo() { if (!S.fut.length) return; S.hist.push(clone(S.cur)); S.cur = S.fut.pop(); markDirty(); render(); toast("Redone", "info", 1200); }
+
+function validateSoon() {
+  clearTimeout(S.validateTimer);
+  S.validateTimer = setTimeout(async () => {
+    if (!S.cur) return;
+    try { S.validation = await api("/api/validate", { method: "POST", body: S.cur }); } catch (e) { S.validation = { errors: [e.message], warnings: [] }; }
+    renderHeader();
+    if (S.tab === "build" || S.tab === "identity") renderTab();
+  }, 250);
+}
+
+// ---- header & tabs -----------------------------------------------------------------------------
+function render() {
+  if (!S.cur) return;
+  renderHeader();
+  renderTab();
+}
+function applyAccent(col) {
+  const root = document.documentElement.style;
+  if (!col) { root.removeProperty("--accent"); root.removeProperty("--accent2"); root.removeProperty("--accent-ink"); return; }
+  const m = /^#?([0-9a-f]{6})$/i.exec(col);
+  if (!m) return;
+  const n = parseInt(m[1], 16), r = n >> 16, g = (n >> 8) & 255, b = n & 255;
+  const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+  root.setProperty("--accent", col);
+  root.setProperty("--accent2", shade(col, lum > 0.6 ? -12 : 14));
+  root.setProperty("--accent-ink", lum > 0.55 ? "#141414" : "#ffffff");
+}
+function renderHeader() {
+  const c = S.cur;
+  applyAccent(c.color);
+  const av = $("#char-avatar");
+  av.innerHTML = "";
+  av.appendChild(charAvatar(c, "l"));
+  const nameEl = $("#char-name");
+  if (document.activeElement !== nameEl) nameEl.value = c.name || "";
+  $("#char-sub").textContent = `${fname(c.host)} body · costumes c${c.base}–c${c.base + c.colours - 1} · name id “${c.name_id}”`;
+  $("#pill-moves").textContent = charMoves(c);
+  $("#pill-moves").classList.toggle("on", charMoves(c) > 0);
+  const nStats = Object.keys(c.stats || {}).length;
+  $("#pill-stats").textContent = nStats;
+  $("#pill-stats").classList.toggle("on", nStats > 0);
+  const e = S.validation.errors.length, w = S.validation.warnings.length;
+  $("#pill-build").textContent = e ? `${e} to fix` : w ? `${w} notes` : "ready";
+  $("#pill-build").className = "pill" + (e ? "" : " on");
+  $("#btn-undo").disabled = !S.hist.length;
+  $("#btn-redo").disabled = !S.fut.length;
+  for (const b of document.querySelectorAll("#tabs button")) b.classList.toggle("active", b.dataset.tab === S.tab);
+}
+function setTab(t) { S.tab = t; renderHeader(); renderTab(); }
+function renderTab() {
+  const body = $("#tab-body");
+  body.innerHTML = "";
+  body.style.animation = "none"; void body.offsetWidth; body.style.animation = "";
+  const fn = { identity: tabIdentity, moves: tabMoves, stats: tabStats, overview: tabOverview, build: tabBuild }[S.tab];
+  body.appendChild(fn());
+}
+
+// ---- Identity ----------------------------------------------------------------------------------
+function tabIdentity() {
+  const c = S.cur;
+  const host = S.fighters[c.host] || {};
+  const left = h("div", {},
+    h("div", { class: "panel" },
+      h("h3", {}, "Who"),
+      field("Name", h("input", { value: c.name || "", maxlength: 40, oninput: (e) => edit((x) => { x.name = e.target.value; }, { quiet: true }) })),
+      field("Name id", h("div", { class: "row" },
+        h("input", { value: c.name_id, maxlength: 24, class: "mono", oninput: (e) => edit((x) => { x.name_id = e.target.value.toLowerCase().replace(/[^a-z0-9]/g, ""); }, { quiet: true }) }),
+        h("button", { class: "small", onclick: () => edit((x) => { x.name_id = uniqueNameId(x.name); }) }, "From name")),
+        "Keys the CSS labels (nam_chr1_00_<id>), the portraits and the roster row. Lowercase letters and digits."),
+      field("Accent colour", h("div", { class: "swatches" }, PALETTE.map((p) => h("div", { class: "swatch" + (c.color === p ? " on" : ""), style: { background: p }, title: p, onclick: () => edit((x) => { x.color = p; }) })),
+        h("input", { type: "color", value: c.color || "#ff7a45", oninput: (e) => edit((x) => { x.color = e.target.value; }, { quiet: true }), title: "Any colour" }))),
+      field("Tags", h("input", { value: (c.tags || []).join(", "), placeholder: "e.g. heavy, zoner", oninput: (e) => edit((x) => { x.tags = e.target.value.split(",").map((t) => t.trim()).filter(Boolean); }, { quiet: true }) })),
+      field("Notes", h("textarea", { rows: 3, style: { width: "100%" }, oninput: (e) => edit((x) => { x.notes = e.target.value; }, { quiet: true }) }, c.notes || ""))),
+    h("div", { class: "panel" },
+      h("h3", {}, "Costume slots"),
+      field("Colours", h("div", { class: "row" },
+        h("input", { type: "range", min: 1, max: 8, value: c.colours, oninput: (e) => edit((x) => { x.colours = +e.target.value; }) }),
+        h("b", {}, c.colours)), "How many players can pick this character in one match. Colour K wears the host's costume K."),
+      field("First costume", h("div", { class: "row" },
+        h("input", { type: "number", min: 8, max: 127, value: c.base, style: { width: "90px" }, onchange: (e) => edit((x) => { x.base = Math.max(8, Math.min(127, +e.target.value || 120)); }) }),
+        h("button", { class: "small", onclick: () => edit((x) => { x.base = freeBase(x.host, x.id); }) }, "Find a free range")),
+        "Added costumes sit outside the host's own c00–c07, so the host is untouched. 120 is the community convention."),
+      h("div", { class: "colour-strip" }, Array.from({ length: c.colours }, (_, k) =>
+        h("span", { class: "colour-chip" }, h("b", {}, "c" + (c.base + k)), " wears ", fname(c.host), " c0" + Math.min(k, (host.costumes || []).length - 1))))));
+  const right = h("div", {}, hostPicker(), hostPanel());
+  return h("div", { class: "grid2" }, left, right);
+}
+function field(label, input, hint) {
+  return h("div", { class: "field" }, h("label", {}, label), input, hint ? h("div", { class: "hint" }, hint) : null);
+}
+function hostPicker() {
+  const c = S.cur, u = S.ui;
+  const grid = h("div", { class: "fighter-grid" });
+  const draw = () => {
+    grid.innerHTML = "";
+    let list = S.db.fighters.filter((f) => f.has_stats || f.host === "ok");
+    const q = u.hostSearch.toLowerCase();
+    if (q) list = list.filter((f) => (f.name + " " + f.id + " " + f.series).toLowerCase().includes(q));
+    if (u.hostFilter === "ok") list = list.filter((f) => f.host === "ok");
+    list.sort((a, b) => u.hostSort === "scale" ? (b.scale || 0) - (a.scale || 0)
+      : u.hostSort === "weight" ? (b.weight || 0) - (a.weight || 0)
+      : u.hostSort === "series" ? (a.series || "").localeCompare(b.series || "") || a.name.localeCompare(b.name)
+      : a.name.localeCompare(b.name));
+    for (const f of list) {
+      grid.appendChild(h("div", {
+        class: "fighter-card" + (f.id === c.host ? " on" : "") + (f.host === "refused" ? " refused" : ""),
+        title: f.host_note || `${f.name}: scale ${fmt(f.scale)}, weight ${fmt(f.weight)}, ${f.bones.length} bones`,
+        onclick: () => {
+          if (f.host === "refused") { toast(f.name + " cannot host: " + f.host_note, "warn"); return; }
+          if (f.id === c.host) return;
+          const ported = charMoves(c);
+          const go = () => edit((x) => { x.host = f.id; x.base = freeBase(f.id, x.id); });
+          if (ported) confirmBox("Change the host to " + f.name + "?", "Your " + ported + " ported moves stay; each is re-measured against " + f.name + "'s body (scale and bones).", "Change host", go);
+          else go();
+        },
+      }, avatar(f.id, "s"), h("div", {}, h("div", { class: "fn" }, f.name), h("div", { class: "fs" }, `${f.series || ""} · ${fmt(f.scale, 2)}× · ${fmt(f.weight, 0)}`))));
+    }
+  };
+  const tb = h("div", { class: "toolbar" },
+    h("input", { type: "search", placeholder: "Search hosts", value: u.hostSearch, oninput: (e) => { u.hostSearch = e.target.value; draw(); } }),
+    h("select", { onchange: (e) => { u.hostSort = e.target.value; draw(); } },
+      ["name", "series", "scale", "weight"].map((v) => h("option", { value: v, selected: u.hostSort === v }, "Sort: " + v))),
+    h("select", { onchange: (e) => { u.hostFilter = e.target.value; draw(); } },
+      h("option", { value: "all", selected: u.hostFilter === "all" }, "All bodies"),
+      h("option", { value: "ok", selected: u.hostFilter === "ok" }, "Fully supported only")));
+  draw();
+  return h("div", { class: "panel" }, h("h3", {}, "Host body"), tb, grid);
+}
+function hostPanel() {
+  const f = S.fighters[S.cur.host];
+  if (!f) return h("div");
+  const st = hostStats(f.id);
+  return h("div", { class: "panel" },
+    h("h3", {}, "The host"),
+    h("div", { class: "row" }, avatar(f.id, "l"), h("div", {}, h("div", { style: { fontWeight: 700, fontSize: "17px" } }, f.name), h("div", { class: "muted" }, f.series))),
+    f.host_note ? h("div", { class: "msg warn" }, f.host_note) : null,
+    h("div", { class: "grid3", style: { marginTop: "10px" } },
+      kv("Scale", fmt(f.scale)), kv("Weight", fmt(st.weight)), kv("Bones", f.bones.length),
+      kv("Run speed", fmt(st.run_speed_max)), kv("Air speed", fmt(st.air_speed_x_stable)), kv("Fall speed", fmt(st.air_speed_y_stable)),
+      kv("Jump", fmt(st.jump_y)), kv("Costumes", (f.costumes || []).length), kv("Jumps", fmt(st.jump_count_max))));
+}
+function kv(k, v) { return h("div", { class: "panel", style: { padding: "8px 10px" } }, h("div", { class: "faint", style: { fontSize: "11px" } }, k), h("div", { style: { fontWeight: 700, fontSize: "16px" } }, v)); }
+
+// ---- Moves -------------------------------------------------------------------------------------
+function tabMoves() {
+  const c = S.cur;
+  const wrap = h("div", {});
+  const fill = h("select", { onchange: (e) => { const f = e.target.value; e.target.value = ""; if (f) fillFrom(f); } },
+    h("option", { value: "" }, "Fill every slot from…"), S.db.fighters.filter((f) => f.source === "ok").sort((a, b) => a.name.localeCompare(b.name)).map((f) => h("option", { value: f.id }, f.name)));
+  wrap.appendChild(h("div", { class: "toolbar" },
+    fill,
+    h("button", { onclick: () => edit((x) => { x.moves = {}; }) }, "Reset all to host"),
+    h("button", { onclick: randomize, title: "Fill every slot with a random class-2 move" }, "Surprise me"),
+    h("span", { class: "spacer" }),
+    h("select", { onchange: (e) => { S.ui.moveFilter = e.target.value; renderTab(); } },
+      [["all", "Show all slots"], ["ported", "Ported only"], ["host", "Host's only"], ["warn", "With notes"]].map(([v, l]) => h("option", { value: v, selected: S.ui.moveFilter === v }, l)))));
+  for (const group of S.db.slot_groups) {
+    const slots = S.db.slots.filter((x) => x.group === group);
+    const grid = h("div", { class: "slot-grid" });
+    let shown = 0;
+    slots.forEach((slot, i) => {
+      const src = (c.moves || {})[slot.id];
+      const ported = src && src !== c.host;
+      const m = moveOf(ported ? src : c.host, slot.id);
+      const warns = slotWarnings(slot.id);
+      if (S.ui.moveFilter === "ported" && !ported) return;
+      if (S.ui.moveFilter === "host" && ported) return;
+      if (S.ui.moveFilter === "warn" && !warns.length) return;
+      shown++;
+      const k = m ? m.klass : null;
+      grid.appendChild(h("div", {
+        class: "slot-card" + (ported ? (k === 3 ? " class3" : " ported") : ""), style: { animationDelay: (i * 15) + "ms" },
+        onclick: () => openBrowser(slot.id), title: "Click to browse every fighter's " + slot.label,
+      },
+        h("div", { class: "sl" }, h("span", {}, slot.label),
+          h("span", { class: "row", style: { gap: "6px" } },
+            warns.length ? h("span", { class: "icon-warn", title: warns.join("\n") }, "⚠ " + warns.length) : null,
+            ported ? h("span", { class: "klass " + (k === 3 ? "k3" : "k2") }, k === 3 ? "CLASS 3" : "PORTED") : h("span", { class: "klass kh" }, "HOST"))),
+        h("div", { class: "src" }, avatar(ported ? src : c.host, "s"), h("span", {}, fname(ported ? src : c.host))),
+        m ? h("div", { class: "stats-line" },
+          h("span", {}, "start ", h("b", {}, fmt(m.first_active))), h("span", {}, "faf ", h("b", {}, fmt(m.faf))), h("span", {}, "dmg ", h("b", {}, fmt(m.max_damage, 1))))
+          : h("div", { class: "stats-line" }, h("span", {}, "the host has no such move"))));
+    });
+    if (shown) wrap.appendChild(h("div", { class: "slot-group" }, h("h4", {}, group, h("span", { class: "pill" }, slots.filter((x) => (c.moves || {})[x.id] && c.moves[x.id] !== c.host).length + "/" + slots.length)), grid));
+  }
+  wrap.appendChild(h("div", { class: "panel" }, h("h3", {}, "What the classes mean"),
+    h("p", { class: "muted" }, h("span", { class: "klass k2" }, "CLASS 2"), " the source's scripts and its own animation, generated: frame data, hitboxes and timing are the source's (ADR 0003). ",
+      h("span", { class: "klass k3" }, "CLASS 3"), " the move has its own status machine (most specials). The builder does not generate those: the host keeps its own, and the report says so. Rat of Doom's four specials were transcribed by hand for this reason.")));
+  return wrap;
+}
+function slotWarnings(slotId) {
+  const c = S.cur, src = (c.moves || {})[slotId];
+  if (!src || src === c.host) return [];
+  const m = moveOf(src, slotId), w = [];
+  if (!m) return ["the source has no such move"];
+  if (m.klass === 3) w.push("class 3: the host keeps its own " + S.slotById[slotId].label);
+  if (m.articles.length) w.push("articles stripped: " + m.articles.map((a) => a.split("_ARTICLE_").pop().toLowerCase()).join(", "));
+  if (m.fx_own.length) w.push(m.fx_own.length + " fighter effect(s) dropped (sys_* kept)");
+  const hb = new Set((S.fighters[c.host] || {}).bones.map((b) => b.toLowerCase()));
+  const miss = m.bones.filter((b) => b !== "top" && !hb.has(b.toLowerCase()));
+  if (miss.length) w.push("bones the host lacks: " + miss.join(", "));
+  if ((m.overrides || []).length) w.push("the source overrides " + m.overrides.join(", ") + ": read the move before trusting it");
+  if (!m.anim_local) w.push("an animation is not extracted locally");
+  return w;
+}
+function fillFrom(f) {
+  edit((x) => {
+    x.moves = x.moves || {};
+    for (const slot of S.db.slots) if (moveOf(f, slot.id) && moveOf(f, slot.id).klass !== 3) x.moves[slot.id] = f;
+  });
+  toast("Every class-2 slot filled from " + fname(f), "good");
+}
+function randomize() {
+  edit((x) => {
+    x.moves = {};
+    for (const slot of S.db.slots) {
+      const cands = S.db.fighters.filter((f) => f.source === "ok" && moveOf(f.id, slot.id) && moveOf(f.id, slot.id).klass === 2 && moveOf(f.id, slot.id).anim_local);
+      if (cands.length && slot.group !== "Taunts") x.moves[slot.id] = cands[Math.floor(Math.random() * cands.length)].id;
+    }
+  });
+  toast("A random moveset — undo with Ctrl+Z", "info");
+}
+
+// ---- the move browser (drawer) -----------------------------------------------------------------
+function openBrowser(slotId) {
+  const b = S.ui.browser;
+  b.slot = slotId;
+  b.pick = (S.cur.moves || {})[slotId] || S.cur.host;
+  $("#drawer-title").textContent = S.slotById[slotId].label + " — every fighter's";
+  drawBrowser();
+  $("#drawer").classList.remove("hidden");
+  $("#scrim").classList.remove("hidden");
+}
+function closeDrawer() { $("#drawer").classList.add("hidden"); $("#scrim").classList.add("hidden"); }
+function drawBrowser() {
+  const b = S.ui.browser, slotId = b.slot;
+  const body = $("#drawer-body");
+  body.innerHTML = "";
+  const rows = S.db.fighters.filter((f) => moveOf(f.id, slotId)).map((f) => ({ f, m: moveOf(f.id, slotId) }));
+  const cols = [
+    ["fighter", "Fighter", (r) => r.f.name],
+    ["first_active", "Startup", (r) => r.m.first_active],
+    ["faf", "FAF", (r) => r.m.faf],
+    ["max_damage", "Damage", (r) => r.m.max_damage],
+    ["hitboxes", "Boxes", (r) => r.m.hitboxes],
+    ["frames", "Length", (r) => r.m.frames],
+    ["klass", "Class", (r) => r.m.klass],
+    ["scale", "Scale", (r) => r.f.scale],
+  ];
+  const q = b.search.toLowerCase();
+  const hostScale = (S.fighters[S.cur.host] || {}).scale;
+  let list = rows.filter((r) => (!q || (r.f.name + " " + r.f.series).toLowerCase().includes(q)) && (b.klass === "all" || String(r.m.klass) === b.klass)
+    && (!b.sameScale || Math.abs((r.f.scale || 1) - (hostScale || 1)) < 1e-3) && (!b.noArticles || !r.m.articles.length));
+  const col = cols.find((c) => c[0] === b.sort) || cols[0];
+  list.sort((x, y) => {
+    const a = col[2](x), z = col[2](y);
+    const r = typeof a === "string" ? a.localeCompare(z) : ((a ?? Infinity) - (z ?? Infinity));
+    return b.asc ? r : -r;
+  });
+  body.appendChild(h("div", { class: "toolbar" },
+    h("input", { type: "search", placeholder: "Search fighters", value: b.search, oninput: (e) => { b.search = e.target.value; drawBrowser(); setTimeout(() => { const i = $("#drawer-body input[type=search]"); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 0); } }),
+    h("select", { onchange: (e) => { b.klass = e.target.value; drawBrowser(); } },
+      [["all", "Any class"], ["2", "Class 2 only"], ["3", "Class 3 only"]].map(([v, l]) => h("option", { value: v, selected: b.klass === v }, l))),
+    h("label", { class: "row", title: "Same scale as the host: the animation needs no size correction" }, h("input", { type: "checkbox", checked: b.sameScale, onchange: (e) => { b.sameScale = e.target.checked; drawBrowser(); } }), "same scale"),
+    h("label", { class: "row", title: "Moves that spawn no article" }, h("input", { type: "checkbox", checked: b.noArticles, onchange: (e) => { b.noArticles = e.target.checked; drawBrowser(); } }), "no articles"),
+    h("span", { class: "muted" }, list.length + " fighters · ↑↓ to move, Enter to use"),
+    h("span", { class: "spacer" }),
+    h("button", { onclick: () => { edit((x) => { delete x.moves[slotId]; }); closeDrawer(); } }, "Use the host's"),
+    h("button", { class: "primary", disabled: !b.pick, onclick: () => { assign(slotId, b.pick); closeDrawer(); } }, "Use " + fname(b.pick))));
+  const table = h("table", { class: "data" });
+  const thead = h("tr", {}, cols.map(([key, label]) => h("th", {
+    class: (b.sort === key ? "sorted" + (b.asc ? " asc" : "") : ""),
+    onclick: () => { if (b.sort === key) b.asc = !b.asc; else { b.sort = key; b.asc = key === "fighter"; } drawBrowser(); },
+  }, label)));
+  table.appendChild(h("thead", {}, thead));
+  const tbody = h("tbody");
+  for (const r of list) {
+    const isHost = r.f.id === S.cur.host;
+    tbody.appendChild(h("tr", { class: r.f.id === b.pick ? "selected" : "", style: { cursor: "pointer" }, onclick: () => { b.pick = r.f.id; drawBrowser(); }, ondblclick: () => { assign(slotId, r.f.id); closeDrawer(); } },
+      h("td", {}, h("div", { class: "row" }, avatar(r.f.id, "s"), r.f.name, isHost ? h("span", { class: "badge" }, "host") : null)),
+      h("td", { class: "num" }, fmt(r.m.first_active)), h("td", { class: "num" }, fmt(r.m.faf)), h("td", { class: "num" }, fmt(r.m.max_damage, 1)),
+      h("td", { class: "num" }, r.m.hitboxes), h("td", { class: "num" }, fmt(r.m.frames)),
+      h("td", {}, h("span", { class: "klass " + (r.m.klass === 3 ? "k3" : "k2") }, r.m.klass)), h("td", { class: "num" }, fmt(r.f.scale, 2))));
+  }
+  table.appendChild(tbody);
+  b.order = list.map((r) => r.f.id);
+  const detail = h("div", { id: "move-detail", style: { marginTop: "14px" } });
+  body.appendChild(h("div", { class: "table-wrap" }, table));
+  body.appendChild(detail);
+  if (b.pick) loadDetail(b.pick, slotId, detail);
+  const sel = body.querySelector("tr.selected");
+  if (sel) sel.scrollIntoView({ block: "nearest" });
+}
+function browserKey(e) {
+  const b = S.ui.browser;
+  if ($("#drawer").classList.contains("hidden") || !b.slot || !b.order.length) return false;
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    const i = Math.max(0, b.order.indexOf(b.pick));
+    const j = Math.max(0, Math.min(b.order.length - 1, i + (e.key === "ArrowDown" ? 1 : -1)));
+    b.pick = b.order[j];
+    drawBrowser();
+    return true;
+  }
+  if (e.key === "Enter" && b.pick) { assign(b.slot, b.pick); closeDrawer(); return true; }
+  return false;
+}
+function assign(slotId, f) {
+  edit((x) => { x.moves = x.moves || {}; if (!f || f === x.host) delete x.moves[slotId]; else x.moves[slotId] = f; });
+  const m = moveOf(f, slotId);
+  if (m && m.klass === 3) toast(fname(f) + "'s " + S.slotById[slotId].label + " is class 3: the host keeps its own in the build", "warn", 5000);
+  else toast(S.slotById[slotId].label + " ← " + fname(f), "good", 1600);
+  if (slotId.startsWith("jab") && f !== S.cur.host) suggestCombo(f);
+}
+function suggestCombo(f) {
+  const grp = S.db.stat_groups.find((g) => g.coupled === "combo");
+  if (!grp) return;
+  const src = hostStats(f);
+  const differs = grp.fields.some((k) => src[k] !== undefined && src[k] !== (S.cur.stats[k] ?? hostStats(S.cur.host)[k]));
+  if (!differs) return;
+  confirmBox("Copy " + fname(f) + "'s jab combo stats too?",
+    "The jab combo window is read by native code from the stats table, so a ported jab drops or loops unless these match: " + grp.fields.join(", ") + ".",
+    "Copy the jab combo", () => copyGroup(grp, f));
+}
+
+const detailCache = {};
+async function loadDetail(f, slotId, el) {
+  const key = f + "/" + slotId;
+  el.innerHTML = "";
+  el.appendChild(h("div", { class: "muted" }, h("span", { class: "spinner" }), " reading ", fname(f), "'s move…"));
+  try {
+    detailCache[key] = detailCache[key] || await api("/api/move/" + f + "/" + slotId);
+  } catch (e) { el.innerHTML = ""; el.appendChild(h("div", { class: "msg err" }, e.message)); return; }
+  const d = detailCache[key];
+  el.innerHTML = "";
+  const m = d.summary;
+  const warn = [];
+  if (m.klass === 3) warn.push(h("div", { class: "msg warn" }, "Class 3: this move runs its own status scripts (" + (m.statuses || []).join(", ") + "). The builder keeps the host's move in this slot."));
+  if (m.articles.length) warn.push(h("div", { class: "msg warn" }, "Spawns " + m.articles.join(", ") + ": stripped, so the move ships without its object."));
+  el.appendChild(h("div", { class: "grid2" },
+    h("div", { class: "panel" }, h("h3", {}, fname(f) + " · " + S.slotById[slotId].label),
+      warn,
+      timeline(d),
+      h("div", { class: "grid3", style: { marginTop: "10px" } }, kv("Startup", fmt(m.first_active)), kv("FAF", fmt(m.faf)), kv("Max damage", fmt(m.max_damage, 1)),
+        kv("Hitboxes", m.hitboxes), kv("Animation", fmt(m.frames) + "f"), kv("Bones", m.bones.join(", ") || "–")),
+      d.effects.length ? h("p", { class: "muted", style: { fontSize: "12px" } }, "Effects: ", d.effects.map((e) => h("span", { class: "badge" + (e.startsWith("sys_") ? " ok" : ""), title: e.startsWith("sys_") ? "kept" : "dropped" }, e))) : null,
+      d.sounds.length ? h("p", { class: "muted", style: { fontSize: "12px" } }, "Sounds: ", d.sounds.map((e) => h("span", { class: "badge" }, e))) : null),
+    h("div", { class: "panel" }, h("h3", {}, "Hitboxes"),
+      d.hitboxes.length ? h("div", { class: "table-wrap", style: { maxHeight: "300px" } }, hitboxTable(d.hitboxes)) : h("p", { class: "muted" }, "No ATTACK calls in its game script."))));
+  if (d.source) el.appendChild(h("details", { class: "panel", style: { marginTop: "12px" } }, h("summary", {}, "Its game script, as the generator copies it"), h("pre", { class: "code" }, d.source)));
+}
+function hitboxTable(boxes) {
+  const t = h("table", { class: "data" });
+  t.appendChild(h("thead", {}, h("tr", {}, ["Frames", "ID", "Bone", "Dmg", "Angle", "BKB", "KBG", "Size", "Motion"].map((x) => h("th", {}, x)))));
+  const tb = h("tbody");
+  for (const b of boxes) tb.appendChild(h("tr", {},
+    h("td", { class: "num" }, fmt(b.frame) + (b.until ? "–" + fmt(b.until) : "+")), h("td", { class: "num" }, b.id), h("td", {}, b.bone),
+    h("td", { class: "num" }, b.damage), h("td", { class: "num" }, b.angle), h("td", { class: "num" }, b.bkb), h("td", { class: "num" }, b.kbg),
+    h("td", { class: "num" }, b.size), h("td", { class: "faint" }, b.kind)));
+  t.appendChild(tb);
+  return t;
+}
+function timeline(d) {
+  const m = d.summary;
+  const total = Math.max(m.frames || 0, m.faf || 0, ...d.hitboxes.map((b) => b.until || b.frame || 0), 10);
+  const W = 520, H = 70, x = (f) => 10 + (f / total) * (W - 20);
+  const svg = s("svg", { class: "timeline", viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": "frame timeline" });
+  svg.appendChild(s("rect", { x: 10, y: 28, width: W - 20, height: 14, rx: 7, fill: "var(--bg2)", stroke: "var(--line)" }));
+  if (m.xlu) svg.appendChild(s("rect", { x: x(m.xlu[0]), y: 24, width: Math.max(2, x(m.xlu[1]) - x(m.xlu[0])), height: 22, rx: 4, fill: "color-mix(in srgb, var(--info) 35%, transparent)" }, s("title", {}, "intangible " + m.xlu[0] + "–" + m.xlu[1])));
+  const seen = new Set();
+  for (const b of d.hitboxes) {
+    const k = b.frame + "-" + b.until;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const end = b.until || (b.frame + 1);
+    svg.appendChild(s("rect", { x: x(b.frame), y: 28, width: Math.max(3, x(end) - x(b.frame)), height: 14, rx: 3, fill: "var(--bad)", opacity: .85 }, s("title", {}, `active ${b.frame}–${end}: ${b.damage}%`)));
+  }
+  if (m.faf) {
+    svg.appendChild(s("line", { x1: x(m.faf), x2: x(m.faf), y1: 18, y2: 52, stroke: "var(--good)", "stroke-width": 2 }));
+    svg.appendChild(s("text", { x: x(m.faf), y: 14, fill: "var(--good)", "font-size": 10, "text-anchor": "middle" }, "FAF " + m.faf));
+  }
+  for (let f = 0; f <= total; f += total > 60 ? 10 : 5) {
+    svg.appendChild(s("text", { x: x(f), y: 64, fill: "var(--faint)", "font-size": 9, "text-anchor": "middle" }, f));
+  }
+  return h("div", {}, h("div", { class: "legend" }, h("span", {}, h("i", { style: { background: "var(--bad)" } }), "hitbox active"),
+    h("span", {}, h("i", { style: { background: "var(--good)" } }), "first actionable"), h("span", {}, h("i", { style: { background: "var(--info)" } }), "intangible")), svg);
+}
+
+// ---- Stats -------------------------------------------------------------------------------------
+function tabStats() {
+  const c = S.cur, u = S.ui;
+  const host = hostStats(c.host);
+  const wrap = h("div", {});
+  const copyAll = h("select", { onchange: (e) => { const f = e.target.value; e.target.value = ""; if (f) copyAllFrom(f); } },
+    h("option", { value: "" }, "Copy every stat from…"), S.db.fighters.filter((f) => f.has_stats).sort((a, b) => a.name.localeCompare(b.name)).map((f) => h("option", { value: f.id }, f.name)));
+  const list = h("div", {});
+  const tb = h("div", { class: "toolbar" },
+    h("input", { type: "search", placeholder: "Search 368 stats", value: u.statSearch, oninput: (e) => { u.statSearch = e.target.value; drawStats(); } }),
+    h("label", { class: "row" }, h("input", { type: "checkbox", checked: u.statChanged, onchange: (e) => { u.statChanged = e.target.checked; drawStats(); } }), "Changed only"),
+    h("label", { class: "row" }, h("input", { type: "checkbox", checked: u.statOther, onchange: (e) => { u.statOther = e.target.checked; drawStats(); } }), "Show the other " + (S.db.stats.fields.length - groupedFields().size) + " fields"),
+    h("select", { title: "Order within each group", onchange: (e) => { u.statSort = e.target.value; drawStats(); } },
+      [["group", "Order: as grouped"], ["name", "Order: name"], ["diff", "Order: most changed"], ["rank", "Order: roster rank"]].map(([v, l]) => h("option", { value: v, selected: u.statSort === v }, l))),
+    h("select", { title: "Scale the key stats toward an archetype", onchange: (e) => { const a = e.target.value; e.target.value = ""; if (a) applyArchetype(a); } },
+      h("option", { value: "" }, "Archetype…"), Object.keys(ARCHETYPES).map((a) => h("option", { value: a }, a))),
+    h("span", { class: "spacer" }), copyAll,
+    h("button", { class: "danger", onclick: () => edit((x) => { x.stats = {}; }) }, "Reset all"));
+  wrap.appendChild(tb);
+  wrap.appendChild(h("div", { class: "legend" }, h("span", {}, h("i", { style: { background: "var(--muted)" } }), fname(c.host) + " (host)"),
+    h("span", {}, h("i", { style: { background: "var(--accent)" } }), c.name || "yours"), h("span", {}, h("i", { style: { background: "color-mix(in srgb, var(--info) 30%, transparent)" } }), "the roster's range")));
+  wrap.appendChild(list);
+  function drawStats() {
+    list.innerHTML = "";
+    const q = u.statSearch.toLowerCase();
+    const groups = S.db.stat_groups.map((g) => ({ name: g.name, fields: g.fields.filter((f) => S.statType[f]), coupled: g.coupled }));
+    if (u.statOther || q) {
+      const used = groupedFields();
+      groups.push({ name: "Other", fields: S.db.stats.fields.map((f) => f.name).filter((n) => !used.has(n) && !n.startsWith("0x")), coupled: null });
+    }
+    let any = false;
+    for (const g of groups) {
+      const fields = g.fields.filter((f) => (!q || f.toLowerCase().includes(q)) && (!u.statChanged || (f in (c.stats || {}))));
+      sortFields(fields, host);
+      if (!fields.length) continue;
+      any = true;
+      const sel = h("select", { onchange: (e) => { const f = e.target.value; e.target.value = ""; if (f) copyGroup(g, f); } },
+        h("option", { value: "" }, "Copy group from…"), S.db.fighters.filter((f) => f.has_stats).sort((a, b) => a.name.localeCompare(b.name)).map((f) => h("option", { value: f.id }, f.name)));
+      list.appendChild(h("div", { class: "group-head" }, h("h4", {}, g.name), h("span", { class: "pill" }, fields.filter((f) => f in (c.stats || {})).length + "/" + fields.length),
+        h("span", { class: "spacer" }), sel, h("button", { class: "small", onclick: () => edit((x) => { for (const f of g.fields) delete x.stats[f]; }) }, "Reset group")));
+      if (g.coupled && g.fields.some((f) => f in (c.stats || {}))) list.appendChild(h("div", { class: "group-note" }, S.db.coupled[g.coupled]));
+      const t = h("table", { class: "data" });
+      t.appendChild(h("thead", {}, h("tr", {}, ["Stat", fname(c.host), "Yours", "Against the roster", ""].map((x) => h("th", {}, x)))));
+      const body = h("tbody");
+      for (const f of fields.slice(0, g.name === "Other" && !q ? 400 : 1000)) body.appendChild(statRow(f, host));
+      t.appendChild(body);
+      list.appendChild(h("div", { class: "panel", style: { padding: "4px 8px" } }, t));
+    }
+    if (!any) list.appendChild(h("p", { class: "muted" }, "No stat matches."));
+  }
+  drawStats();
+  return wrap;
+}
+// Each archetype multiplies key stats of the HOST'S row; the result is clamped into the roster's
+// own range, so no archetype produces a value no fighter in the game has.
+const ARCHETYPES = {
+  "Heavyweight": { weight: 1.3, run_speed_max: 0.88, dash_speed: 0.9, air_speed_x_stable: 0.92, air_accel_y: 1.08, air_speed_y_stable: 1.08, jump_y: 0.92 },
+  "Featherweight": { weight: 0.78, run_speed_max: 1.12, dash_speed: 1.1, air_speed_x_stable: 1.08, air_accel_y: 0.9, air_speed_y_stable: 0.92, jump_y: 1.1 },
+  "Speedster": { run_speed_max: 1.25, dash_speed: 1.22, walk_speed_max: 1.2, air_speed_x_stable: 1.1, weight: 0.94 },
+  "Floaty": { air_accel_y: 0.75, air_speed_y_stable: 0.8, air_speed_x_stable: 1.1, jump_y: 1.05, weight: 0.92 },
+  "Fast faller": { air_accel_y: 1.25, air_speed_y_stable: 1.22, dive_speed_y: 1.15, jump_y: 1.05 },
+  "Aerial ace": { air_speed_x_stable: 1.2, air_accel_x_mul: 1.25, jump_aerial_y: 1.15, jump_y: 1.08 },
+};
+function applyArchetype(name) {
+  const mul = ARCHETYPES[name];
+  edit((x) => {
+    x.stats = x.stats || {};
+    const hv = hostStats(x.host);
+    for (const [k, m] of Object.entries(mul)) {
+      if (typeof hv[k] !== "number" || !S.statRange[k]) continue;
+      const r = S.statRange[k];
+      let v = (x.stats[k] !== undefined ? x.stats[k] : hv[k]) * m;
+      v = Math.max(r.min, Math.min(r.max, v));
+      v = S.statType[k] === "int" ? Math.round(v) : +v.toFixed(4);
+      if (v === hv[k]) delete x.stats[k]; else x.stats[k] = v;
+    }
+  });
+  toast(name + " applied to the key stats (within the roster's range) — undo with Ctrl+Z", "good", 4000);
+}
+function sortFields(fields, host) {
+  const c = S.cur, how = S.ui.statSort;
+  const val = (f) => ((c.stats || {})[f] !== undefined ? c.stats[f] : host[f]);
+  const rank = (f) => { const r = S.statRange[f]; const v = val(f); return r && typeof v === "number" ? (v - r.min) / ((r.max - r.min) || 1) : -1; };
+  const diff = (f) => { const r = S.statRange[f]; const v = val(f), hv = host[f]; return r && typeof v === "number" && typeof hv === "number" ? Math.abs(v - hv) / ((r.max - r.min) || 1) : (v !== hv ? 1 : 0); };
+  if (how === "name") fields.sort();
+  else if (how === "diff") fields.sort((a, b) => diff(b) - diff(a));
+  else if (how === "rank") fields.sort((a, b) => rank(b) - rank(a));
+}
+function groupedFields() { return new Set(S.db.stat_groups.flatMap((g) => g.fields)); }
+function statRow(f, host) {
+  const c = S.cur, t = S.statType[f];
+  const hv = host[f];
+  const mine = (c.stats || {})[f];
+  const val = mine !== undefined ? mine : hv;
+  const changed = mine !== undefined && mine !== hv;
+  let input;
+  if (t === "bool") {
+    input = h("input", { type: "checkbox", checked: !!val, onchange: (e) => setStat(f, e.target.checked) });
+  } else if (t === "hash40") {
+    const opts = [...new Set(Object.values(S.db.stats.rows).map((r) => r[f]).filter((v) => typeof v === "string"))].sort();
+    input = h("select", { onchange: (e) => setStat(f, e.target.value) }, opts.map((o) => h("option", { value: o, selected: o === val }, o)));
+  } else {
+    input = h("input", { type: "number", step: t === "int" ? 1 : "any", value: val ?? "", onchange: (e) => {
+      const raw = e.target.value;
+      if (raw === "") { setStat(f, undefined); return; }
+      const n = t === "int" ? Math.round(+raw) : +raw;
+      if (!Number.isFinite(n)) { toast(f + " needs a number", "warn"); return; }
+      setStat(f, n);
+    } });
+  }
+  const range = S.statRange[f];
+  let bar = h("span", { class: "faint" }, t === "hash40" ? "enum" : t === "bool" ? "" : "–");
+  if (range && typeof val === "number") {
+    const span = (range.max - range.min) || 1;
+    const pos = (v) => Math.max(0, Math.min(100, ((v - range.min) / span) * 100)) + "%";
+    bar = h("div", { class: "range-bar", title: `roster ${fmt(range.min)} – ${fmt(range.max)}, median ${fmt(range.median)}` },
+      h("div", { class: "fill", style: { left: "0%", right: "0%" } }),
+      typeof hv === "number" ? h("div", { class: "tick host", style: { left: pos(hv) } }) : null,
+      h("div", { class: "tick mine", style: { left: pos(val) } }));
+  }
+  return h("tr", { class: "stat-row" + (changed ? " changed" : "") },
+    h("td", { class: "name mono", title: f }, f),
+    h("td", { class: "num" }, fmt(hv)),
+    h("td", { class: "val" }, input),
+    h("td", {}, bar),
+    h("td", {}, mine !== undefined ? h("button", { class: "small ghost", title: "Back to the host's", onclick: () => setStat(f, undefined) }, "↺") : null));
+}
+function setStat(f, v) {
+  edit((x) => {
+    x.stats = x.stats || {};
+    const hv = hostStats(x.host)[f];
+    if (v === undefined || v === hv) delete x.stats[f]; else x.stats[f] = v;
+  }, { quiet: true });
+  renderTab();
+}
+function copyGroup(g, f) {
+  const src = hostStats(f);
+  edit((x) => {
+    x.stats = x.stats || {};
+    const hv = hostStats(x.host);
+    for (const k of g.fields) if (k in src) { if (src[k] === hv[k]) delete x.stats[k]; else x.stats[k] = src[k]; }
+  });
+  toast(g.name + " copied from " + fname(f), "good");
+}
+function copyAllFrom(f) {
+  const src = hostStats(f);
+  confirmBox("Copy every stat from " + fname(f) + "?", "All " + Object.keys(src).length + " fields, including size-dependent ones. Hitbox reach is not a stat: it comes with each move's animation.", "Copy all", () => {
+    edit((x) => {
+      const hv = hostStats(x.host);
+      x.stats = {};
+      for (const [k, v] of Object.entries(src)) if (v !== hv[k] && S.statType[k] && !k.startsWith("0x")) x.stats[k] = v;
+    });
+    toast("Every stat copied from " + fname(f), "good");
+  });
+}
+
+// ---- Overview ----------------------------------------------------------------------------------
+const KEY_STATS = [
+  ["weight", "Weight"], ["run_speed_max", "Run speed"], ["dash_speed", "Dash"], ["air_speed_x_stable", "Air speed"],
+  ["air_speed_y_stable", "Fall speed"], ["jump_y", "Jump"], ["air_accel_y", "Gravity"], ["walk_speed_max", "Walk"],
+];
+function statOf(spec, k) { return (spec.stats || {})[k] !== undefined ? spec.stats[k] : hostStats(spec.host)[k]; }
+function tabOverview() {
+  const c = S.cur;
+  const col = c.color || "#ff7a45";
+  const hero = h("div", { class: "hero-card", style: { background: `radial-gradient(circle at 20% 0%, ${shade(col, 18)}, ${col} 45%, ${shade(col, -38)})` } },
+    h("div", { class: "glyph" }, initials(c.name || "?")),
+    h("div", { class: "on" }, "on ", fname(c.host), "'s body"),
+    h("div", { class: "bigname" }, c.name || "Unnamed"),
+    h("div", { class: "on", style: { marginTop: "6px" } }, `${c.colours} colour${c.colours > 1 ? "s" : ""} · c${c.base}–c${c.base + c.colours - 1} · ${charMoves(c)} moves ported · ${Object.keys(c.stats || {}).length} stats changed`),
+    (c.tags || []).length ? h("div", { class: "row", style: { marginTop: "10px" } }, c.tags.map((t) => h("span", { class: "badge", style: { color: "#fff", borderColor: "rgba(255,255,255,.5)" } }, t))) : null,
+    c.notes ? h("p", { style: { maxWidth: "420px", opacity: .9 } }, c.notes) : null);
+  const bars = h("div", { class: "bars" });
+  for (const [k, label] of KEY_STATS) {
+    const r = S.statRange[k];
+    if (!r) continue;
+    const mine = statOf(c, k), hv = hostStats(c.host)[k];
+    const pct = (v) => Math.max(2, Math.min(100, ((v - r.min) / ((r.max - r.min) || 1)) * 100));
+    // Yours as the bar, the host as a marker on it, both on the roster's own min-max scale.
+    const track = h("div", { class: "bar-track", title: `${fname(c.host)} ${fmt(hv)} · roster ${fmt(r.min)}–${fmt(r.max)}` },
+      h("div", { class: "b mine", style: { width: "0%" } }), h("div", { class: "host-mark", style: { left: pct(hv) + "%" } }));
+    requestAnimationFrame(() => { track.children[0].style.width = pct(mine) + "%"; });
+    bars.appendChild(h("div", { class: "bar-row" }, h("span", {}, label), track, h("span", { class: "mono" }, fmt(mine, 2))));
+  }
+  const moves = h("div", { class: "movelist" }, S.db.slots.map((slot) => {
+    const src = (c.moves || {})[slot.id];
+    const ported = src && src !== c.host;
+    const m = moveOf(ported ? src : c.host, slot.id);
+    return h("div", {}, h("span", {}, slot.label), h("span", { class: ported ? "" : "faint" }, ported ? fname(src) + (m && m.klass === 3 ? " (host's: class 3)" : "") : "host"));
+  }));
+  return h("div", {},
+    h("div", { class: "hero" }, hero, h("div", { class: "panel" },
+      h("div", { class: "row" }, h("h3", { style: { margin: 0 } }, "Shape, against the roster"), h("span", { class: "spacer" }),
+        h("select", { onchange: (e) => { S.ui.compare = e.target.value; renderTab(); } },
+          h("option", { value: "" }, "Compare with…"), S.db.fighters.filter((f) => f.has_stats).sort((a, b) => a.name.localeCompare(b.name)).map((f) => h("option", { value: f.id, selected: S.ui.compare === f.id }, f.name)))),
+      radar(c, S.ui.compare))),
+    h("div", { class: "grid2", style: { marginTop: "16px" } },
+      h("div", { class: "panel" }, h("h3", {}, "Key stats"), h("div", { class: "legend" }, h("span", {}, h("i", { style: { background: "var(--text)", width: "3px" } }), fname(c.host) + " (marker)"), h("span", {}, h("i", { style: { background: "var(--accent)" } }), c.name), h("span", {}, "scale: the roster's min to max")), bars),
+      h("div", { class: "panel" }, h("h3", {}, "Moveset"), moves)));
+}
+function radar(c, other) {
+  const axes = KEY_STATS.slice(0, 6).filter(([k]) => S.statRange[k]);
+  const W = 320, R = 110, cx = W / 2, cy = W / 2 - 6;
+  const svg = s("svg", { viewBox: `0 0 ${W} ${W - 10}`, width: "100%", style: "max-width:360px" });
+  const pt = (i, v) => { const a = -Math.PI / 2 + (i / axes.length) * Math.PI * 2; return [cx + Math.cos(a) * R * v, cy + Math.sin(a) * R * v]; };
+  for (const lvl of [0.25, 0.5, 0.75, 1]) svg.appendChild(s("polygon", { points: axes.map((_, i) => pt(i, lvl).join(",")).join(" "), fill: "none", stroke: "var(--line)" }));
+  axes.forEach(([k, label], i) => {
+    const [x, y] = pt(i, 1.16);
+    svg.appendChild(s("line", { x1: cx, y1: cy, x2: pt(i, 1)[0], y2: pt(i, 1)[1], stroke: "var(--line)" }));
+    svg.appendChild(s("text", { x, y, fill: "var(--muted)", "font-size": 11, "text-anchor": "middle", "dominant-baseline": "middle" }, label));
+  });
+  const norm = (spec, k) => { const r = S.statRange[k]; return Math.max(0.04, Math.min(1, (statOf(spec, k) - r.min) / ((r.max - r.min) || 1))); };
+  const host = { host: c.host, stats: {} };
+  svg.appendChild(s("polygon", { points: axes.map(([k], i) => pt(i, norm(host, k)).join(",")).join(" "), fill: "color-mix(in srgb, var(--muted) 18%, transparent)", stroke: "var(--muted)", "stroke-dasharray": "4 3" }));
+  if (other && S.db.stats.rows[other]) {
+    svg.appendChild(s("polygon", { points: axes.map(([k], i) => pt(i, norm({ host: other, stats: {} }, k)).join(",")).join(" "), fill: "color-mix(in srgb, var(--info) 18%, transparent)", stroke: "var(--info)", "stroke-width": 1.5 }));
+  }
+  const poly = s("polygon", { points: axes.map(([k], i) => pt(i, norm(c, k)).join(",")).join(" "), fill: "color-mix(in srgb, var(--accent) 28%, transparent)", stroke: "var(--accent)", "stroke-width": 2 });
+  poly.style.transformOrigin = `${cx}px ${cy}px`;
+  poly.animate([{ transform: "scale(.2)", opacity: 0 }, { transform: "scale(1)", opacity: 1 }], { duration: 450, easing: "cubic-bezier(.2,.8,.2,1)" });
+  svg.appendChild(poly);
+  return h("div", {}, h("div", { class: "legend", style: { justifyContent: "center" } },
+    h("span", {}, h("i", { style: { background: "var(--accent)" } }), c.name || "yours"),
+    h("span", {}, h("i", { style: { background: "var(--muted)" } }), fname(c.host) + " (host)"),
+    other ? h("span", {}, h("i", { style: { background: "var(--info)" } }), fname(other)) : null), h("div", { class: "radar-wrap" }, svg));
+}
+
+// ---- Build -------------------------------------------------------------------------------------
+function tabBuild() {
+  const c = S.cur, v = S.validation;
+  const wrap = h("div", {});
+  const rep = S.report;
+  const built = (S.chars.find((x) => x.id === c.id) || {})._built;
+  const genAt = (S.chars.find((x) => x.id === c.id) || {})._generated;
+  const steps = h("div", { class: "steps" },
+    stepCard("1", "Check", v.errors.length ? "failed" : "done", v.errors.length ? v.errors.length + " to fix" : (v.warnings.length + " note(s)"), null),
+    stepCard("2", "Generate", genAt ? "done" : "", genAt ? "generated " + ago(genAt) : "mod tree, plugin source, roster row",
+      h("button", { class: "primary", disabled: v.errors.length > 0, onclick: () => runJob("generate") }, "Generate")),
+    stepCard("3", "Compile", built ? "done" : "", built ? "built " + ago(built) : "cargo skyline build (scripts that do not compile are quarantined)",
+      h("button", { disabled: !genAt, onclick: () => runJob("build") }, "Build plugin")),
+    stepCard("4", "Deploy", "", "to the console over FTP; a dry run first",
+      h("div", { class: "row" }, h("button", { disabled: !built, onclick: () => runJob("deploy-dry") }, "Dry run"),
+        h("button", { class: "primary", disabled: !built, onclick: () => confirmBox("Send " + c.name + " to the console?",
+          "Uploads the mod folder, the plugin and the roster row. Anything already there under the same names is moved to /ultimate/disabled/, never deleted. Restart Smash afterwards.",
+          "Deploy", () => runJob("deploy")) }, "Deploy"))));
+  wrap.appendChild(steps);
+  for (const e of v.errors) wrap.appendChild(h("div", { class: "msg err" }, e));
+  for (const w of v.warnings) wrap.appendChild(h("div", { class: "msg warn" }, w));
+  if (!v.errors.length && !v.warnings.length) wrap.appendChild(h("div", { class: "msg ok" }, "Nothing to fix. Generate when ready."));
+  const job = S.activeJob[c.id];
+  const log = h("div", { class: "log", id: "job-log" }, job ? job.lines.map(logLine) : h("span", { class: "faint" }, "No job yet for this character."));
+  wrap.appendChild(h("div", { class: "panel", style: { marginTop: "14px" } },
+    h("h3", {}, job ? `${job.kind} — ${job.state}${job.state === "running" ? "" : " in " + job.elapsed + "s"}` : "Log", job && job.state === "running" ? h("span", { class: "spinner", style: { marginLeft: "8px" } }) : null), log));
+  setTimeout(() => { const l = $("#job-log"); if (l) l.scrollTop = l.scrollHeight; }, 0);
+  if (rep && rep.ok) wrap.appendChild(reportPanel(rep));
+  if (genAt) wrap.appendChild(h("div", { class: "row", style: { margin: "4px 0 12px" } },
+    h("button", { onclick: () => showOutput(c.id, "plugin/src/moves.rs") }, "View the generated moveset code"),
+    h("button", { onclick: () => showOutput(c.id, "roster/" + c.name_id + ".row") }, "View the roster row"),
+    h("button", { onclick: () => showOutput(c.id, "") }, "Browse every generated file")));
+  wrap.appendChild(h("div", { class: "panel" }, h("h3", {}, "Where it goes"),
+    h("p", { class: "muted" }, "Output: ", h("span", { class: "mono" }, "work/builder/out/" + c.id + "/"), " — ",
+      h("span", { class: "mono" }, "mod/"), " (the ARCropolis folder), ", h("span", { class: "mono" }, "plugin/"), " (the moveset crate), ",
+      h("span", { class: "mono" }, "roster/" + c.name_id + ".json"), " (the row and its stats, for the roster owner)."),
+    h("p", { class: "muted" }, "On the card: ", h("span", { class: "mono" }, "/ultimate/mods/" + (c.name || "").replace(/[^A-Za-z0-9 ._()&'-]+/g, "")), ", ",
+      h("span", { class: "mono" }, "skyline/plugins/libcustom_" + c.name_id + ".nro"), ", ", h("span", { class: "mono" }, "/ultimate/rat-roster/" + c.name_id + ".json"), ".")));
+  return wrap;
+}
+async function showOutput(id, path) {
+  $("#drawer-title").textContent = path ? path : "Generated files";
+  const body = $("#drawer-body");
+  body.innerHTML = "";
+  body.appendChild(h("div", { class: "muted" }, h("span", { class: "spinner" }), " reading…"));
+  $("#drawer").classList.remove("hidden");
+  $("#scrim").classList.remove("hidden");
+  try {
+    if (!path) {
+      const files = await api("/api/output/" + id);
+      body.innerHTML = "";
+      const total = files.reduce((a, f) => a + f.bytes, 0);
+      body.appendChild(h("p", { class: "muted" }, files.length + " files, " + (total / 1024).toFixed(0) + " KiB. Click a text file to read it."));
+      const t = h("table", { class: "data" });
+      t.appendChild(h("thead", {}, h("tr", {}, h("th", {}, "File"), h("th", {}, "Size"))));
+      const tb = h("tbody");
+      for (const f of files) tb.appendChild(h("tr", { style: { cursor: "pointer" }, onclick: () => showOutput(id, f.path) },
+        h("td", { class: "mono" }, f.path), h("td", { class: "num" }, f.bytes > 2048 ? (f.bytes / 1024).toFixed(1) + " KiB" : f.bytes + " B")));
+      t.appendChild(tb);
+      body.appendChild(h("div", { class: "table-wrap", style: { maxHeight: "75vh" } }, t));
+      return;
+    }
+    const f = await api("/api/output/" + id + "?path=" + encodeURIComponent(path));
+    body.innerHTML = "";
+    body.appendChild(h("div", { class: "row", style: { marginBottom: "8px" } }, h("button", { class: "small", onclick: () => showOutput(id, "") }, "← all files"),
+      h("span", { class: "muted" }, (f.bytes / 1024).toFixed(1) + " KiB"), f.text ? h("button", { class: "small", onclick: () => { navigator.clipboard.writeText(f.text); toast("Copied", "good", 1200); } }, "Copy") : null));
+    body.appendChild(f.binary ? h("p", { class: "muted" }, "A binary file (" + f.bytes + " bytes): an animation or motion list, written by ssbh / motion_lib.") : h("pre", { class: "code", style: { maxHeight: "78vh" } }, f.text));
+  } catch (e) { body.innerHTML = ""; body.appendChild(h("div", { class: "msg err" }, e.message)); }
+}
+function stepCard(n, t, state, sub, action) {
+  return h("div", { class: "step " + (state || "") }, h("div", { class: "n" }, "Step " + n), h("div", { class: "t" }, t), h("div", { class: "muted", style: { fontSize: "12px", minHeight: "34px" } }, sub), action);
+}
+function ago(ts) {
+  const d = Date.now() / 1000 - ts;
+  return d < 90 ? "just now" : d < 3600 ? Math.round(d / 60) + " min ago" : d < 86400 ? Math.round(d / 3600) + " h ago" : new Date(ts * 1000).toLocaleDateString();
+}
+function logLine(l) {
+  const cls = /error|REFUS|failed|FAIL/i.test(l) ? "err" : /^\s*(ok|done|verified|Finished)/i.test(l) ? "ok" : "";
+  return h("div", { class: cls }, l);
+}
+function reportPanel(rep) {
+  const t = h("table", { class: "data" });
+  t.appendChild(h("thead", {}, h("tr", {}, ["Slot", "Result", "Source", "Motions", "Notes"].map((x) => h("th", {}, x)))));
+  const tb = h("tbody");
+  for (const slot of S.db.slots) {
+    const r = rep.slots[slot.id];
+    if (!r || r.status === "host") continue;
+    const res = { ported: h("span", { class: "klass k2" }, "ported"), "kept-host": h("span", { class: "klass k3" }, "host's kept"), missing: h("span", { class: "klass kh" }, "missing") }[r.status] || r.status;
+    tb.appendChild(h("tr", {}, h("td", {}, slot.label), h("td", {}, res), h("td", {}, fname(r.source)),
+      h("td", { class: "mono", style: { fontSize: "12px" } }, (r.motions || []).join(", ")),
+      h("td", { style: { fontSize: "12px" } }, r.reason ? h("div", {}, r.reason) : null, (r.warnings || []).map((w) => h("div", { class: "faint" }, "• " + w)))));
+  }
+  t.appendChild(tb);
+  const cnt = rep.counts || {};
+  return h("div", { class: "panel" }, h("h3", {}, "Last generation"),
+    h("div", { class: "grid3", style: { marginBottom: "10px" } }, kv("Slots ported", cnt.ported), kv("Scripts", cnt.scripts), kv("Animations", cnt.animations), kv("Files", cnt.files), kv("Stats", cnt.stats), kv("Seconds", rep.seconds)),
+    h("div", { class: "table-wrap" }, t));
+}
+async function runJob(kind) {
+  const c = S.cur;
+  if (S.dirty) await saveNow();
+  let job;
+  try {
+    if (kind === "generate") job = await api("/api/generate/" + c.id, { method: "POST" });
+    else if (kind === "build") job = await api("/api/build/" + c.id, { method: "POST" });
+    else job = await api("/api/deploy/" + c.id, { method: "POST", body: { go: kind === "deploy" } });
+  } catch (e) { toast(e.message, "bad"); return; }
+  S.activeJob[c.id] = job;
+  if (S.tab !== "build") setTab("build"); else renderTab();
+  followJob(job.id, async (j) => {
+    S.activeJob[c.id] = Object.assign(S.activeJob[c.id] || {}, j);
+    if (j.state !== "running") {
+      const ok = j.state === "done";
+      toast(`${kind} ${ok ? "finished" : "failed"} for ${c.name}`, ok ? "good" : "bad", 4500);
+      if (kind === "generate" && ok) { try { S.report = await api("/api/report/" + c.id); } catch { /* none */ } }
+      if (kind === "build" && j.result && (j.result.quarantined || []).length) toast((j.result.quarantined.length) + " script(s) quarantined: the host's play for those", "warn", 6000);
+      await loadLibrary();
+    }
+    if (S.cur && S.cur.id === c.id && S.tab === "build") renderTab();
+  });
+}
+function followJob(id, onUpdate) {
+  let since = 0, lines = [];
+  const tick = async () => {
+    let j;
+    try { j = await api("/api/jobs/" + id + "?since=" + since); } catch { setTimeout(tick, 1500); return; }
+    lines = lines.concat(j.lines);
+    since = j.next;
+    S.jobs[id] = Object.assign({}, j, { lines });
+    updateJobsCount();
+    await onUpdate(Object.assign({}, j, { lines }));
+    if (j.state === "running") setTimeout(tick, 700);
+  };
+  tick();
+}
+function updateJobsCount() {
+  const running = Object.values(S.jobs).filter((j) => j.state === "running").length;
+  $("#jobs-count").textContent = running;
+  $("#jobs-count").classList.toggle("on", running > 0);
+}
+function showJobs() {
+  $("#drawer-title").textContent = "Jobs";
+  const body = $("#drawer-body");
+  body.innerHTML = "";
+  const list = Object.values(S.jobs).sort((a, b) => b.id.localeCompare(a.id));
+  if (!list.length) body.appendChild(h("p", { class: "muted" }, "No jobs this session."));
+  for (const j of list) body.appendChild(h("div", { class: "panel" }, h("h3", {}, `${j.kind} · ${j.target} · ${j.state} · ${j.elapsed}s`), h("div", { class: "log" }, j.lines.slice(-200).map(logLine))));
+  $("#drawer").classList.remove("hidden");
+  $("#scrim").classList.remove("hidden");
+}
+
+// ---- library actions ---------------------------------------------------------------------------
+async function dupChar() {
+  const spec = clone(S.cur);
+  spec.id = uniqueId(spec.id + "-copy");
+  spec.name = spec.name + " (copy)";
+  spec.name_id = uniqueNameId(spec.name_id + "copy");
+  spec.base = freeBase(spec.host, spec.id);
+  await api("/api/characters/" + spec.id, { method: "PUT", body: spec });
+  await loadLibrary();
+  await openChar(spec.id);
+  toast("Duplicated", "good");
+}
+function delChar() {
+  const c = S.cur;
+  confirmBox("Delete " + c.name + "?", "The spec moves to work/builder/characters/.trash, and generated output stays where it is.", "Delete", async () => {
+    await api("/api/characters/" + c.id, { method: "DELETE" });
+    S.cur = null; S.dirty = false;
+    $("#editor").classList.add("hidden");
+    $("#empty").classList.remove("hidden");
+    await loadLibrary();
+    toast(c.name + " moved to the trash", "info");
+  }, "danger");
+}
+function exportChar() {
+  const blob = new Blob([JSON.stringify(S.cur, null, 2)], { type: "application/json" });
+  const a = h("a", { href: URL.createObjectURL(blob), download: (S.cur.name_id || S.cur.id) + ".json" });
+  document.body.appendChild(a); a.click(); a.remove();
+}
+async function importChar(file) {
+  try {
+    const spec = JSON.parse(await file.text());
+    if (!spec.host || !S.fighters[spec.host]) throw new Error("that file has no known host fighter");
+    spec.id = uniqueId(slugify(spec.id || spec.name));
+    spec.name_id = uniqueNameId(spec.name_id || spec.name);
+    spec.base = freeBase(spec.host, spec.id);
+    spec.moves = spec.moves || {}; spec.stats = spec.stats || {}; spec.colours = spec.colours || 8;
+    await api("/api/characters/" + spec.id, { method: "PUT", body: spec });
+    await loadLibrary();
+    await openChar(spec.id);
+    toast("Imported " + spec.name, "good");
+  } catch (e) { toast("Import failed: " + e.message, "bad"); }
+}
+async function fromPreset() {
+  const presets = await api("/api/presets");
+  if (presets.length) newChar(presets[0]);
+}
+function help() {
+  modal("Shortcuts", h("div", {}, h("table", { class: "data" }, h("tbody", {},
+    [["1–5", "switch tabs"], ["/", "search the library"], ["Ctrl+S", "save now"], ["Ctrl+Z / Ctrl+Y", "undo / redo"], ["N", "new character"],
+     ["J", "jobs"], ["T", "light / dark"], ["Esc", "close a panel"], ["Double-click a move", "use it at once"]].map(([k, v]) => h("tr", {}, h("td", {}, h("kbd", {}, k)), h("td", {}, v)))))),
+    [{ label: "Close" }]);
+}
+
+// ---- boot --------------------------------------------------------------------------------------
+function theme(t) {
+  document.documentElement.dataset.theme = t;
+  try { localStorage.setItem("fb-theme", t); } catch { /* private mode */ }
+}
+function bind() {
+  $("#btn-new").onclick = $("#btn-new2").onclick = () => newChar();
+  $("#btn-preset").onclick = $("#btn-preset2").onclick = fromPreset;
+  $("#btn-import").onclick = () => $("#file-import").click();
+  $("#file-import").onchange = (e) => { if (e.target.files[0]) importChar(e.target.files[0]); e.target.value = ""; };
+  $("#lib-search").oninput = renderLibrary;
+  $("#lib-sort").onchange = renderLibrary;
+  $("#btn-undo").onclick = undo;
+  $("#btn-redo").onclick = redo;
+  $("#btn-dup").onclick = dupChar;
+  $("#btn-delete").onclick = delChar;
+  $("#btn-export").onclick = exportChar;
+  $("#btn-jobs").onclick = showJobs;
+  $("#btn-help").onclick = help;
+  $("#btn-theme").onclick = () => theme(document.documentElement.dataset.theme === "light" ? "dark" : "light");
+  $("#drawer-close").onclick = closeDrawer;
+  $("#scrim").onclick = closeDrawer;
+  $("#modal").onclick = (e) => { if (e.target.id === "modal") $("#modal").classList.add("hidden"); };
+  $("#char-name").oninput = (e) => edit((x) => { x.name = e.target.value; }, { quiet: true });
+  for (const b of document.querySelectorAll("#tabs button")) b.onclick = () => setTab(b.dataset.tab);
+  document.addEventListener("keydown", (e) => {
+    const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName);
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") { e.preventDefault(); S.dirty = true; saveNow(); toast("Saved", "good", 1000); return; }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z" && !typing) { e.preventDefault(); undo(); return; }
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "y" && !typing) { e.preventDefault(); redo(); return; }
+    if (e.key === "Escape") { closeDrawer(); $("#modal").classList.add("hidden"); return; }
+    if (!/INPUT|TEXTAREA|SELECT/.test(document.activeElement.tagName) && browserKey(e)) { e.preventDefault(); return; }
+    if (typing || e.ctrlKey || e.metaKey || e.altKey) return;
+    if (e.key === "/") { e.preventDefault(); $("#lib-search").focus(); }
+    else if (S.cur && "12345".includes(e.key)) setTab(["identity", "moves", "stats", "overview", "build"][+e.key - 1]);
+    else if (e.key === "n" || e.key === "N") newChar();
+    else if (e.key === "j" || e.key === "J") showJobs();
+    else if (e.key === "t" || e.key === "T") $("#btn-theme").click();
+    else if (e.key === "?") help();
+  });
+  window.addEventListener("beforeunload", () => { if (S.dirty) saveNow(); });
+}
+(async function boot() {
+  let t = "dark";
+  try { t = localStorage.getItem("fb-theme") || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"); } catch { /* default */ }
+  theme(t);
+  bind();
+  try {
+    await loadDb();
+    try { S.rows = await api("/api/rows"); } catch { S.rows = []; }
+    await loadLibrary();
+    if (S.chars.length) await openChar(S.chars.slice().sort((a, b) => (b._saved || 0) - (a._saved || 0))[0].id);
+  } catch (e) {
+    $("#db-status").textContent = "could not load the Game Database: " + e.message;
+    toast(e.message, "bad", 8000);
+  }
+})();

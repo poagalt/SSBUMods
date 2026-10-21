@@ -65,6 +65,8 @@ ap.add_argument("--costumes", default="RAT_COSTUMES", help="the costume list's c
 ap.add_argument("--name", default="ratofdoom", help="the row's name_id, which names its portraits")
 ap.add_argument("--listing", help="the mod's files, one relative path per line, instead of walking ship/")
 ap.add_argument("--out", help="where to write config.json (default: ship/config.json)")
+ap.add_argument("--costume-list", help="the row's costumes as a comma list (mod-builder/app's characters, "
+                "whose rows are data rather than consts in charaslot/mod.rs)")
 args = ap.parse_args()
 OUT = args.out or os.path.join(SHIP, "config.json")
 FIGHTER = args.fighter
@@ -90,14 +92,19 @@ if slot > 127:
     die("RAT_COSTUME is %d; 0-127 only" % slot)
 # THE COLOURS (2026-10-20: several players may pick Rat of Doom). The first holds the files; the
 # rest share them, as Sans's c121-c127 share his c120.
-m = re.search(r"^pub const %s: &\[usize\] = &\[([0-9, ]+)\];" % re.escape(args.costumes), src, re.M)
-if not m:
-    die("no one-line `pub const %s: &[usize] = &[...];` in plugin/src/charaslot/mod.rs" % args.costumes)
-costumes = [int(x) for x in m.group(1).split(",") if x.strip()]
-if args.costumes != "RAT_COSTUMES":
+if args.costume_list:
+    costumes = [int(x) for x in args.costume_list.split(",") if x.strip()]
     slot = costumes[0] if costumes else -1
-if not costumes or costumes[0] != slot or any(c > 127 for c in costumes) or len(set(costumes)) != len(costumes):
-    die("%s %s must start at its slot (%d), be distinct, and stay within 0-127" % (args.costumes, costumes, slot))
+else:
+    m = re.search(r"^pub const %s: &\[usize\] = &\[([0-9, ]+)\];" % re.escape(args.costumes), src, re.M)
+    if not m:
+        die("no one-line `pub const %s: &[usize] = &[...];` in plugin/src/charaslot/mod.rs" % args.costumes)
+    costumes = [int(x) for x in m.group(1).split(",") if x.strip()]
+    if args.costumes != "RAT_COSTUMES":
+        slot = costumes[0] if costumes else -1
+if not costumes or costumes[0] != slot or any(c > 127 or c < 8 for c in costumes) or len(set(costumes)) != len(costumes):
+    die("%s %s must start at its slot (%d), be distinct, and stay within 8-127 (0-7 are the host's own; 127 is this project's ceiling)"
+        % (args.costume_list or args.costumes, costumes, slot))
 rat = "c%02d" % slot
 others = ["c%02d" % c for c in costumes[1:]]
 

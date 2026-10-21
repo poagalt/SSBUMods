@@ -38,7 +38,7 @@
 //!
 //! The motion table (Rat of Doom's air dodges) has no per-instance copy, and only the status
 //! scripts read those fields, so src/params answers them for a Rat of Doom (`motion`).
-mod generated;
+pub(crate) mod generated;
 
 use generated::{V, GEORGE_FIELDS, RAT_FIELDS, RAT_MOTION};
 use smash::app::{lua_bind::WorkModule, BattleObjectModuleAccessor};
@@ -105,7 +105,7 @@ static mut ANY_SPLIT: bool = false;
 /// src/holdscale.rs: during setup the WorkModule and get_kind do not know either yet.
 pub static mut SETTING_UP: *mut BattleObjectModuleAccessor = core::ptr::null_mut();
 pub static mut SETTING_UP_WHO: (i32, i32) = (-1, -1);
-static mut TABLES: [Option<OwnTable>; 2] = [None, None];
+static mut TABLES: [Option<OwnTable>; 16] = [None, None, None, None, None, None, None, None, None, None, None, None, None, None, None, None];
 /// Per entry: the split this fighter is (index into splits()), set at setup, and whether its own
 /// copy was found holding the row's values.
 static mut SPLIT_OF: [Option<usize>; 8] = [None; 8];
@@ -296,6 +296,10 @@ unsafe fn own_table(split: usize, holder: *mut usize, row: usize) -> Option<(usi
         return None;
     }
     let tables = &mut *core::ptr::addr_of_mut!(TABLES);
+    if split >= tables.len() {
+        log(format!("{}: past the {} own tables this plugin keeps; setup runs on the host's", splits()[split].name, tables.len()));
+        return None;
+    }
     let stale = match &tables[split] {
         Some(t) => t.from != from || t.len != len,
         None => true,
@@ -556,12 +560,17 @@ pub fn install() {
             Split { name: "Rat of Doom", kind: *FIGHTER_KIND_PIKACHU, costumes: crate::charaslot::RAT_COSTUMES, fields: RAT_FIELDS },
             Split { name: "George", kind: *FIGHTER_KIND_DIDDY, costumes: crate::charaslot::GEORGE_COSTUMES, fields: GEORGE_FIELDS },
         ];
+        // The generated characters' rows (charaslot/roster.rs), each with the stats its file names.
+        for l in crate::charaslot::roster::loaded() {
+            SPLITS.push(Split { name: l.row.name, kind: l.kind, costumes: l.row.costumes, fields: l.fields });
+        }
         ENABLED = true;
     }
     skyline::install_hooks!(fighter_setup, fighter_entry);
     let splits = splits();
     crate::telemetry::sink::diag(format!(
-        "[rat] STATS in: {} ({} fields, {} air dodge), {} ({} fields)",
-        splits[0].name, RAT_FIELDS.len(), RAT_MOTION.len(), splits[1].name, GEORGE_FIELDS.len()
+        "[rat] STATS in: {} ({} fields, {} air dodge), {} ({} fields){}",
+        splits[0].name, RAT_FIELDS.len(), RAT_MOTION.len(), splits[1].name, GEORGE_FIELDS.len(),
+        splits[2..].iter().map(|s| format!(", {} ({} fields)", s.name, s.fields.len())).collect::<String>()
     ));
 }

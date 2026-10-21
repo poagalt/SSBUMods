@@ -51,7 +51,7 @@ use std::io::Cursor;
 use prc::hash40::Hash40;
 use prc::{ParamKind, ParamList, ParamStruct};
 
-use super::{Row, ROWS};
+use super::{rows as all_rows, Row};
 
 /// `ui/param/database/ui_chara_db.prc`.
 const UI_CHARA_DB: u64 = 0x2100e411d9;
@@ -141,7 +141,7 @@ static mut LOGGED: [u32; 4] = [0; 4];
 
 /// The added row this ui_chara is, if it is one.
 fn row_of(ui_chara: u64) -> Option<&'static Row> {
-    ROWS.iter().copied().find(|r| r.ui_chara == ui_chara & HASH_MASK)
+    all_rows().iter().copied().find(|r| r.ui_chara == ui_chara & HASH_MASK)
 }
 
 /// The added row whose fight costume this is: (host ui_chara, one of the row's costumes).
@@ -149,7 +149,7 @@ fn row_of_costume(ui_chara: u64, colour: i32) -> Option<&'static Row> {
     if colour < 0 {
         return None;
     }
-    ROWS.iter().copied().find(|r| r.host == ui_chara & HASH_MASK && r.costumes.contains(&(colour as usize)))
+    all_rows().iter().copied().find(|r| r.host == ui_chara & HASH_MASK && r.costumes.contains(&(colour as usize)))
 }
 
 /// The colour the FIGHT gets for a colour this row was given. The CSS hands out 0..color_num;
@@ -374,7 +374,7 @@ fn edit_chara_db(root: &mut ParamStruct) -> Result<(), String> {
 /// written if any row went in.
 fn each_row(mut add: impl FnMut(&Row) -> Result<(), String>) -> Result<(), String> {
     let mut failed = Vec::new();
-    for row in ROWS {
+    for &row in all_rows() {
         if let Err(e) = add(row) {
             failed.push(format!("{}: {e}", row.name));
         }
@@ -382,7 +382,7 @@ fn each_row(mut add: impl FnMut(&Row) -> Result<(), String>) -> Result<(), Strin
     if !failed.is_empty() {
         crate::telemetry::sink::diag(format!("[rat] CHARASLOT row(s) NOT added: {}", failed.join("; ")));
     }
-    if failed.len() == ROWS.len() {
+    if failed.len() == all_rows().len() {
         Err("no row added".into())
     } else {
         Ok(())
@@ -482,7 +482,7 @@ pub fn install() {
         arcrop_register_callback(UI_LAYOUT_DB, UI_LAYOUT_DB_MAX, layout_db_callback);
         // The labels above name the calls; the sound label table is what makes them playable.
         super::sli::install();
-        let rows: Vec<String> = ROWS
+        let rows: Vec<String> = all_rows()
             .iter()
             .map(|r| format!("{} ({:#x}) clones {:#x} with {} colour(s) -> costume(s) {:?}", r.name, r.ui_chara, r.host, r.costumes.len(), r.costumes))
             .collect();

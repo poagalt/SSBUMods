@@ -1,0 +1,806 @@
+"""A custom character, generated from its spec: the ARCropolis mod tree, the moveset plugin crate,
+and the roster row the roster owner registers.
+
+    python -I mod-builder/app/generate.py <spec.json>        # -> work/builder/out/<id>/
+
+WHAT A CHARACTER IS, and why it is built this way: exactly what George is (tools/george-slot.py).
+An ADDED costume range on a host fighter (c120-c127 and up), a moveset plugin whose every agent is
+gated to that range, and a roster row with its own stats in the one plugin that may patch the
+character select screen. The pieces, each from the project's own proven tool or rule:
+
+  slot files    tools/gen-config.py declares the added costumes; colour K wears the host's
+                costume K; portraits are the host's, shared (no art is shipped)
+  moves         each slot's source scripts, verbatim from vendor/SSBU-Dumped-Scripts, under the
+                HOST's script names (tools/gen-moves.sh's rule), with the source's own namespace
+                constants stripped (tools/reach deforeign's rule), effects kept to `sys_*`
+                (ADR 0002's default), and `top`-anchored boxes scaled by source/host scale
+                (tools/reach topscale's arithmetic)
+  animations    the source's own .nuanmb (ADR 0003): `Rot` scaled by source/host scale and every
+                track for a bone the host lacks trimmed (tools/anim-dropin.sh's two passes)
+  motion list   the host's own list for the slot, each ported motion carrying the source's flags
+                and timing (tools/motion-patch's rule: flags and `extra` only), new motions
+                synthesised, written through motion_lib (mlfromjson)
+  row + stats   roster/<name_id>.json, read at boot by the roster owner (Rat of Doom's plugin,
+                charaslot + stats): the row, its costumes, and every stat that differs from the host
+
+WHAT IS NOT GENERATED, and the output says so per slot: class-3 specials (own status machine;
+PLAN.md "the hard class") keep the host's move; articles are stripped (ADR 0004's default);
+the source's fighter effects and sounds are dropped (their archives are not resident).
+"""
+import hashlib
+import json
+import os
+import re
+import shutil
+import sqlite3
+import subprocess
+import sys
+import time
+import zlib
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+ROOT = os.path.dirname(os.path.dirname(HERE))
+sys.path.insert(0, HERE)
+import catalog  # noqa: E402
+import gamedb  # noqa: E402
+
+OUT_ROOT = os.path.join(ROOT, "work", "builder", "out")
+DUMP = os.path.join(ROOT, "vendor", "SSBU-Dumped-Scripts", "smashline")
+SSBH = os.path.join(ROOT, "vendor", "ssbh_lib", "ssbh_data_json.exe")
+ML_TO = os.path.join(ROOT, "tools", "motion-patch", "target", "release", "mltojson.exe")
+ML_FROM = os.path.join(ROOT, "tools", "motion-patch", "target", "release", "mlfromjson.exe")
+RAT_PLUGIN = os.path.join(ROOT, "pikachu-moveset", "plugin")
+GEN_CONFIG = os.path.join(ROOT, "tools", "gen-config.py")
+SSBU_PY = os.path.join(ROOT, "tools", "ssbu.py")
+
+# Rows that already exist on the card, which a new character must not collide with.
+FIXED_ROWS = [
+    {"name_id": "ratofdoom", "host": "pikachu", "costumes": list(range(120, 128)), "name": "Rat of Doom"},
+    {"name_id": "george", "host": "diddy", "costumes": list(range(120, 128)), "name": "George"},
+]
+
+# Every fighter's constant namespace: a statement naming FIGHTER_<NS>_ for a source fighter is that
+# fighter's own machinery (articles, instance work ids), and its ids collide on the host.
+NAMESPACES = sorted({f.upper() for f in catalog.FIGHTERS} | {"POPO", "NANA", "PTRAINER", "MIIFIGHTER", "MIISWORDSMAN", "MIIGUNNER"},
+                    key=len, reverse=True)
+
+
+def h40(s):
+    return (len(s) << 32) | zlib.crc32(s.lower().encode())
+
+
+def hx(s):
+    return "0x%010x" % h40(s)
+
+
+class Report:
+    def __init__(self):
+        self.lines = []
+        self.slots = {}
+        self.warnings = []
+
+    def say(self, msg):
+        self.lines.append(msg)
+
+    def slot(self, slot, **kw):
+        self.slots.setdefault(slot, {}).update(kw)
+
+    def warn(self, slot, msg):
+        self.slots.setdefault(slot, {}).setdefault("warnings", []).append(msg)
+
+
+# ---- the spec ----------------------------------------------------------------------------------
+
+def slugify(name):
+    s = re.sub(r"[^a-z0-9]+", "", name.lower())
+    return s or "custom"
+
+
+def existing_rows(exclude_id=None):
+    rows = list(FIXED_ROWS)
+    chars = os.path.join(ROOT, "work", "builder", "characters")
+    if os.path.isdir(chars):
+        for f in sorted(os.listdir(chars)):
+            if f.endswith(".json"):
+                try:
+                    s = json.load(open(os.path.join(chars, f), encoding="utf-8"))
+                except ValueError:
+                    continue
+                if s.get("id") == exclude_id:
+                    continue
+                rows.append({"name_id": s.get("name_id"), "host": s.get("host"), "name": s.get("name"),
+                             "costumes": list(range(int(s.get("base", 0)), int(s.get("base", 0)) + int(s.get("colours", 0))))})
+    return rows
+
+
+def validate(spec, db):
+    """Problems that stop generation, and warnings that do not. Shared with the GUI's live check."""
+    errors, warnings = [], []
+    fighters = {f["id"]: f for f in db["fighters"]}
+    host = spec.get("host")
+    if host not in fighters:
+        errors.append("pick a host fighter")
+        return errors, warnings
+    h = fighters[host]
+    if h["host"] == "refused":
+        errors.append("%s cannot host a character: %s" % (h["name"], h["host_note"]))
+    elif h["host"] == "caveat":
+        warnings.append("%s as host: %s" % (h["name"], h["host_note"]))
+    name_id = spec.get("name_id") or ""
+    if not re.fullmatch(r"[a-z][a-z0-9]{1,23}", name_id):
+        errors.append("the name id must be 2-24 lowercase letters/digits, starting with a letter")
+    if not (spec.get("name") or "").strip():
+        errors.append("give the character a name")
+    base, n = int(spec.get("base", 0)), int(spec.get("colours", 0))
+    if not 1 <= n <= 8:
+        errors.append("between 1 and 8 colours")
+    if base < 8 or base + n - 1 > 127:
+        errors.append("costumes %d-%d are outside 8-127" % (base, base + n - 1))
+    mine = set(range(base, base + n))
+    for row in existing_rows(spec.get("id")):
+        if row["name_id"] == name_id:
+            errors.append("the name id '%s' is already %s's" % (name_id, row.get("name") or row["name_id"]))
+        if row["host"] == host and mine & set(row["costumes"]):
+            errors.append("costumes %s on %s are already %s's (it uses %d-%d)" % (
+                sorted(mine & set(row["costumes"]))[:3], h["name"], row.get("name") or row["name_id"],
+                min(row["costumes"]), max(row["costumes"])))
+    moves = db["moves"]
+    for slot, src in (spec.get("moves") or {}).items():
+        if not src or src == host:
+            continue
+        if src not in moves or slot not in moves[src]:
+            errors.append("%s has no %s" % (fighters.get(src, {}).get("name", src), catalog.SLOT_BY_ID[slot][1]))
+            continue
+        m = moves[src][slot]
+        if m["klass"] == 3:
+            warnings.append("%s: %s's is a status machine (class 3); the host keeps its own" % (
+                catalog.SLOT_BY_ID[slot][1], fighters[src]["name"]))
+        if m["articles"]:
+            warnings.append("%s: %s's uses %s, which is stripped" % (
+                catalog.SLOT_BY_ID[slot][1], fighters[src]["name"], ", ".join(a.split("_ARTICLE_")[-1].lower() for a in m["articles"])))
+    stats = spec.get("stats") or {}
+    types = {f["name"]: f["type"] for f in db["stats"]["fields"]}
+    for k, v in stats.items():
+        if k not in types:
+            errors.append("unknown stat %s" % k)
+        elif types[k] == "float" and not isinstance(v, (int, float)):
+            errors.append("%s must be a number" % k)
+        elif types[k] == "int" and (not isinstance(v, int) or isinstance(v, bool)):
+            errors.append("%s must be a whole number" % k)
+        elif types[k] == "bool" and not isinstance(v, bool):
+            errors.append("%s must be true or false" % k)
+    for group in catalog.STAT_GROUPS:
+        if group[2] and any(f in stats for f in group[1]):
+            touched = [f for f in group[1] if f in stats]
+            if len(touched) < len([f for f in group[1] if f in types]):
+                warnings.append("%s: %s" % (group[0], catalog.COUPLED[group[2]]))
+    return errors, warnings
+
+
+# ---- ACMD --------------------------------------------------------------------------------------
+
+def extract_fn(text, name):
+    """The full text of `unsafe extern "C" fn <name>(...) { ... }` from a dump file, or None."""
+    m = re.search(r'^unsafe extern "C" fn %s\(' % re.escape(name), text, re.M)
+    if not m:
+        return None
+    i = text.index("{", m.end())
+    depth, j = 0, i
+    while j < len(text):
+        c = text[j]
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                return text[m.start():j + 1]
+        j += 1
+    return None
+
+
+def body_lines(fn_text):
+    lines = fn_text.split("\n")
+    return lines[1:-1]
+
+
+def foreign(line, host):
+    for ns in NAMESPACES:
+        if ns == host.upper():
+            continue
+        if re.search(r"\bFIGHTER_%s_" % ns, line) or re.search(r"\bWEAPON_%s_" % ns, line):
+            return True
+    return False
+
+
+def strip_statements(lines, drop):
+    """Drop every line `drop` says to, a whole block when its opening line is dropped, then every
+    `if ... {` block left empty -- deforeign's two rules."""
+    out = []
+    skip_depth = None
+    depth = 0
+    for line in lines:
+        opens, closes = line.count("{"), line.count("}")
+        if skip_depth is not None:
+            depth += opens - closes
+            if depth <= skip_depth:
+                skip_depth = None
+            continue
+        if drop(line):
+            if opens > closes:
+                skip_depth = depth
+                depth += opens - closes
+            continue
+        depth += opens - closes
+        out.append(line)
+    # Cascade: remove empty `if/else/for {` ... `}` pairs until none remain.
+    changed = True
+    while changed:
+        changed = False
+        for i in range(len(out) - 1):
+            if re.search(r"\{\s*$", out[i]) and re.match(r"^\s*\}\s*$", out[i + 1]) and not out[i].lstrip().startswith("unsafe"):
+                if re.match(r"^\s*\}\s*else", out[i]):
+                    continue
+                del out[i:i + 2]
+                changed = True
+                break
+    return out
+
+
+ATTACK = re.compile(r'(macros::ATTACK\(agent,\s*)(.*)(\);\s*)$')
+
+
+def split_args(s):
+    args, depth, cur = [], 0, ""
+    for c in s:
+        if c in "([":
+            depth += 1
+        elif c in ")]":
+            depth -= 1
+        if c == "," and depth == 0:
+            args.append(cur.strip())
+            cur = ""
+        else:
+            cur += c
+    if cur.strip():
+        args.append(cur.strip())
+    return args
+
+
+def scale_num(a, r):
+    """A scaled ATTACK argument, still a float literal: `0` where the macro wants f32 does not compile."""
+    try:
+        v = float(a)
+    except ValueError:
+        return a
+    t = ("%.4f" % (v * r)).rstrip("0")
+    return t + "0" if t.endswith(".") else t
+
+
+def fix_attack(line, ratio, bones, rep, slot):
+    """A `top`-anchored box scaled by the size ratio; a bone the host lacks substituted."""
+    m = ATTACK.search(line)
+    if not m:
+        return line
+    args = split_args(m.group(2))
+    if len(args) < 15:
+        return line
+    bm = re.match(r'Hash40::new\("([^"]+)"\)', args[2])
+    if bm:
+        bone = bm.group(1)
+        if bone == "top":
+            if abs(ratio - 1.0) > 1e-4:
+                for i in (8, 9, 10, 11, 12, 13, 14):
+                    if i < len(args) and args[i] != "None" and not args[i].startswith("Some("):
+                        args[i] = scale_num(args[i], ratio)
+                    elif i < len(args) and args[i].startswith("Some("):
+                        inner = args[i][5:-1]
+                        args[i] = "Some(%s)" % scale_num(inner, ratio)
+        elif bones and bone.lower() not in bones:
+            sub = substitute_bone(bone, bones)
+            rep.warn(slot, "hitbox bone '%s' is not on the host; anchored to '%s' instead" % (bone, sub))
+            args[2] = 'Hash40::new("%s")' % sub
+    return line[:m.start()] + m.group(1) + ", ".join(args) + m.group(3)
+
+
+def substitute_bone(bone, bones):
+    b = bone.lower()
+    for cand in (re.sub(r"\d+$", "", b), b.replace("1", ""), {"sword": "haver", "sword1": "haver", "swordl": "havel",
+                 "stick": "haver", "kneer": "legr", "kneel": "legl", "toer": "footr", "toel": "footl",
+                 "fingerr": "handr", "fingerl": "handl"}.get(b, "")):
+        if cand and cand in bones:
+            return cand
+    for side in ("r", "l"):
+        if b.endswith(side):
+            for cand in ("hand" + side, "have" + side, "arm" + side, "leg" + side, "foot" + side):
+                if cand in bones:
+                    return cand
+    return "top"
+
+
+EFFECT_CALL = re.compile(r'macros::(EFFECT[A-Z_]*|LANDING_EFFECT[A-Z_]*|FOOT_EFFECT[A-Z_]*|AFTER_IMAGE[A-Z_0-9]*|LAST_EFFECT_[A-Z_]*|LAST_PARTICLE_[A-Z_]*|EFFECT_OFF_KIND[A-Z_]*)\(')
+
+
+def effect_keep(line, state):
+    m = EFFECT_CALL.search(line)
+    if not m:
+        return True
+    call = m.group(1)
+    if call.startswith("AFTER_IMAGE"):
+        return False
+    if call.startswith("LAST_"):
+        return state.get("last_kept", False)
+    names = re.findall(r'Hash40::new\("([^"]+)"\)', line)
+    kept = bool(names) and names[0].startswith("sys_")
+    if not call.startswith("EFFECT_OFF"):
+        state["last_kept"] = kept
+    return kept
+
+
+SOUND_CALL = re.compile(r'macros::(PLAY_[A-Z_]*|STOP_SE[A-Z_]*|SET_PLAY_INHIVIT)\(')
+
+
+def sound_keep(line):
+    if not SOUND_CALL.search(line):
+        return True
+    names = re.findall(r'Hash40::new\("([^"]+)"\)', line)
+    return not names or any(n.startswith(("se_common", "se_item", "se_stage", "vc_common")) for n in names)
+
+
+# DECOMPILER RESIDUE: what the dumps print where a script is not expressible as smashline Rust --
+# methodlib operator calls, raw addresses called as functions, types glued to qualifiers. The
+# project met it in Piranha Plant's shots and R.O.B.'s effects (tools/extract-effects.awk). A
+# statement carrying it is dropped with its block; a script that still carries any is not ported.
+RESIDUE = re.compile(r"methodlib::|operator[=<>!]=?|L2CValueconst|\b0x[0-9a-f]{5,}\(|lib::L2CValue::|\bthis\b|::\$")
+
+
+# Where the dump's call shape and skyline-smash's binding disagree, the binding's, each one read
+# off the game's own code (tools/port-expressions.py carries the evidence for the first).
+API_FIXES = [
+    # The two-argument lua call reaches the C++ binding with 0xff as its third argument
+    # (lua2cpp_gamewatch: ItemModule__set_attach_item_visibility_impl(boma, visible, 0xff)).
+    (re.compile(r"ItemModule::set_attach_item_visibility\(agent\.module_accessor, (true|false)\);"),
+     r"ItemModule::set_attach_item_visibility(agent.module_accessor, \1, 0xff);"),
+    # VisibilityModule::set_int64 takes the two hashes as u64.
+    (re.compile(r"(VisibilityModule::set_int64\(agent\.module_accessor, hash40\(\"[a-z0-9_]+\"\)) as i64, (hash40\(\"[a-z0-9_]+\"\)) as i64\)"),
+     r"\1 as u64, \2 as u64)"),
+]
+
+
+def sanitize(lines):
+    out = []
+    for l in lines:
+        st = l.strip()
+        # `physics(...)` is how the dump prints smash_script's physics! macro (tools/port-expressions.py).
+        if st.startswith("physics(*"):
+            l = l.replace("physics(", "physics!(agent, ", 1)
+        for pat, sub in API_FIXES:
+            l = pat.sub(sub, l)
+        out.append(l)
+    return out
+
+
+RESTORE_LOOP = os.path.join(ROOT, "tools", "restore-loop.awk")
+
+
+def restore_loop(fn_text, fname):
+    """The dump flattens a do-while(true) into straight-line code, rotated one block
+    (memory: ssbu-dumped-scripts-lose-loops); tools/restore-loop.awk puts it back. Only the rapid
+    jab's loop script needs it, as in tools/gen-moves.sh's LOOP_SCRIPTS."""
+    awk = shutil.which("awk") or next((p for p in ("C:/Program Files/Git/usr/bin/awk.exe",
+                                                    "C:/Program Files (x86)/Git/usr/bin/awk.exe") if os.path.isfile(p)), None)
+    if not awk or not os.path.isfile(RESTORE_LOOP):
+        return fn_text, False
+    r = subprocess.run([awk, "-v", "loops=" + fname, "-v", "fname=" + fname, "-f", RESTORE_LOOP],
+                       input=fn_text, capture_output=True, text=True)
+    if r.returncode != 0 or not r.stdout.strip():
+        return fn_text, False
+    return r.stdout, r.stdout != fn_text
+
+
+def port_script(src_text, src_name, new_name, category, host, ratio, bones, rep, slot, quarantine=()):
+    if new_name in quarantine:
+        rep.warn(slot, "%s did not compile last time and is left out (the host's plays)" % src_name)
+        return None
+    fn = extract_fn(src_text, src_name)
+    if fn is None:
+        return None
+    short = src_name.split("_", 1)[1] if "_" in src_name else src_name
+    if short == "attack100" and category in ("game", "sound"):
+        fn, looped = restore_loop(fn, short)
+        if looped:
+            rep.warn(slot, "%s: its loop, flattened by the dump, restored (tools/restore-loop.awk)" % src_name)
+    lines = sanitize(body_lines(fn))
+    n_res = sum(1 for l in lines if RESIDUE.search(l))
+    if n_res:
+        lines = strip_statements(lines, lambda l: RESIDUE.search(l) is not None)
+        if any(RESIDUE.search(l) for l in lines):
+            rep.warn(slot, "%s is decompiler output that is not code; left out (the host's plays)" % src_name)
+            return None
+        rep.warn(slot, "%s: %d decompiler line(s) that are not code dropped" % (src_name, n_res))
+    n0 = len(lines)
+    lines = strip_statements(lines, lambda l: foreign(l, host))
+    n_foreign = n0 - len(lines)
+    if n_foreign:
+        rep.warn(slot, "%s: %d line(s) of the source's own machinery stripped" % (src_name, n_foreign))
+    if category == "game":
+        lines = [fix_attack(l, ratio, bones, rep, slot) for l in lines]
+    elif category == "effect":
+        st = {}
+        before = len(lines)
+        lines = strip_statements(lines, lambda l: not effect_keep(l, st))
+        if before - len(lines):
+            rep.warn(slot, "%s: %d fighter effect line(s) dropped (sys_* kept)" % (src_name, before - len(lines)))
+    elif category == "sound":
+        before = len(lines)
+        lines = strip_statements(lines, lambda l: not sound_keep(l))
+        if before - len(lines):
+            rep.warn(slot, "%s: %d fighter sound call(s) dropped (no bank on the host)" % (src_name, before - len(lines)))
+    return 'unsafe extern "C" fn %s(agent: &mut L2CAgentBase) {\n%s\n}\n' % (new_name, "\n".join(lines))
+
+
+# ---- animations --------------------------------------------------------------------------------
+
+def port_animation(src_path, dst_path, ratio, host_bones, work):
+    """The source's animation for the host: Rot scaled by ratio, foreign bone tracks trimmed."""
+    os.makedirs(work, exist_ok=True)
+    stem = hashlib.sha1(src_path.encode()).hexdigest()[:12]
+    j_in, j_out = os.path.join(work, stem + ".in.json"), os.path.join(work, stem + ".out.json")
+    r = subprocess.run([SSBH, src_path, j_in], capture_output=True, text=True)
+    if r.returncode != 0 or not os.path.isfile(j_in):
+        return "ssbh could not read %s" % src_path
+    d = json.load(open(j_in, encoding="utf-8"))
+    kept_bones = 0
+    for g in d.get("groups", []):
+        t = g.get("group_type")
+        if t == "Transform":
+            nodes = []
+            for n in g.get("nodes", []):
+                nm = n.get("name", "").lower()
+                if nm == "rot" and abs(ratio - 1.0) > 1e-6:
+                    for tr in n.get("tracks", []):
+                        vals = tr.get("values", {}).get("Transform", [])
+                        for v in vals:
+                            for k in ("scale", "translation"):
+                                for ax in ("x", "y", "z"):
+                                    v[k][ax] *= ratio
+                if nm in ("trans", "rot") or not host_bones or nm in host_bones:
+                    nodes.append(n)
+            g["nodes"] = nodes
+            kept_bones += len(nodes)
+        elif t in ("Visibility", "Material"):
+            # The host's meshes are not in the local extraction, so the source's mesh tracks --
+            # named for the source's own meshes -- are dropped rather than guessed at.
+            g["nodes"] = []
+    names = [n.get("name", "").lower() for g in d.get("groups", []) if g.get("group_type") == "Transform" for n in g["nodes"]]
+    if "trans" not in names or "rot" not in names:
+        return "trimming left no Trans/Rot track in %s" % os.path.basename(src_path)
+    json.dump(d, open(j_out, "w", encoding="utf-8"))
+    os.makedirs(os.path.dirname(dst_path), exist_ok=True)
+    r = subprocess.run([SSBH, j_out, dst_path], capture_output=True, text=True)
+    if r.returncode != 0 or not os.path.isfile(dst_path):
+        return "ssbh could not write %s" % dst_path
+    return None
+
+
+# ---- the generator -----------------------------------------------------------------------------
+
+PLUGIN_HEADER = '''// @generated by mod-builder/app/generate.py -- DO NOT EDIT BY HAND. Edit the character in the
+// builder and generate again.
+#![feature(proc_macro_hygiene)]
+#![allow(unused_imports, unused_macros, unused_variables, unused_assignments, unused_unsafe,
+         non_upper_case_globals, non_snake_case, clippy::borrow_interior_mutable_const)]
+
+mod acmd_ext;
+mod moves;
+
+/// The costumes this character plays on. Every agent below is gated to them, so the host's own
+/// eight costumes never run any of it.
+pub const COSTUMES: &[usize] = &[%(costumes)s];
+
+#[skyline::main(name = "%(crate)s")]
+pub fn main() {
+    moves::install();
+}
+'''
+
+MOVES_HEADER = '''// @generated by mod-builder/app/generate.py -- DO NOT EDIT BY HAND.
+// %(name)s on %(host)s, costumes %(first)d-%(last)d. Each script is the source fighter's own, from
+// vendor/SSBU-Dumped-Scripts, installed under the host's script name for the same motion.
+use {
+    smash::{
+        lua2cpp::*,
+        phx::*,
+        app::{sv_animcmd::*, lua_bind::*, *},
+        lib::{lua_const::*, L2CValue, L2CAgent},
+        hash40
+    },
+    smash_script::*,
+    smashline::{*, Priority::*}
+};
+use crate::acmd_ext as macros;
+
+'''
+
+
+def cargo_toml(crate):
+    """The moveset crate's manifest, its pins taken from Rat of Doom's (the same runtime on the card).
+    The roster row lives in the roster owner, so this crate needs neither CSK nor prc-rs."""
+    src = open(os.path.join(RAT_PLUGIN, "Cargo.toml"), encoding="utf-8").read()
+    deps = src[src.index("[dependencies]"):src.index("[profile.dev]")]
+    want = ("skyline ", "skyline_smash ", "smash_script ", "smashline ")
+    keep = ["[dependencies]", "# Pinned to Rat of Doom's crate (pikachu-moveset/plugin/Cargo.toml): smashline's",
+            "# crate is game-version-specific and must match the runtime on the card."]
+    keep += [line for line in deps.splitlines() if line.startswith(want)]
+    return ('[package]\nname = "%s"\nversion = "0.1.0"\nedition = "2018"\n\n[package.metadata.skyline]\n'
+            'titleid = "01006A800016E000"\n\n[lib]\ncrate-type = ["cdylib"]\n\n%s\n'
+            '[profile.dev]\npanic = "abort"\n\n[profile.release]\nopt-level = \'z\'\npanic = "abort"\nlto = true\n'
+            'codegen-units = 1\n') % (crate, "\n".join(keep))
+
+
+def enum_int(value):
+    r = subprocess.run([sys.executable, "-I", SSBU_PY, "const", str(value).upper()], capture_output=True, text=True)
+    for line in r.stdout.splitlines():
+        p = line.split("\t")
+        if len(p) >= 2 and p[1] == str(value).upper():
+            return int(p[0], 16)
+    return None
+
+
+def generate(spec, db=None, progress=None):
+    t0 = time.time()
+    db = db or gamedb.load()
+    say = progress or (lambda m: sys.stderr.write("  %s\n" % m))
+    rep = Report()
+    errors, warnings = validate(spec, db)
+    if errors:
+        return {"ok": False, "errors": errors, "warnings": warnings}
+    fighters = {f["id"]: f for f in db["fighters"]}
+    host = spec["host"]
+    hf = fighters[host]
+    name_id = spec["name_id"]
+    base, n = int(spec["base"]), int(spec["colours"])
+    costumes = list(range(base, base + n))
+    first = "c%d" % base
+    out = os.path.join(OUT_ROOT, spec["id"])
+    mod = os.path.join(out, "mod")
+    plugin = os.path.join(out, "plugin")
+    work = os.path.join(out, "work")
+    # Regenerated from scratch, except the plugin's target/ (a warm build) and quarantine.json.
+    for d in (mod, os.path.join(plugin, "src"), work):
+        if os.path.isdir(d):
+            shutil.rmtree(d)
+    os.makedirs(mod, exist_ok=True)
+    os.makedirs(os.path.join(plugin, "src"), exist_ok=True)
+    os.makedirs(work, exist_ok=True)
+    sq = sqlite3.connect(gamedb.SQLITE)
+    # Scripts the last build could not compile (server.py's build step writes them): left out.
+    qpath = os.path.join(OUT_ROOT, spec["id"], "quarantine.json")
+    quarantine = set(json.load(open(qpath, encoding="utf-8"))) if os.path.isfile(qpath) else set()
+    host_bones = set(b.lower() for b in hf["bones"])
+    host_scale = hf["scale"] or 1.0
+
+    # The host's motion list, to edit.
+    host_ml_bin = os.path.join(gamedb.EXTRACTED, "fighter", host, "motion", "body", "c00", "motion_list.bin")
+    host_ml_json = os.path.join(work, "host_motion_list.json")
+    r = subprocess.run([ML_TO, host_ml_bin, host_ml_json], capture_output=True, text=True)
+    if r.returncode != 0:
+        return {"ok": False, "errors": ["could not read %s's motion list: %s" % (host, r.stderr.strip())], "warnings": warnings}
+    ml = json.load(open(host_ml_json, encoding="utf-8"))
+    entries = ml["list"]
+
+    fns, installs = [], []
+    shipped_anims = 0
+    ported_slots = 0
+    for slot_id, label, group, kinds in catalog.SLOTS:
+        src = (spec.get("moves") or {}).get(slot_id)
+        if not src or src == host:
+            rep.slot(slot_id, status="host", label=label)
+            continue
+        smove = db["moves"].get(src, {}).get(slot_id)
+        if not smove:
+            rep.slot(slot_id, status="missing", label=label, source=src)
+            continue
+        if smove["klass"] == 3:
+            rep.slot(slot_id, status="kept-host", label=label, source=src,
+                     reason="%s's %s is a status machine (class 3): scaffold only, not generated" % (fighters[src]["name"], label))
+            continue
+        ratio = (fighters[src]["scale"] or 1.0) / host_scale
+        say("%s: %s from %s (size ratio %.3f)" % (label, ", ".join(smove["motions"]), fighters[src]["name"], ratio))
+        motions_done = []
+        for kind in smove["motions"]:
+            row = sq.execute("select game_script, scripts, flags, blend_frames, cancel_frame, xlu_start, xlu_end, animation "
+                             "from motions where fighter=? and agent='body' and kind=?", (src, kind)).fetchone()
+            if not row:
+                continue
+            gs, scripts, flags, blend, faf, xs, xe, anim = row
+            scripts = json.loads(scripts) if scripts else []
+            anim = json.loads(anim) if anim else []
+            src_names = [gs] + scripts
+            key = hx(kind)
+            hentry = entries.get(key)
+            synth = hentry is None
+            # THE ENTRY IS REPOINTED AT THE SOURCE'S SCRIPT NAMES, and the ported scripts are
+            # installed under exactly those names. The host's list carries its names as hashes only,
+            # so this is the one naming both sides can agree on without a label table, and it is the
+            # source's own: the motion plays game_<x> because its entry says game_<x>.
+            for nm in src_names:
+                if not nm:
+                    continue
+                cat = nm.split("_", 1)[0]
+                if cat not in ("game", "effect", "sound", "expression"):
+                    continue
+                f_row = sq.execute("select motion_file from acmd where fighter=? and agent=? and script=?", (src, src, nm)).fetchone()
+                if not f_row:
+                    continue
+                text = open(os.path.join(ROOT, f_row[0]), encoding="utf-8", errors="replace").read()
+                target = nm
+                fn_name = "%s_%s_%s" % (slot_id, src, nm)
+                code = port_script(text, nm, fn_name, cat, host, ratio, host_bones, rep, slot_id, quarantine)
+                if code is None:
+                    continue
+                fns.append("// ---- %s: %s's %s, as %s's %s ----\n%s" % (label, src, nm, host, target, code))
+                installs.append('        .%s_acmd("%s", %s, Default)' % (cat, target, fn_name))
+            # The animation.
+            new_anims = []
+            for a in anim:
+                srcp = os.path.join(gamedb.EXTRACTED, "fighter", src, "motion", "body", "c00", a)
+                if not os.path.isfile(srcp):
+                    rep.warn(slot_id, "%s's animation %s is not extracted locally; the host's plays" % (src, a))
+                    continue
+                dst = os.path.join(mod, "fighter", host, "motion", "body", first, a)
+                err = port_animation(srcp, dst, ratio, host_bones, os.path.join(work, "anim"))
+                if err:
+                    rep.warn(slot_id, err)
+                    continue
+                new_anims.append(a)
+                shipped_anims += 1
+            # The motion entry: the source's flags and timing; the host's scripts and blend.
+            sentry = {
+                "game_script": hx(gs) if gs else (hentry["game_script"] if hentry else "0x0000000000"),
+                "flags": decode_flags(flags),
+                "blend_frames": hentry["blend_frames"] if hentry else blend,
+                "animations": [{"name": hx(a), "unk": 0} for a in new_anims] if new_anims else
+                              (hentry["animations"] if hentry else []),
+                "scripts": [hx(x) for x in scripts],
+                "extra": {"xlu_start": xs or 0, "xlu_end": xe or 0, "cancel_frame": faf or 0, "no_stop_intp": False}
+                         if (faf or xs or xe) else (hentry["extra"] if hentry else None),
+            }
+            if hentry and hentry.get("extra") and sentry["extra"] is not None:
+                sentry["extra"]["no_stop_intp"] = hentry["extra"].get("no_stop_intp", False)
+            entries[key] = sentry
+            motions_done.append(kind + (" (new)" if synth else ""))
+        ported_slots += 1
+        rep.slot(slot_id, status="ported", label=label, source=src, motions=motions_done, ratio=round(ratio, 4),
+                 klass=smove["klass"], overrides=smove.get("overrides", []))
+
+    # The motion list.
+    ml_out = os.path.join(work, "motion_list.json")
+    json.dump(ml, open(ml_out, "w", encoding="utf-8"))
+    ml_bin = os.path.join(mod, "fighter", host, "motion", "body", first, "motion_list.bin")
+    os.makedirs(os.path.dirname(ml_bin), exist_ok=True)
+    r = subprocess.run([ML_FROM, ml_out, ml_bin], capture_output=True, text=True)
+    if r.returncode != 0:
+        return {"ok": False, "errors": ["motion list did not write: %s" % (r.stderr or r.stdout).strip()], "warnings": warnings}
+
+    # Names.
+    labels = [("nam_chr0_00_%s" % name_id, spec["name"]), ("nam_chr1_00_%s" % name_id, spec["name"]),
+              ("nam_chr2_00_%s" % name_id, spec["name"].upper()), ("nam_chr3_00_%s" % name_id, spec["name"]),
+              ("nam_stage_name_00_%s" % name_id, spec["name"])]
+    xmsbt = '<?xml version="1.0" encoding="utf-16"?>\n<xmsbt>\n' + "".join(
+        '\t<entry label="%s">\n\t\t<text>%s</text>\n\t</entry>\n' % (l, esc_xml(t)) for l, t in labels) + "</xmsbt>\n"
+    os.makedirs(os.path.join(mod, "ui", "message"), exist_ok=True)
+    with open(os.path.join(mod, "ui", "message", "msg_name.xmsbt"), "wb") as fh:
+        fh.write(b"\xff\xfe" + xmsbt.encode("utf-16-le"))
+    with open(os.path.join(mod, "info.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write('display_name = "%s"\nauthors = "mod-builder"\nversion = "1.0"\ncategory = "Fighter"\n'
+                 'description = """%s on %s, costumes %d-%d. Generated by mod-builder/app."""\n'
+                 % (spec["name"].replace('"', "'"), spec["name"].replace('"', "'"), hf["name"], base, base + n - 1))
+
+    # config.json, from the files actually generated.
+    listing = os.path.join(work, "listing.txt")
+    files = []
+    for b, _d, names in os.walk(mod):
+        for f in names:
+            files.append(os.path.relpath(os.path.join(b, f), mod).replace(os.sep, "/"))
+    with open(listing, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("".join(p + "\n" for p in sorted(files)))
+    r = subprocess.run([sys.executable, "-I", GEN_CONFIG, "--fighter", host, "--costume-list", ",".join(map(str, costumes)),
+                        "--name", name_id, "--listing", listing, "--out", os.path.join(mod, "config.json")],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        return {"ok": False, "errors": ["gen-config failed: %s" % (r.stderr or r.stdout).strip()], "warnings": warnings}
+    rep.say(r.stdout.strip())
+
+    # The roster row and its stats, for the roster owner.
+    stat_types = {f["name"]: f["type"] for f in db["stats"]["fields"]}
+    fields = []
+    for k, v in sorted((spec.get("stats") or {}).items()):
+        t = stat_types.get(k)
+        if t == "hash40":
+            iv = enum_int(v)
+            if iv is None:
+                rep.warn("stats", "%s = %s is not a game constant; left as the host's" % (k, v))
+                continue
+            fields.append({"hash": hx(k), "name": k, "type": "enum", "value": iv})
+        else:
+            fields.append({"hash": hx(k), "name": k, "type": t, "value": v})
+    roster = {
+        "format": 1,
+        "name": spec["name"], "name_id": name_id,
+        "ui_chara": hx("ui_chara_" + name_id), "layout": hx("ui_chara_" + name_id + "_00"),
+        "host": host, "host_ui_chara": hx("ui_chara_" + host), "host_layout": hx("ui_chara_" + host + "_00"),
+        "costumes": costumes,
+        "stats": fields,
+        "generated": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    os.makedirs(os.path.join(out, "roster"), exist_ok=True)
+    json.dump(roster, open(os.path.join(out, "roster", name_id + ".json"), "w", encoding="utf-8"), indent=2)
+    # The same row in the form the roster owner reads (pikachu-moveset/plugin/src/charaslot/roster.rs):
+    # key=value lines, so the plugin needs no parser crate.
+    # The host's FIGHTER_KIND, from the game's own constant table (tools/ssbu.py const). Not
+    # scales.tsv's index: that is the fighter_param ROW, and Pikachu's row is 7 while his kind is 8.
+    kind = enum_int("FIGHTER_KIND_" + host.upper())
+    if kind is None:
+        return {"ok": False, "errors": ["no FIGHTER_KIND_%s in the game's constant table" % host.upper()], "warnings": warnings}
+    code = {"float": "f", "int": "i", "bool": "b", "enum": "e"}
+    lines = ["# @generated by mod-builder/app/generate.py: %s on %s" % (spec["name"], hf["name"]),
+             "format=1", "name=%s" % spec["name"].replace("\n", " "), "name_id=%s" % name_id, "kind=%d" % kind,
+             "ui_chara=%s" % roster["ui_chara"], "layout=%s" % roster["layout"],
+             "host_ui_chara=%s" % roster["host_ui_chara"], "host_layout=%s" % roster["host_layout"],
+             "costumes=%s" % ",".join(map(str, costumes))]
+    for f in fields:
+        v = f["value"]
+        if f["type"] == "bool":
+            v = 1 if v else 0
+        elif f["type"] == "float":
+            v = repr(float(v))
+        lines.append("stat=%s;%s;%s;%s" % (f["hash"], code[f["type"]], v, f["name"]))
+    with open(os.path.join(out, "roster", name_id + ".row"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("\n".join(lines) + "\n")
+
+    # The plugin crate.
+    crate = "custom_" + name_id
+    with open(os.path.join(plugin, "Cargo.toml"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(cargo_toml(crate))
+    shutil.copyfile(os.path.join(RAT_PLUGIN, "Cargo.lock"), os.path.join(plugin, "Cargo.lock"))
+    shutil.copytree(os.path.join(RAT_PLUGIN, "src", "acmd_ext"), os.path.join(plugin, "src", "acmd_ext"))
+    with open(os.path.join(plugin, "src", "lib.rs"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(PLUGIN_HEADER % {"costumes": ", ".join(map(str, costumes)), "crate": crate})
+    with open(os.path.join(plugin, "src", "moves.rs"), "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(MOVES_HEADER % {"name": spec["name"], "host": host, "first": base, "last": base + n - 1})
+        fh.write("\n".join(fns))
+        fh.write("\npub fn install() {\n")
+        if installs:
+            fh.write('    Agent::new("%s")\n        .set_costume(crate::COSTUMES.to_vec())\n%s\n        .install();\n'
+                     % (host, "\n".join(installs)))
+        fh.write("}\n")
+
+    result = {
+        "ok": True, "id": spec["id"], "out": os.path.relpath(out, ROOT).replace(os.sep, "/"),
+        "errors": [], "warnings": warnings,
+        "slots": rep.slots, "notes": rep.lines,
+        "counts": {"ported": ported_slots, "scripts": len(fns), "animations": shipped_anims,
+                   "files": len(files) + 1, "stats": len(fields)},
+        "seconds": round(time.time() - t0, 1),
+    }
+    json.dump(result, open(os.path.join(out, "report.json"), "w", encoding="utf-8"), indent=2)
+    return result
+
+
+FLAG_NAMES = ["turn", "loop", "move", "fix_trans", "fix_rot", "fix_scale", "unk_40", "unk_80", "unk_100",
+              "unk_200", "unk_400", "unk_800", "unk_1000", "unk_2000"]
+
+
+def decode_flags(bits):
+    bits = bits or 0
+    return {nm: bool(bits & (1 << i)) for i, nm in enumerate(FLAG_NAMES)}
+
+
+def esc_xml(t):
+    return t.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+if __name__ == "__main__":
+    spec = json.load(open(sys.argv[1], encoding="utf-8"))
+    res = generate(spec)
+    print(json.dumps({k: v for k, v in res.items() if k != "slots"}, indent=2))

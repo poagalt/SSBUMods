@@ -68,6 +68,7 @@
 //! colour.
 mod native;
 mod narration_tones;
+pub mod roster;
 mod sli;
 
 use std::collections::HashMap;
@@ -165,7 +166,24 @@ pub const GEORGE: Row = Row {
     calls: None,
 };
 
-pub const ROWS: [&Row; 2] = [&RAT, &GEORGE];
+/// The rows built into this plugin. Every row on the card is these plus the generated characters'
+/// rows read from `sd:/ultimate/rat-roster/` (roster.rs): see `rows`.
+pub const BUILT_IN: [&Row; 2] = [&RAT, &GEORGE];
+
+static mut ALL_ROWS: Option<Vec<&'static Row>> = None;
+
+/// Every added row this plugin registers: the built-in ones first, then the generated characters'.
+pub fn rows() -> &'static [&'static Row] {
+    unsafe {
+        let slot = &mut *core::ptr::addr_of_mut!(ALL_ROWS);
+        if slot.is_none() {
+            let mut all: Vec<&'static Row> = BUILT_IN.to_vec();
+            all.extend(roster::loaded().iter().map(|l| l.row));
+            *slot = Some(all);
+        }
+        slot.as_deref().unwrap_or(&[])
+    }
+}
 
 /// Set false to leave the roster untouched without unpicking the module.
 pub const ENABLED: bool = true;
@@ -235,7 +253,7 @@ fn install_csk() {
     // `extern "C"` block -- there is no safe wrapper, so the call does not compile. The API's
     // notice that a missing libthe_csk_collection.nro crashes still stands, which is why this runs
     // LAST in lib.rs: if the plugin is absent, the moveset has already installed.
-    for row in ROWS {
+    for &row in rows() {
         crate::telemetry::sink::diag(format!(
             "[rat] CHARASLOT registering {} ({:#x}) redirecting to {:#x} from colour {}; its colours are costumes {:?}",
             row.name, row.ui_chara, row.host, row.costumes[0], row.costumes
