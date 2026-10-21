@@ -107,6 +107,7 @@ kbd { font: 11px var(--mono); color: var(--faint); border: 1px solid var(--line)
 .badge { font-size: 10px; padding: 0 5px; border-radius: 4px; border: 1px solid var(--line); color: var(--muted); }
 .badge.ok { color: var(--good); border-color: color-mix(in srgb, var(--good) 45%, transparent); }
 .badge.warn { color: var(--warn); border-color: color-mix(in srgb, var(--warn) 45%, transparent); }
+.badge.info { color: var(--info); border-color: color-mix(in srgb, var(--info) 45%, transparent); }
 .main { overflow: auto; position: relative; }
 
 /* ---- avatars ---- */

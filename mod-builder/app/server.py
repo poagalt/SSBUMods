@@ -43,7 +43,8 @@ JOBS_LOCK = threading.Lock()
 
 # Seeded at import, so the first edit after launch is seen as an edit (an empty table would only
 # record it, and the edit would wait for a second one).
-_RELOADABLE = ("catalog", "generate", "deploy", "pose")
+# needs before generate, which imports it.
+_RELOADABLE = ("catalog", "needs", "generate", "deploy", "pose")
 _MTIMES = {sys.modules[n].__file__: os.path.getmtime(sys.modules[n].__file__) for n in _RELOADABLE}
 
 
@@ -52,7 +53,7 @@ def fresh():
     catalog.py or pose.py takes effect on the next request without restarting the server.
     gamedb.py is not reloaded: the database it built is held in memory (Rebuild the database)."""
     import importlib
-    global generate, deploy, catalog, pose
+    global generate, deploy, catalog, pose, needs
     for name in _RELOADABLE + ("parity",):
         mod = sys.modules.get(name)
         if mod is None:
@@ -61,8 +62,41 @@ def fresh():
         m = os.path.getmtime(path)
         if _MTIMES.get(path) not in (None, m):
             importlib.reload(mod)
+            FITS.clear()
         _MTIMES[path] = m
-    generate, deploy, catalog, pose = (sys.modules["generate"], sys.modules["deploy"], sys.modules["catalog"], sys.modules["pose"])
+    generate, deploy, catalog, pose, needs = (sys.modules["generate"], sys.modules["deploy"], sys.modules["catalog"],
+                                              sys.modules["pose"], sys.modules["needs"])
+
+
+# (host, slot) -> {source: {fit, why}}: which class-3 moves of a slot can run natively on a host,
+# for the move browser. Cleared when the generator's modules reload.
+FITS = {}
+FITS_LOCK = threading.Lock()
+
+
+def fits(host, slot):
+    """Every class-3 move of `slot` judged for `host` as the generator would: "native" (it runs as
+    it is), "remap" (with "Install them at free numbers"), or "blocked" and the first reason."""
+    key = (host, slot)
+    with FITS_LOCK:
+        if key in FITS:
+            return FITS[key]
+    out = {}
+    for src, moves in db()["moves"].items():
+        m = moves.get(slot)
+        if src == host or not m or m.get("klass") != 3:
+            continue
+        need = needs.analyse(src, slot, m)
+        plan = needs.native_plan(src, slot, host, need, clone_articles=True)
+        if plan["problems"]:
+            out[src] = {"fit": "blocked", "why": plan["problems"][0]}
+        elif needs.collisions(host, {slot: (src, need)}):
+            out[src] = {"fit": "remap", "why": "its statuses land on the host's own: needs remapping"}
+        else:
+            out[src] = {"fit": "native", "why": "its own code runs here" + (", objects cloned" if plan.get("clone") else "")}
+    with FITS_LOCK:
+        FITS[key] = out
+    return out
 
 
 def db():
@@ -381,6 +415,11 @@ class Handler(BaseHTTPRequestHandler):
             if m:
                 d = move_detail(m.group(1), m.group(2))
                 return self.send(200, d) if d else self.send(404, {"error": "no such move"})
+            m = re.match(r"^/api/fits/([a-z0-9_]+)/([a-z0-9_]+)$", path)
+            if m:
+                if m.group(1) not in db()["moves"] or m.group(2) not in catalog.SLOT_BY_ID:
+                    return self.send(404, {"error": "no such host or slot"})
+                return self.send(200, fits(m.group(1), m.group(2)))
             m = re.match(r"^/api/needs/([a-z0-9_]+)/([a-z0-9_]+)/([a-z0-9_]+)$", path)
             if m:
                 # A status-machine move's needs (needs.py), and what running its own code on this host takes.

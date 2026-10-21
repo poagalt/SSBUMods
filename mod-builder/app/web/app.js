@@ -712,13 +712,25 @@ function drawBrowser() {
     ["hitboxes", "Boxes", (r) => r.m.hitboxes],
     ["frames", "Length", (r) => r.m.frames],
     ["klass", "Class", (r) => r.m.klass],
+    ["native", "Native", (r) => ({ native: 0, remap: 1, blocked: 2 })[(fitsOf(r.f.id) || {}).fit] ?? 3],
     ["scale", "Scale", (r) => r.f.scale],
   ];
+  // Which class-3 moves of a special slot can run natively here (the server's /api/fits, cached).
+  const special = ["neutralb", "sideb", "upb", "downb"].includes(slotId);
+  const fitKey = S.cur.host + "/" + slotId;
+  S.ui.fits = S.ui.fits || {};
+  const fitsOf = (id) => (S.ui.fits[fitKey] || {})[id];
+  if (special && S.ui.fits[fitKey] === undefined) {
+    S.ui.fits[fitKey] = null;
+    api("/api/fits/" + fitKey).then((f) => { S.ui.fits[fitKey] = f; if (S.ui.drawerMode === "browser" && b.slot === slotId) drawBrowser(); })
+      .catch(() => { delete S.ui.fits[fitKey]; });
+  }
   const q = b.search.toLowerCase();
   // The body's size as the character will have it: its own scale stat if set (the generator corrects by it too).
   const hostScale = typeof (S.cur.stats || {}).scale === "number" ? S.cur.stats.scale : (S.fighters[S.cur.host] || {}).scale;
   let list = rows.filter((r) => (!q || (r.f.name + " " + r.f.series).toLowerCase().includes(q)) && (b.klass === "all" || String(r.m.klass) === b.klass)
-    && (!b.sameScale || Math.abs((r.f.scale || 1) - (hostScale || 1)) < 1e-3) && (!b.noArticles || !r.m.articles.length));
+    && (!b.sameScale || Math.abs((r.f.scale || 1) - (hostScale || 1)) < 1e-3) && (!b.noArticles || !r.m.articles.length)
+    && (!b.nativeOnly || r.m.klass !== 3 || ["native", "remap"].includes((fitsOf(r.f.id) || {}).fit)));
   const col = cols.find((c) => c[0] === b.sort) || cols[0];
   list.sort((x, y) => {
     const a = col[2](x), z = col[2](y);
@@ -731,6 +743,9 @@ function drawBrowser() {
       [["all", "Any class"], ["2", "Class 2 only"], ["3", "Class 3 only"]].map(([v, l]) => h("option", { value: v, selected: b.klass === v }, l))),
     h("label", { class: "row", title: "Same scale as the host: the animation needs no size correction" }, h("input", { type: "checkbox", checked: b.sameScale, onchange: (e) => { b.sameScale = e.target.checked; drawBrowser(); } }), "same scale"),
     h("label", { class: "row", title: "Moves that spawn no article" }, h("input", { type: "checkbox", checked: b.noArticles, onchange: (e) => { b.noArticles = e.target.checked; drawBrowser(); } }), "no articles"),
+    special ? h("label", { class: "row", title: "Class-3 moves whose own code can run on " + fname(S.cur.host) + " (with remapping where it says so)" },
+      h("input", { type: "checkbox", checked: b.nativeOnly, onchange: (e) => { b.nativeOnly = e.target.checked; drawBrowser(); } }), "runs natively") : null,
+    special && S.ui.fits[fitKey] === null ? h("span", { class: "muted" }, h("span", { class: "spinner" }), " judging each move's fit…") : null,
     h("span", { class: "muted", title: "Startup and FAF are game frames, as frame data lists them. * marks a move that changes its own speed (FT_MOTION_RATE)." }, list.length + " fighters · ↑↓ to move, Enter to use"),
     h("span", { class: "spacer" }),
     h("button", { onclick: () => { edit((x) => { delete x.moves[slotId]; }); closeDrawer(); } }, "Use the host's"),
@@ -759,7 +774,14 @@ function drawBrowser() {
       h("td", { class: "num" }, fmt(r.m.faf), hm ? delta(r.m.faf, hm.faf, true) : null),
       h("td", { class: "num" }, fmt(r.m.max_damage, 1), hm ? delta(r.m.max_damage, hm.max_damage, false) : null),
       h("td", { class: "num" }, r.m.hitboxes), h("td", { class: "num" }, fmt(r.m.frames)),
-      h("td", {}, h("span", { class: "klass " + (r.m.klass === 3 ? "k3" : "k2") }, r.m.klass)), h("td", { class: "num" }, fmt(r.f.scale, 2))));
+      h("td", {}, h("span", { class: "klass " + (r.m.klass === 3 ? "k3" : "k2") }, r.m.klass)),
+      h("td", {}, (() => {
+        const fit = fitsOf(r.f.id);
+        if (!fit) return r.m.klass === 3 && special && S.ui.fits[fitKey] === null ? h("span", { class: "faint" }, "…") : null;
+        return h("span", { class: "badge" + (fit.fit === "native" ? " ok" : fit.fit === "remap" ? " info" : ""), title: fit.why },
+          { native: "runs", remap: "remap", blocked: "no" }[fit.fit]);
+      })()),
+      h("td", { class: "num" }, fmt(r.f.scale, 2))));
   }
   table.appendChild(tbody);
   b.order = list.map((r) => r.f.id);
