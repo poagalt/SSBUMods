@@ -204,8 +204,11 @@ function renderLibrary() {
         h("div", { class: "nm" }, c.name || c.id),
         h("div", { class: "sub" }, `${fname(c.host)} · c${c.base}–${c.base + (c.colours || 1) - 1} · ${charMoves(c)} moves`),
         h("div", { class: "badges" },
-          c._generated ? h("span", { class: "badge ok" }, "generated") : h("span", { class: "badge" }, "draft"),
-          c._built ? h("span", { class: "badge ok" }, "built") : null,
+          c._generated ? (c._stale && /changed since/.test(c._stale)
+            ? h("span", { class: "badge warn", title: c._stale }, "changed")
+            : h("span", { class: "badge ok" }, "generated")) : h("span", { class: "badge" }, "draft"),
+          c._built ? h("span", { class: "badge " + (c._stale && /older than/.test(c._stale) ? "warn" : "ok"), title: c._stale || "built from the current tree" }, "built") : null,
+          c._generated && !c._stale ? h("span", { class: "badge ok", title: "generated from the spec as saved, plugin built from that tree" }, "ready") : null,
           (c.tags || []).slice(0, 2).map((t) => h("span", { class: "badge" }, t)))), star);
     lib.appendChild(item);
   });
