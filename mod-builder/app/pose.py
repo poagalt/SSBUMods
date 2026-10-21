@@ -135,6 +135,23 @@ def move_pose(fighter, kind):
         boxes.append({"frame": frame, "until": until, "id": bid, "bone": bone, "damage": num(dmg), "angle": angle,
                       "r": num(size), "off": off, "off2": end if None not in end else None, "cond": bool(cond),
                       "kbg": kbg, "bkb": bkb})
+    # The body's hurtboxes: vl.prc hit_data, each a capsule (or sphere) between two offsets on a bone.
+    hurt_rows = {}
+    for path, value in sq.execute("select path, value from params where fighter=? and source='vl.prc' and path like 'hit_data.[%'", (fighter,)):
+        m = re.match(r"hit_data\.\[(\d+)\]\.(\w+)$", path)
+        if m:
+            hurt_rows.setdefault(int(m.group(1)), {})[m.group(2)] = value
+    hurt = []
+    for _i, hr in sorted(hurt_rows.items()):
+        o1 = [num(hr.get("offset1_" + a)) for a in "xyz"]
+        o2 = [num(hr.get("offset2_" + a)) for a in "xyz"]
+        if None in o1 or num(hr.get("size")) is None or (hr.get("node_id") or "").lower() not in by_lower:
+            continue
+        if "sphere" in (hr.get("check_type") or ""):
+            o2 = o1
+        hurt.append({"bone": by_lower[hr["node_id"].lower()], "o1": o1, "o2": o2 if None not in o2 else o1,
+                     "r": num(hr["size"]), "part": (hr.get("part") or "").replace("collision_part_", "")})
+    hurt_pos = []
     pos, live, lo, hi = [], [], [1e9, 1e9], [-1e9, -1e9]
     missing = set()
     for f in range(count):
@@ -158,6 +175,14 @@ def move_pose(fighter, kind):
             w = world[i][3]
             pts.append([round(w[2], 2), round(w[1], 2)])
         pos.append(pts)
+        hp = []
+        for hb in hurt:
+            a, b2 = point(hb["o1"], world[hb["bone"]]), point(hb["o2"], world[hb["bone"]])
+            hp.append([round(a[2], 2), round(a[1], 2), round(b2[2], 2), round(b2[1], 2)])
+            for zz, yy in ((a[2], a[1]), (b2[2], b2[1])):
+                lo = [min(lo[0], zz - hb["r"]), min(lo[1], yy - hb["r"])]
+                hi = [max(hi[0], zz + hb["r"]), max(hi[1], yy + hb["r"])]
+        hurt_pos.append(hp)
         on = []
         for k, bx in enumerate(boxes):
             if not (bx["frame"] <= f and (bx["until"] is None or f < bx["until"])):
@@ -183,6 +208,7 @@ def move_pose(fighter, kind):
                                         (fighter, fighter, script))]
     res = {"fighter": fighter, "kind": kind, "script": script, "anim": os.path.basename(anim_local), "frames": count,
            "bones": [[names[i], index_of.get(p)] for i, p in draw], "pos": pos, "boxes": boxes, "live": live,
+           "hurt": [{"r": hb["r"], "part": hb["part"], "bone": names[hb["bone"]]} for hb in hurt], "hurt_pos": hurt_pos,
            "bounds": [round(lo[0], 2), round(lo[1], 2), round(hi[0], 2), round(hi[1], 2)],
            "missing_bones": sorted(missing), "rate": rate}
     _POSES[key] = res

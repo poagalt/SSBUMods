@@ -769,7 +769,7 @@ async function getPose(f, kind) {
   return poseCache[key];
 }
 function posePrefs(set) {
-  let p = { speed: 1, mirror: false, trail: false, ghost: false, bones: true };
+  let p = { speed: 1, mirror: false, trail: false, ghost: false, bones: true, hurt: true };
   try { p = Object.assign(p, JSON.parse(localStorage.getItem("fb-pose") || "{}")); } catch { /* private mode */ }
   if (set) {
     p = Object.assign(p, set);
@@ -804,6 +804,7 @@ function posePlayer(f, slotId, d) {
     h("label", { class: "row", title: "Face left" }, h("input", { type: "checkbox", checked: st.mirror, onchange: (e) => pref("mirror", e.target.checked) }), "mirror"),
     h("label", { class: "row", title: "The boxes of the three frames before, faintly: the sweep of the move" }, h("input", { type: "checkbox", checked: st.trail, onchange: (e) => pref("trail", e.target.checked) }), "trail"),
     h("label", { class: "row", title: "Draw the skeleton" }, h("input", { type: "checkbox", checked: st.bones, onchange: (e) => pref("bones", e.target.checked) }), "skeleton"),
+    h("label", { class: "row", title: "The body's hurtboxes (vl.prc hit_data): yellow, blue while intangible" }, h("input", { type: "checkbox", checked: st.hurt, onchange: (e) => pref("hurt", e.target.checked) }), "hurtboxes"),
     hostMove && f !== S.cur.host ? h("label", { class: "row", title: "Your host's own " + S.slotById[slotId].label + ", in grey, frame for frame: compare reach and timing" },
       h("input", { type: "checkbox", checked: st.ghost, onchange: (e) => { pref("ghost", e.target.checked); if (e.target.checked) loadGhost(); } }), "ghost of " + fname(S.cur.host) + "'s") : null,
     status);
@@ -900,6 +901,14 @@ function posePlayer(f, slotId, d) {
       }
     };
     if (ghost) { drawBody(ghost, st.f, "ghost"); drawBoxes(ghost, st.f, "ghost", 0.35); }
+    if (st.hurt && P.hurt_pos) {
+      const xlu = xluAt(st.f);
+      (P.hurt_pos[st.f] || []).forEach((c, i) => {
+        const hb = P.hurt[i];
+        g.appendChild(s("line", { x1: c[0], y1: -c[1], x2: c[2], y2: -c[3], class: "pose-hurt" + (xlu ? " xlu" : ""), style: "stroke-width:" + 2 * hb.r },
+          s("title", {}, "hurtbox on " + hb.bone + " (" + hb.part + "), size " + hb.r)));
+      });
+    }
     drawBody(P, st.f, xluAt(st.f) ? "xlu" : "");
     if (st.trail) for (let k = 3; k >= 1; k--) if (st.f - k >= 0) drawBoxes(P, st.f - k, "trail", 0.1 + 0.05 * (3 - k));
     drawBoxes(P, st.f, "", 0.5);
