@@ -80,7 +80,7 @@ python -I mod-builder/app/selftest.py --build --seed 23   # another twelve; any 
 The target is 0 quarantined scripts. When a seed finds a new script shape, give it a rule in
 `generate.sanitize`, not a hand fix: `fit_types` already fits each literal argument of a module
 call to the binding's own type, read from skyline-smash's `cpp.rs` at the pinned revision. Seeds
-11 and 23 were taken to 0 this way on 2026-10-21.
+7, 11, 23 and 41 were taken to 0 this way on 2026-10-21 (from 12, 10, 3 and 4).
 
 `parity.py` compares every generated game script of the Rat of Doom preset with the hand-built,
 hardware-measured port (31 of 31 match as of 2026-10-21). `selftest.py` puts a random move in every
