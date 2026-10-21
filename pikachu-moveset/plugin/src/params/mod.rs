@@ -322,7 +322,9 @@ unsafe fn get_param_float_hook(
             return value as f32;
         }
     }
-    original!()(boma, object, key)
+    let value = original!()(boma, object, key);
+    crate::stats::observe(boma, object, key, value);
+    value
 }
 
 /// Says ONCE per key that the engine came asking, then never again.

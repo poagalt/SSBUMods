@@ -99,11 +99,24 @@ static mut TABLES: [Option<OwnTable>; 2] = [None, None];
 /// copy was found holding the row's values.
 static mut SPLIT_OF: [Option<usize>; 8] = [None; 8];
 static mut VERIFIED: [bool; 8] = [false; 8];
+/// Per entry: script reads since the last check of its own copy, how many times the copy was found
+/// to have lost its values, and which watched fields' first reads have been logged.
+static mut READS: [u32; 8] = [0; 8];
+static mut LOST: [u32; 8] = [0; 8];
+static mut OBSERVED: [u8; 8] = [0; 8];
+/// Re-check a split fighter's own copy every this many script reads.
+const RECHECK: u32 = 32;
+/// The fields the 2026-10-21 playtest said felt wrong (jump height, initial dash, air drift), and
+/// weight: (hash40, name).
+const WATCH: [(u64, &str); 5] = [
+    (0x6a0d82dad, "jump_y"), (0xadec47ea3, "dash_speed"), (0x1220fc2660, "air_speed_x_stable"),
+    (0xd5aaabf9b, "run_speed_max"), (0x607cd5541, "weight"),
+];
 static mut LOGGED: u32 = 0;
 
 fn log(line: String) {
     unsafe {
-        if LOGGED < 40 {
+        if LOGGED < 80 {
             LOGGED += 1;
             crate::telemetry::sink::diag(format!("[rat] STATS {line}"));
         }
@@ -287,6 +300,9 @@ unsafe fn fighter_setup(fighter: *mut u8, a1: u64, a2: u64, a3: u64, a4: u64, a5
     SETTING_UP_WHO = (kind, colour);
     SPLIT_OF[entry] = split_index(kind, colour);
     VERIFIED[entry] = false;
+    READS[entry] = 0;
+    LOST[entry] = 0;
+    OBSERVED[entry] = 0;
     let Some(split) = SPLIT_OF[entry] else {
         if kind == *FIGHTER_KIND_PIKACHU || kind == *FIGHTER_KIND_DIDDY {
             log(format!("p{entry} kind {kind} colour {colour}: a vanilla host at setup"));
@@ -325,38 +341,84 @@ unsafe fn fighter_entry(fighter: *mut u8, a1: u64, a2: u64, a3: u64, a4: u64, a5
     let r = call_original!(fighter, a1, a2, a3, a4, a5, a6, a7);
     let boma = *(fighter.add(0x20) as *const *mut BattleObjectModuleAccessor);
     if let (false, Some((entry, _, colour))) = (boma.is_null(), who(fighter)) {
+        // CHECKED EVERY TIME, NOT ONLY WHEN SETUP COULD NOT: the 2026-10-21 playtest found the stats
+        // wrong although setup had written and verified them, so the copy may be re-made after.
         if let Some(split) = SPLIT_OF[entry] {
-            if !VERIFIED[entry] {
-                let what = write_own(boma, split, entry);
-                log(format!("{} p{entry} (colour {colour}) entering: {what}", splits()[split].name));
-            }
+            let what = write_own(boma, split, entry);
+            log(format!("{} p{entry} (colour {colour}) entering: {what}", splits()[split].name));
         }
     }
     r
 }
 
-/// The last resort, from src/params' script-param hooks: a split fighter whose own copy was not
-/// verified at setup or entry gets its values now, before the script reads them.
-pub unsafe fn ensure(boma: *mut BattleObjectModuleAccessor) {
-    if !ENABLED {
-        return;
+/// The split this boma is, if any: (split, entry).
+unsafe fn split_fighter(boma: *mut BattleObjectModuleAccessor) -> Option<(usize, usize)> {
+    if !ENABLED || boma.is_null() || smash::app::utility::get_category(&mut *boma) != *BATTLE_OBJECT_CATEGORY_FIGHTER {
+        return None;
     }
     let entry = WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_ENTRY_ID);
-    if !(0..8).contains(&entry) || VERIFIED[entry as usize] {
-        return;
+    if !(0..8).contains(&entry) {
+        return None;
     }
-    let Some(split) = SPLIT_OF[entry as usize] else {
+    let split = SPLIT_OF[entry as usize]?;
+    if smash::app::utility::get_kind(&mut *boma) != splits()[split].kind {
+        return None;
+    }
+    Some((split, entry as usize))
+}
+
+/// From src/params' script-param hooks, before a script read: a split fighter's own copy is
+/// checked on its first read and every RECHECK reads after, and rewritten if it has lost its values.
+/// The 2026-10-21 playtest found the stats wrong although setup had written and verified them, so
+/// this does not trust an earlier check.
+pub unsafe fn ensure(boma: *mut BattleObjectModuleAccessor) {
+    let Some((split, entry)) = split_fighter(boma) else {
         return;
     };
-    if smash::app::utility::get_category(&mut *boma) != *BATTLE_OBJECT_CATEGORY_FIGHTER
-        || smash::app::utility::get_kind(&mut *boma) != splits()[split].kind
-    {
+    READS[entry] += 1;
+    if READS[entry] != 1 && READS[entry] % RECHECK != 0 {
         return;
     }
-    let what = write_own(boma, split, entry as usize);
-    if VERIFIED[entry as usize] {
+    let what = write_own(boma, split, entry);
+    if what == "own copy written" {
+        LOST[entry] += 1;
+        if LOST[entry] <= 4 {
+            log(format!("{} p{entry}: its own copy had LOST its values by script read {} (time {}); rewritten",
+                        splits()[split].name, READS[entry], LOST[entry]));
+        }
+    } else if READS[entry] == 1 {
         log(format!("{} p{entry} at its first script read: {what}", splits()[split].name));
     }
+}
+
+/// From src/params' float hook, after the game answered: the first read of each watched field by a
+/// split fighter, with what its own copy holds and what the split wants, so a playtest shows which
+/// value a script actually got.
+pub unsafe fn observe(boma: *mut BattleObjectModuleAccessor, object: u64, key: u64, value: f32) {
+    if object != 0 {
+        return;
+    }
+    let Some(i) = WATCH.iter().position(|(h, _)| *h == key) else {
+        return;
+    };
+    let Some((split, entry)) = split_fighter(boma) else {
+        return;
+    };
+    if OBSERVED[entry] & (1 << i) != 0 {
+        return;
+    }
+    OBSERVED[entry] |= 1 << i;
+    let s = &splits()[split];
+    let want = s.fields.iter().find(|(h, _, _)| *h == key).map(|(_, v, _)| match v {
+        V::F(f) => format!("{f}"),
+        other => format!("{other:?}"),
+    });
+    let held = match (own_copy(boma), shared(s.kind)) {
+        (Some((begin, _)), Some((_, row))) => field(begin.add(row * ROW_SIZE), key).map(|at| *(at as *const f32)),
+        _ => None,
+    };
+    log(format!("{} p{entry} read {}: got {value}; its own copy holds {:?}; the row wants {}",
+                s.name, WATCH[i].1, held, want.unwrap_or_else(|| "(not a split field)".into())));
 }
 
 /// Rat of Doom's own air-dodge values, for src/params' script-param hook: (key) -> value, for a
