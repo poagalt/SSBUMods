@@ -14,6 +14,31 @@ It needs what the rest of this repo needs: the extracted game files (`extracted/
 toolchain `tools/build.sh` uses (cargo-skyline, w64devkit). The app reads; it never edits the game
 files or the Rat of Doom tree.
 
+## Using it (2026-10-21 redesign)
+
+The app is written for someone who has never modded. It says what each move will do in words: it
+works, it works using parts not yet tested on a console, it only partly comes over (and what
+doesn't), or it can't come over yet and the body's own move plays. No classes, tiers or status
+names on the main screens; those live under **Technical details** and **Advanced**.
+
+* **Look**: name, colour, how many colours, and the body. The internal name and costume slots are
+  under Advanced.
+* **Moves**: a card per slot. Each move's verdict comes from the server (`/api/fits` for specials,
+  cached under `work/builder/fits/`; `trouble.py`'s scan for moves that lose hitboxes). The move
+  options are under Advanced move options. New fighters start with every option on.
+* **Stats**: each trait (weight, size, running, jumps, air speed, falling, landing lag, shield, jab,
+  smash charge, dodges) works like a fighter you pick, or one fighter for everything. Each bar runs
+  from the lowest fighter to the highest, both named. Size is a slider over the body's own size,
+  because the game's size value is each model's own multiplier. Every field is under Advanced stats.
+* **Make mod** (also the top bar, or M): pick fighters, get one folder laid out like the SD card
+  (`export.py`), plus a zip of it. The step-by-step build, the console over Wi-Fi, and the generated
+  files are under Advanced.
+
+```
+python -I mod-builder/app/export.py <id>... [--name "Mod name"]   # the same from the command line
+python -I mod-builder/app/trouble.py scan                           # re-measure moves that lose hitboxes
+```
+
 ## What a character is
 
 The same three pieces George is made of (`tools/george-slot.py`):
@@ -53,21 +78,24 @@ compiler's own error lines, left out, and the character generated again. The rep
 
 ## What it does not do, and says so
 
-- **Class-3 moves** (a special with its own status machine, or a normal like DK's cargo throw) keep
-  the host's move. Rat of Doom's four specials were transcribed by hand for this reason
-  (`mod-builder/PLAN.md`, "the hard class"). For each one the builder writes a **transcription
-  scaffold** beside the plugin, `out/<id>/scaffold/<slot>_<source>/`: one `.rs` per status the
-  source really has, one function per line (pre, main, end... from the decompile's own file list),
-  the game's decompiled C inline, and a README of the motions, the source's own constants and the
-  params it names (resolved through ParamLabels). The Build report links each one.
-- **Articles** a move spawns (projectiles, swords) are stripped: the move ships without its object.
-- **Fighter effects** of the source are dropped by default (`sys_*` only, ADR 0002). With the
-  **Effects: the sources' own** option they are kept for every source whose effect archive is on
-  this machine (`work/effects/arc`, pulled with `tools/arc-fetch.sh`): `tools/build-effects.py`
-  merges exactly the named emitter sets into one transplant archive, as Rat of Doom's are.
+- **Specials that can't run on the body** keep the host's. A special runs its own fighter's compiled
+  code when it qualifies (`mod-builder/ANY-MOVE.md`); the ones that don't (grabs, fighter systems,
+  items beyond the Links' bombs, projectiles that make projectiles, form switches) say why in the
+  move browser. For each the builder still writes a **transcription scaffold**,
+  `out/<id>/scaffold/<slot>_<source>/`, one `.rs` per status with the decompiled code inline.
+- **Moves that depend on their own fighter** (Steve's tool material, Min Min's ARMS, Robin's Levin
+  Sword, Inkling's ink...) lose the hitboxes that sit inside those branches: `trouble.py` measures
+  it, the GUI marks them "partly", and `mod-builder/TROUBLE-MOVES.md` is the report.
+- **Projectiles** come along when they can be cloned (`generate.article_plan`); their files come from
+  the game (Make mod, Projectile and effect files).
+- **Fighter effects** come along with "each move's own effects" for every fighter whose effect
+  archive is on this machine (`work/effects/arc`), merged into one transplant archive by
+  `tools/build-effects.py`; the rest use the game's shared sparks.
 - **Fighter sounds** of the source are dropped: their banks are not resident on the host.
 - **Animations** keep the host's own meshes and helper bones in their bind pose, which can look
   stiff (ears, tails); the hitboxes are where the source's are.
+- **One game version.** Everything is built for Smash 13.0.5. Support for other versions is a to-do
+  (`mod-builder/ANY-MOVE.md`, "Version").
 
 ## Checking a change to the generator
 

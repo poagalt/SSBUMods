@@ -19,6 +19,7 @@
       </div>
     </div>
     <div class="topbar-actions">
+      <button class="primary" id="btn-make" title="Make the mod: a folder to drop onto your SD card (M)">Make mod</button>
       <button class="ghost" id="btn-palette" title="Jump to anything (Ctrl+K)">Search <kbd>Ctrl K</kbd></button>
       <button class="ghost" id="btn-fighters" title="Every fighter's moves and stats (F)">Fighters</button>
       <button class="ghost" id="btn-jobs" title="Jobs (J)">Jobs <span class="pill" id="jobs-count">0</span></button>
@@ -29,7 +30,7 @@
   <div class="layout">
     <aside class="sidebar">
       <div class="side-head">
-        <input id="lib-search" type="search" placeholder="Search characters  ( / )" autocomplete="off">
+        <input id="lib-search" type="search" placeholder="Search your fighters  ( / )" autocomplete="off">
         <select id="lib-sort" title="Sort the library">
           <option value="saved">Recently saved</option>
           <option value="name">Name</option>
@@ -39,9 +40,9 @@
         </select>
       </div>
       <div class="side-buttons">
-        <button class="primary" id="btn-new">+ New character</button>
-        <button id="btn-preset" title="Start from Rat of Doom's own move map and stats">From Rat of Doom</button>
-        <button id="btn-import" title="Import a character spec (.json)">Import</button>
+        <button class="primary" id="btn-new">+ New fighter</button>
+        <button id="btn-preset" title="Start from an example: Rat of Doom's moves and stats">Example</button>
+        <button id="btn-import" title="Open a fighter saved as a file (.json)">Open file</button>
         <input type="file" id="file-import" accept=".json,application/json" hidden>
       </div>
       <div id="library" class="library"></div>
@@ -49,19 +50,19 @@
     </aside>
     <main class="main" id="main">
       <div class="empty-state" id="empty">
-        <h1>Build a fighter</h1>
-        <p>Pick a host fighter's body, give it any fighter's moves and any stats, and the builder
-        generates the whole mod: the costume slots, the moveset plugin, the motion list and the
-        roster row, the same way Rat of Doom and George are built.</p>
+        <h1>Make your own fighter</h1>
+        <p>Pick a fighter's body, give it any fighter's moves and stats, and Fighter Builder makes a
+        mod you drop onto your Switch's SD card. It gets its own portrait on the character select
+        screen, next to the fighter whose body it uses.</p>
         <div class="empty-actions">
-          <button class="primary big" id="btn-new2">Create your first character</button>
-          <button class="big" id="btn-preset2">Open Rat of Doom as a starting point</button>
+          <button class="primary big" id="btn-new2">Make your first fighter</button>
+          <button class="big" id="btn-preset2">Open an example</button>
         </div>
         <ol class="how">
-          <li><b>Identity</b>: a name, a host body and how many colours.</li>
-          <li><b>Moves</b>: any fighter's move in any slot. The Game Database says what each one needs.</li>
-          <li><b>Stats</b>: every field of the fighter_param table, compared with the whole roster.</li>
-          <li><b>Build</b>: generate, compile and send it to the console.</li>
+          <li><b>Look</b>: a name, a body, and how many colours.</li>
+          <li><b>Moves</b>: any fighter's move in any slot, with its frame data beside it.</li>
+          <li><b>Stats</b>: weight, speed, jumps and more, each like any fighter you choose.</li>
+          <li><b>Make mod</b>: one folder, ready to drag onto your SD card.</li>
         </ol>
       </div>
       <section id="editor" class="editor hidden">
@@ -76,16 +77,16 @@
             <button id="btn-undo" title="Undo (Ctrl+Z)">Undo</button>
             <button id="btn-redo" title="Redo (Ctrl+Y)">Redo</button>
             <button id="btn-dup" title="Duplicate this character">Duplicate</button>
-            <button id="btn-export" title="Download this spec">Export</button>
-            <button class="danger" id="btn-delete" title="Move this spec to the trash">Delete</button>
+            <button id="btn-export" title="Save this fighter as a file, to share or keep">Save file</button>
+            <button class="danger" id="btn-delete" title="Move this fighter to the trash">Delete</button>
           </div>
         </div>
         <nav class="tabs" id="tabs">
-          <button data-tab="identity" class="active">Identity <kbd>1</kbd></button>
+          <button data-tab="identity" class="active">Look <kbd>1</kbd></button>
           <button data-tab="moves">Moves <kbd>2</kbd> <span class="pill" id="pill-moves">0</span></button>
           <button data-tab="stats">Stats <kbd>3</kbd> <span class="pill" id="pill-stats">0</span></button>
           <button data-tab="overview">Overview <kbd>4</kbd></button>
-          <button data-tab="build">Build <kbd>5</kbd> <span class="pill" id="pill-build"></span></button>
+          <button data-tab="build">Make mod <kbd>5</kbd> <span class="pill" id="pill-build"></span></button>
         </nav>
         <div class="tab-body" id="tab-body"></div>
       </section>

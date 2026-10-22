@@ -450,6 +450,10 @@ def common_nonspecial(fighter, status_dir):
 
 # The ArticleModule calls an item made by the item route (native_plan) may get.
 ITEM_ROUTE_CALLS = {"is_generatable", "generate_article_have_item"}
+# OFF: a fighter's own item needs its owner in the match. have_item(ITEM_KIND_YOUNGLINKBOMB) on Link
+# with no Young Link crashed at once (WuBoy and others, the modding Discord, 10/2022; mod-builder/docs/
+# discord-research-2026-10-21.md, section 3). On again only if Item Test proves the Links' bombs safe.
+ITEM_ROUTE_ENABLED = False
 
 _RESET_CALL = re.compile(r"WorkModule__(off_flag|on_flag|set_int|set_float|[a-z_]+)_impl\(this->moduleAccessor,([^;]*)\);")
 _CONTROL = re.compile(r"\b(if|while|for|switch|goto)\b")
@@ -532,7 +536,7 @@ def native_plan(src, slot, host, need, clone_articles=False):
     # Made BY THAT CALL in the status code: Diddy's banana and R.O.B.'s gyro come out of their
     # scripts or main, where the route never sees them, and would be missing again.
     calls = set(need.get("article_calls", []))
-    if (tier == "articles" and clone_articles and items and "generate_article_have_item" in calls and calls <= ITEM_ROUTE_CALLS
+    if (ITEM_ROUTE_ENABLED and tier == "articles" and clone_articles and items and "generate_article_have_item" in calls and calls <= ITEM_ROUTE_CALLS
             and all(d["const"] in need.get("status_articles", []) for d in items)):
         own = next((d["item"] for d in items if d["const"].startswith("FIGHTER_%s_" % src.upper())), None)
         kind = consts().get(own) if own else None
@@ -552,7 +556,7 @@ def native_plan(src, slot, host, need, clone_articles=False):
                 d["name"], ", ".join(x.split("_ARTICLE_")[-1].lower() if "_ARTICLE_" in x else x for x in (d.get("spawns") or d.get("feeds"))[:3]))
                 for d in parents]
             return plan
-        plans = [(d, generate.article_plan(src, d["const"])) for d in real]
+        plans = [(d, generate.article_plan(src, d["const"], host)) for d in real]
         bad = [(d, p) for d, p in plans if not p.get("ok")]
         if bad:
             plan["problems"] += ["article %s: %s" % (d["name"], p.get("why")) for d, p in bad]

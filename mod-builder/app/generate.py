@@ -98,7 +98,7 @@ def slugify(name):
 
 
 # Fields that change nothing the generator writes: editing them does not make a tree stale.
-COSMETIC = ("notes", "tags", "color", "id")
+COSMETIC = ("notes", "tags", "color", "id", "stat_like")
 
 
 def spec_digest(spec):
@@ -109,8 +109,13 @@ def spec_digest(spec):
 
 
 def generator_digest():
-    """The generator's own source: a quarantine recorded by another version of it is retried."""
-    return hashlib.sha1(open(os.path.abspath(__file__), "rb").read()).hexdigest()[:16]
+    """The generator's own source -- this file, needs.py and the Rust templates: a quarantine recorded
+    by another version of it is retried, and Make mod remakes a character made by another."""
+    h = hashlib.sha1(open(os.path.abspath(__file__), "rb").read())
+    for p in [os.path.join(HERE, "needs.py")] + sorted(os.path.join(HERE, "templates", x) for x in os.listdir(os.path.join(HERE, "templates"))):
+        if os.path.isfile(p):
+            h.update(open(p, "rb").read())
+    return h.hexdigest()[:16]
 
 
 def load_quarantine(qpath):
@@ -342,6 +347,58 @@ def foreign(line, host, keep=()):
     return False
 
 
+BARE_FLAG = re.compile(r"^\s*WorkModule::is_flag\(agent\.module_accessor,\s*(\*[A-Z0-9_]+)\);\s*$")
+LOST_IF = re.compile(r"^(\s*)if\(methodlib::L2CValue::operator==\(lib::L2CValueconst&\)const\(false, (true|false)\)\)\{\s*$")
+
+
+def rebuild_flag_conditions(lines):
+    """A flag test whose `if` the dump lost, put back. The dumps print `if is_flag(X) { ... }` as the
+    read alone, then the comparison with the read's value as a placeholder and the constant it is
+    compared with: `if(methodlib::L2CValue::operator==(...)const(false, true)){` -- true for "set",
+    false for "clear" (Inkling's forward smash: 14 and 16 damage with ink, 12 without). 794 + 737 of
+    them across the dumps; as residue each was dropped with its block and its else."""
+    out, i = [], 0
+    while i < len(lines):
+        m, n = BARE_FLAG.match(lines[i]), LOST_IF.match(lines[i + 1]) if i + 1 < len(lines) else None
+        if m and n:
+            out.append("%sif %sWorkModule::is_flag(agent.module_accessor, %s) {" % (n.group(1), "" if n.group(2) == "true" else "!", m.group(1)))
+            i += 2
+            continue
+        out.append(lines[i])
+        i += 1
+    return out
+
+
+OWN_READ = re.compile(r"WorkModule::(is_flag|get_int|get_int64|get_float)\(agent\.module_accessor,\s*\*((?:FIGHTER|WEAPON)_([A-Z0-9]+)_[A-Z0-9_]+)\)")
+CONST_REF = re.compile(r"\*((?:FIGHTER|WEAPON)_([A-Z0-9]+)_[A-Z0-9_]+)\b")
+
+
+def fold_own_state(line, host, keep=()):
+    """A condition on the source fighter's own state, read as what it is on this body: nothing here
+    sets the source's own flags and numbers, so they hold their starting values, false and 0.
+    Joker's jab branches on whether Arsene is out, Fox's forward-air landing on a status flag of his
+    own AttackAir: the strip dropped both branches of each, and the landing hit with them, where the
+    branch for false is the move as it plays without the system. Only on condition lines; the
+    constants a folded read is compared with become their numbers. Returns (line, folds)."""
+    st = line.lstrip()
+    if not re.match(r"(?:\}\s*)?(?:else\s+)?(?:if|while)\b", st):
+        return line, 0
+    mine = lambda ns: ns == host.upper() or ns in keep or ns not in NAMESPACES
+    n = 0
+
+    def read(m):
+        nonlocal n
+        if mine(m.group(3)):
+            return m.group(0)
+        n += 1
+        return {"is_flag": "false", "get_float": "0.0"}.get(m.group(1), "0")
+    line = OWN_READ.sub(read, line)
+    if n:
+        c = needs.consts()
+        line = CONST_REF.sub(lambda m: str(c[m.group(1)]) if not mine(m.group(2)) and m.group(1) in c else m.group(0), line)
+    return line, n
+
+
 def binding_sigs(module):
     """{function: (params after the accessor, return type)} of one lua_bind module, exact types,
     read from skyline-smash's cpp.rs at the pinned revision (binding_params has the short names)."""
@@ -460,6 +517,14 @@ def strip_statements(lines, drop):
     skip_depth = None
     depth = 0
     dropped_block = False
+    # A DROPPED `let` TAKES ITS USES WITH IT: Lucario's down air binds `speed_y` from his own
+    # instance work, which is stripped, and the SET_SPEED_EX after it named a variable no longer
+    # there (selftest --build --seed 71).
+    gone = set()
+
+    def uses_gone(line):
+        return any(re.search(r"(?<![A-Za-z0-9_.])%s(?![A-Za-z0-9_])" % re.escape(v), line) for v in gone)
+
     for line in lines:
         opens, closes = line.count("{"), line.count("}")
         if skip_depth is not None:
@@ -475,7 +540,10 @@ def strip_statements(lines, drop):
                 depth += opens - closes
             continue
         dropped_block = False
-        if drop(line):
+        if drop(line) or (gone and uses_gone(line)):
+            let = re.match(r"^\s*let\s+(?:mut\s+)?([A-Za-z_][A-Za-z0-9_]*)\b", line)
+            if let:
+                gone.add(let.group(1))
             if opens > closes:
                 skip_depth = depth
                 depth += opens - closes
@@ -1222,7 +1290,7 @@ def port_script(src_text, src_name, new_name, category, host, ratio, bones, rep,
         fn, looped = restore_loop(fn, short)
         if looped:
             rep.warn(slot, "%s: its loop, flattened by the dump, restored (tools/restore-loop.awk)" % src_name)
-    lines = sanitize(body_lines(fn))
+    lines = rebuild_flag_conditions(sanitize(body_lines(fn)))
     # A cloned article is named by its clone's id, asked at run time (templates/articles.rs), before
     # the foreign-constant strip would drop the line for naming the donor's own article.
     for const, n in (articles or {}).items():
@@ -1246,6 +1314,12 @@ def port_script(src_text, src_name, new_name, category, host, ratio, bones, rep,
             rep.warn(slot, "%s is decompiler output that is not code; left out (the host's plays)" % src_name)
             return None
         rep.warn(slot, "%s: %d decompiler line(s) that are not code dropped" % (src_name, n_res))
+    folded = [fold_own_state(l, host, keep) for l in lines]
+    n_fold = sum(k for _l, k in folded)
+    if n_fold:
+        lines = [l for l, _k in folded]
+        rep.warn(slot, "%s: %d condition(s) on its fighter's own state read as they start (false, 0): the branch for "
+                       "playing without that system is kept" % (src_name, n_fold))
     n0 = len(lines)
     lines = strip_statements(lines, lambda l: foreign(l, host, keep))
     n_foreign = n0 - len(lines)
@@ -1489,7 +1563,7 @@ def generate(spec, db=None, progress=None):
                     native_needs[slot_id] = (src, need)
                     # Its articles, cloned: the guard maps the source's number to the clone's.
                     for value, const in plan.get("clone", []):
-                        ap = article_plan(src, const)
+                        ap = article_plan(src, const, host)
                         key = (src, ap["weapon"])
                         if key not in clone_index:
                             clone_index[key] = len(clones)
@@ -1508,7 +1582,7 @@ def generate(spec, db=None, progress=None):
         art_map = {}
         if opts.get("clone_articles") and not native:
             for a in smove.get("articles") or []:
-                plan = article_plan(src, a)
+                plan = article_plan(src, a, host)
                 if not plan.get("ok"):
                     rep.warn(slot_id, "article %s not cloned: %s" % (a.split("_ARTICLE_")[-1].lower(), plan.get("why")))
                     continue
@@ -1670,7 +1744,7 @@ def generate(spec, db=None, progress=None):
                 native_needs[key] = (src, need)
                 taken |= set(plan["kinds"])
                 for value, const in plan.get("clone", []):
-                    ap = article_plan(src, const)
+                    ap = article_plan(src, const, host)
                     ckey = (src, ap["weapon"])
                     if ckey not in clone_index:
                         clone_index[ckey] = len(clones)
@@ -2106,7 +2180,7 @@ def vanilla_needed(spec, db=None):
         for slot, src in (spec.get("moves") or {}).items():
             m = db["moves"].get(src, {}).get(slot) if isinstance(src, str) else None
             for a in (m or {}).get("articles") or []:
-                plan = article_plan(src, a)
+                plan = article_plan(src, a, spec["host"])
                 if plan.get("ok_but_files"):
                     need += [p for p in plan["files"] + (plan.get("donor_params") or {}).get("param_files", [])
                              if not os.path.isfile(os.path.join(VANILLA, *p.split("/")))]
@@ -2146,17 +2220,33 @@ def article_verdicts():
     return _AUDIT[1]
 
 
-def article_plan(src, const):
+# Clones the SSBU modding community reports crashing (mod-builder/docs/discord-research-2026-10-21.md,
+# section 3): most DLC fighters' articles (C#, 12/2023), hosts with ten or more articles of their own
+# (PhazoGanon, 7/2025), Snake as a host (C#) and Kirby as a host (C#, mRama, 4/2024).
+DLC_DONORS = {"packun", "jack", "brave", "buddy", "dolly", "master", "tantan", "pickel", "edge", "eflame", "elight", "demon", "trail"}
+NO_CLONE_HOSTS = {"kirby", "snake"}
+MAX_HOST_ARTICLES = 10
+
+
+def article_plan(src, const, host=None):
     """Whether a source's article can be cloned onto a host, and what it takes:
     {const, art, weapon (WEAPON_KIND_* value), files (its arc paths, c00), why (when it cannot)}.
 
     It can when its WEAPON_KIND exists, the donor-param audit calls it clean
-    (work/builder/article-audit.json, tools/check-article-donor-params.sh with AUDIT_IN), and the
-    archive has files for it. `ok_but_files` means everything but the files being on disk."""
+    (work/builder/article-audit.json, tools/check-article-donor-params.sh with AUDIT_IN), the
+    archive has files for it, and neither the donor nor the host (when given) is one the community
+    reports crashing. `ok_but_files` means everything but the files being on disk."""
     m = re.match(r"^FIGHTER_([A-Z0-9]+)_GENERATE_ARTICLE_([A-Z0-9_]+)$", const)
     out = {"const": const, "files": []}
     if not m:
         out["why"] = "not an article constant"
+        return out
+    if src in DLC_DONORS:
+        out["why"] = "%s's own articles are DLC, and modders report most of those crash when cloned" % src
+        return out
+    if host in NO_CLONE_HOSTS or (host and host_article_count(host) >= MAX_HOST_ARTICLES):
+        out["why"] = "%s can't take more articles: modders report a crash on a host %s" % (
+            host, "like it" if host in NO_CLONE_HOSTS else "with ten or more of its own")
         return out
     art = article_dir(src, m.group(2).lower())
     out["art"] = art

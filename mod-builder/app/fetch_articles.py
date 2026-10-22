@@ -9,6 +9,7 @@ The list is the articles generate.article_plan would clone once their files are 
 a weapon, audited clean or guardable, with files in the archive), and the donor param files a
 setup-mode clone ships. Smash must be running with libarc_network (tools/arc-fetch.sh)."""
 import os
+import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -40,7 +41,28 @@ def missing_files(db):
     return want
 
 
+EFFECTS_OUT = os.path.join(generate.ROOT, "work", "builder", "fetch-effects.txt")
+EFFECTS_DIR = os.path.join(generate.ROOT, "work", "effects", "arc")
+
+
+def missing_effects():
+    """Every fighter's own effect archive (effect/fighter/<f>/ef_<f>.eff) not on this computer: the
+    moves' own effects come with the "each move's own effects" option only from these."""
+    have = generate.local_effect_donors()
+    return sorted(p for p in generate.arc_list() if re.match(r"^effect/fighter/([a-z_]+)/ef_\1\.eff$", p)
+                  and p.split("/")[2] not in have)
+
+
 def main():
+    if "--effects" in sys.argv:
+        fx = missing_effects()
+        with open(EFFECTS_OUT, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write("".join(p + "\n" for p in fx))
+        print("%d effect archive(s), written to %s" % (len(fx), os.path.relpath(EFFECTS_OUT, generate.ROOT)))
+        if fx:
+            print("pull them with Smash running:\n  bash tools/arc-fetch.sh %s %s" % (
+                os.path.relpath(EFFECTS_OUT, generate.ROOT).replace(os.sep, "/"), os.path.relpath(EFFECTS_DIR, generate.ROOT).replace(os.sep, "/")))
+        return
     want = missing_files(gamedb.load())
     os.makedirs(os.path.dirname(OUT), exist_ok=True)
     with open(OUT, "w", encoding="utf-8", newline="\n") as fh:

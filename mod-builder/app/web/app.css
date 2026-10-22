@@ -337,3 +337,47 @@ table.data tr.live td { background: color-mix(in srgb, var(--bad) 16%, transpare
 .reel-chip { display: inline-flex; align-items: center; gap: 6px; opacity: .75; }
 .reel-chip.ported { opacity: 1; }
 .reel-chip.active { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 18%, var(--panel2)); opacity: 1; }
+
+/* ---- plain-language states (Moves, the move browser, the report) ---- */
+.state { font-size: 11px; padding: 1px 7px; border-radius: 999px; font-weight: 700; white-space: nowrap; }
+.state.ok { background: color-mix(in srgb, var(--good) 18%, transparent); color: var(--good); }
+.state.new { background: color-mix(in srgb, var(--info) 18%, transparent); color: var(--info); }
+.state.part { background: color-mix(in srgb, var(--warn) 20%, transparent); color: var(--warn); }
+.state.no { background: color-mix(in srgb, var(--bad) 16%, transparent); color: var(--bad); }
+.state.host, .state.wait { background: var(--line); color: var(--muted); }
+.slot-card.ok, .slot-card.new { border-left: 3px solid var(--good); }
+.slot-card.new { border-left-color: var(--info); }
+.slot-card.part { border-left: 3px solid var(--warn); }
+.slot-card.no { border-left: 3px solid var(--bad); }
+.slot-card .why { font-size: 11px; color: var(--faint); margin: -2px 0 4px; line-height: 1.3; }
+table.data tr.dim td { opacity: .62; }
+table.data tr.dim.selected td { opacity: 1; }
+
+/* ---- folded sections: the technical and the rarely needed ---- */
+details.advanced > summary { cursor: pointer; font-weight: 600; color: var(--muted); }
+details.advanced[open] > summary { margin-bottom: 10px; color: var(--text); }
+details.advanced { margin-top: 14px; }
+
+/* ---- Stats: traits, each like a fighter ---- */
+.stats-base { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+.trait { display: grid; grid-template-columns: minmax(160px, 1.1fr) minmax(170px, .9fr) 2fr; gap: 14px; align-items: center; padding: 10px 4px; border-bottom: 1px solid var(--line); }
+.trait:last-child { border-bottom: none; }
+.trait-name .faint { font-size: 12px; margin-top: 2px; }
+.trait-like { display: flex; gap: 6px; align-items: center; font-size: 13px; color: var(--muted); }
+.trait-like select.like, .stats-base select.like { max-width: 190px; }
+.ref-bar { cursor: pointer; min-width: 180px; }
+.ref-track { position: relative; height: 10px; border-radius: 999px; background: linear-gradient(90deg, color-mix(in srgb, var(--info) 10%, var(--bg2)), color-mix(in srgb, var(--info) 30%, var(--bg2))); border: 1px solid var(--line); }
+.ref-track .tick { position: absolute; top: -5px; width: 4px; height: 18px; border-radius: 2px; transform: translateX(-2px); transition: left .3s ease; }
+.ref-track .tick.host { background: var(--muted); }
+.ref-track .tick.mine { background: var(--accent); box-shadow: 0 0 6px var(--accent); z-index: 1; }
+.ref-ends { display: flex; justify-content: space-between; gap: 8px; font-size: 11px; color: var(--faint); margin-top: 4px; }
+.bar-row.ref { grid-template-columns: 110px 1fr 60px; }
+@media (max-width: 760px) { .trait { grid-template-columns: 1fr; gap: 6px; } }
+
+/* ---- Make mod ---- */
+.make-hero { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; margin-bottom: 14px; }
+.make-list { max-height: 42vh; overflow: auto; display: grid; gap: 6px; margin-bottom: 10px; }
+.make-item { display: flex; gap: 10px; align-items: center; padding: 6px 10px; border: 1px solid var(--line); border-radius: var(--radius-s); cursor: pointer; }
+.make-item.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.make-item .meta .nm { font-weight: 600; }
+.make-item .meta .sub { font-size: 12px; color: var(--faint); }

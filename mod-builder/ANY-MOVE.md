@@ -242,8 +242,42 @@ Each stage is proven on hardware before the next widens the set.
    Open: how the main and loop lines follow the variant. That answers whether a host can run a
    variant by registering that variant's PRE on its own special and answering the customize number.
 
+## Moves that depend on their own fighter (normals too)
+
+A ported move's scripts read their fighter's own state: Joker's jab whether Arsene is out, Fox's
+forward-air landing a flag of his own AttackAir, Inkling's smash attacks whether she has ink, Steve's
+tool moves the material in hand. Nothing on another body sets that state. Until 2026-10-21 the
+generator stripped every such condition as foreign, with its block and its `else`, so the branch
+that plays without the system went too: Fox's own landing hit, most of Joker's normals.
+
+* **Read as it starts** (`generate.fold_own_state`): on a condition line, the source's own flags
+  read false and its numbers 0, and the constants compared with them become their values. The
+  branch for "no Arsene", "no ink" survives; the other is dead code (`if false`).
+* **Conditions the dump lost** (`generate.rebuild_flag_conditions`): the dumps print `if
+  is_flag(X)` as the read alone, then `if(methodlib::L2CValue::operator==(...)const(false, B))`,
+  B true for "set" and false for "clear": 794 and 737 of them across every fighter's dumps,
+  common flags included. As residue they were all dropped with their blocks; they are conditions
+  again now (parity with Rat of Doom still 31 of 31).
+* **Still lost:** comparisons the dumps print through an address (`if(0x370870(...))`: Steve's tool
+  material, Min Min's ARM, Pac-Man's and Sora's taunt picks, Robin's Levin Sword uses). Which
+  comparison each address is has to be read before they can be folded.
+* `app/trouble.py` measures all of it (every fighter's moves generated onto Mario's body,
+  hitboxes counted in the game's script and in what can still fire), and writes
+  `mod-builder/TROUBLE-MOVES.md`, the report with the decisions these moves need.
+
 ## Version
 
 Status-map offsets and the module-manager offsets are 13.0.5's, like everything else in this
 project. A game update means regenerating the maps (`tools/rea-elf.py`) and the constants table,
 and smashline's own offsets moving with its runtime.
+
+**To do: support more than one game version** (requested 2026-10-21, for some point later). The app
+should build characters that work on other versions of Smash too, not only 13.0.5. That means keeping
+the per-version data side by side and picking it by the version a card runs:
+
+* the status maps, the constants table and the code index;
+* every hard-coded main offset in the templates (`native.rs`, `donor_params.rs`, `articles.rs`);
+* the matching smashline, ARCropolis and CSK builds.
+
+Pattern-scanning instead of fixed offsets is the other route, as Training Modpack does
+(memory: the SSBU plugin version matrix).

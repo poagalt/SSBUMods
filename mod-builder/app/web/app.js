@@ -121,26 +121,34 @@ function shade(hex, pct) {
 const fname = (id) => (S.fighters[id] ? S.fighters[id].name : id || "–");
 
 // ---- the Game Database --------------------------------------------------------------------------
+// Rows the game has that no one picks (Giga Bowser, the enemy Miis, Nana beside Popo): left out of
+// "the roster" a stat is measured against, so the heaviest fighter is Bowser, not Giga Bowser.
+const NOT_PLAYABLE = new Set(["koopag", "miienemyf", "miienemyg", "miienemys", "nana", "element"]);
+function playable(id) { return !NOT_PLAYABLE.has(id) && !!S.fighters[id]; }
+// Each number field's spread over the playable roster: min, max, median, and who sits at each end.
+function rangesOf(fields, rows) {
+  const out = {};
+  for (const f of fields) {
+    if (f.type !== "float" && f.type !== "int") continue;
+    const vals = Object.entries(rows).filter(([id, r]) => playable(id) && typeof r[f.name] === "number").map(([id, r]) => [r[f.name], id]).sort((a, b) => a[0] - b[0]);
+    if (!vals.length) continue;
+    const min = vals[0][0], max = vals[vals.length - 1][0];
+    out[f.name] = { min, max, median: vals[Math.floor(vals.length / 2)][0], n: vals.length,
+      minBy: vals.filter((v) => v[0] === min).map((v) => v[1]), maxBy: vals.filter((v) => v[0] === max).map((v) => v[1]) };
+  }
+  return out;
+}
 async function loadDb() {
   S.db = await api("/api/db");
   S.fighters = Object.fromEntries(S.db.fighters.map((f) => [f.id, f]));
   S.slotById = Object.fromEntries(S.db.slots.map((x) => [x.id, x]));
   S.statType = Object.fromEntries(S.db.stats.fields.map((f) => [f.name, f.type]));
-  for (const f of S.db.stats.fields) {
-    if (f.type !== "float" && f.type !== "int") continue;
-    const vals = Object.values(S.db.stats.rows).map((r) => r[f.name]).filter((v) => typeof v === "number").sort((a, b) => a - b);
-    if (!vals.length) continue;
-    S.statRange[f.name] = { min: vals[0], max: vals[vals.length - 1], median: vals[Math.floor(vals.length / 2)], n: vals.length };
-  }
+  S.statRange = rangesOf(S.db.stats.fields, S.db.stats.rows);
   S.motionType = Object.fromEntries(((S.db.motion || {}).fields || []).map((f) => [f.name, f.type]));
-  S.motionRange = {};
-  for (const f of ((S.db.motion || {}).fields || [])) {
-    if (f.type !== "float" && f.type !== "int") continue;
-    const vals = Object.values(S.db.motion.rows).map((r) => r[f.name]).filter((v) => typeof v === "number").sort((a, b) => a - b);
-    if (vals.length) S.motionRange[f.name] = { min: vals[0], max: vals[vals.length - 1], median: vals[Math.floor(vals.length / 2)], n: vals.length };
-  }
-  const nMoves = Object.values(S.db.moves).reduce((a, m) => a + Object.keys(m).length, 0);
-  $("#db-status").textContent = `Game Database ${S.db.game}: ${S.db.fighters.length} fighters, ${nMoves} moves, ${S.db.stats.fields.length} stats — built ${S.db.built}`;
+  S.motionRange = rangesOf((S.db.motion || {}).fields || [], (S.db.motion || {}).rows || {});
+  const nPlayable = S.db.fighters.filter((f) => playable(f.id)).length;
+  $("#db-status").textContent = `Super Smash Bros. Ultimate ${S.db.game} · ${nPlayable} fighters`;
+  $("#db-status").title = `Game Database built ${S.db.built}`;
   $("#side-foot").innerHTML = "";
   $("#side-foot").appendChild(h("div", { class: "row" }, h("span", {}, "Game Database"), h("span", { class: "spacer" }),
     h("button", { class: "small", onclick: rebuildDb, title: "Re-read the move index, fighter_param and skeletons" }, "Rebuild")));
@@ -157,12 +165,14 @@ async function rebuildDb() {
 async function fetchArticles() {
   let job;
   try { job = await api("/api/fetch-articles", { method: "POST" }); } catch (e) { toast(e.message, "bad"); return; }
-  toast("Pulling every article file the native specials wait on. Smash must be running.", "info", 5000);
+  toast("Copying the projectile and effect files from your game. Smash must be running.", "info", 5000);
   followJob(job.id, async (j) => {
     if (j.state === "running") return;
-    toast("Article files " + (j.state === "done" ? "fetched" : "not all fetched: see Jobs"), j.state === "done" ? "good" : "bad", 5000);
+    toast("Files from your game " + (j.state === "done" ? "copied" : "not all copied: see Jobs"), j.state === "done" ? "good" : "bad", 5000);
     S.ui.fits = {};
+    try { S.fxDonors = new Set(await api("/api/effect-donors")); } catch { /* keep the old list */ }
     if (S.ui.drawerMode === "browser") drawBrowser();
+    if (S.cur) renderTab();
   });
 }
 function hostStats(host) { return (S.db.stats.rows[host] || {}); }
@@ -200,7 +210,7 @@ function renderLibrary() {
       h("span", { class: "badge" + (!hostFilter ? " ok" : ""), style: { cursor: "pointer" }, onclick: () => { S.ui.libHost = ""; renderLibrary(); } }, "all"),
       hosts.sort((a, b) => fname(a).localeCompare(fname(b))).map((x) => h("span", { class: "badge" + (hostFilter === x ? " ok" : ""), style: { cursor: "pointer" }, onclick: () => { S.ui.libHost = hostFilter === x ? "" : x; renderLibrary(); } }, fname(x)))));
   }
-  if (!list.length) lib.appendChild(h("div", { class: "faint", style: { padding: "10px" } }, q ? "No character matches." : "No characters yet."));
+  if (!list.length) lib.appendChild(h("div", { class: "faint", style: { padding: "10px" } }, q ? "No fighter matches." : "No fighters yet."));
   list.forEach((c, i) => {
     const star = h("span", { class: "star" + (c.favourite ? " on" : ""), title: c.favourite ? "Unpin" : "Pin to the top",
       onclick: async (e) => {
@@ -215,13 +225,11 @@ function renderLibrary() {
       charAvatar(c),
       h("div", { class: "meta" },
         h("div", { class: "nm" }, c.name || c.id),
-        h("div", { class: "sub" }, `${fname(c.host)} · c${c.base}–${c.base + (c.colours || 1) - 1} · ${charMoves(c)} moves`),
+        h("div", { class: "sub" }, `${fname(c.host)}'s body · ${charMoves(c)} move${charMoves(c) === 1 ? "" : "s"}`),
         h("div", { class: "badges" },
-          c._generated ? (c._stale && /changed since/.test(c._stale)
-            ? h("span", { class: "badge warn", title: c._stale }, "changed")
-            : h("span", { class: "badge ok" }, "generated")) : h("span", { class: "badge" }, "draft"),
-          c._built ? h("span", { class: "badge " + (c._stale && /older than/.test(c._stale) ? "warn" : "ok"), title: c._stale || "built from the current tree" }, "built") : null,
-          c._generated && !c._stale ? h("span", { class: "badge ok", title: "generated from the spec as saved, plugin built from that tree" }, "ready") : null,
+          c._generated && !c._stale ? h("span", { class: "badge ok", title: "Made into a mod as it is now: Make mod packs it at once" }, "ready")
+            : c._generated ? h("span", { class: "badge warn", title: "Changed since it was last made: Make mod makes it again first" }, "changed")
+            : h("span", { class: "badge", title: "Not made into a mod yet" }, "new"),
           (c.tags || []).slice(0, 2).map((t) => h("span", { class: "badge" }, t)))), star);
     lib.appendChild(item);
   });
@@ -248,6 +256,9 @@ function uniqueId(base) {
   while (S.chars.some((c) => c.id === id)) id = base + n++;
   return id;
 }
+// A new fighter gets every move the builder can carry over: specials that run their own fighter's
+// code, the objects they throw, and their own effects. Each can be turned off under Advanced.
+const DEFAULT_OPTIONS = { native_specials: true, remap_statuses: true, clone_articles: true, effects: "source" };
 const PALETTE = ["#ff7a45", "#e84393", "#6c5ce7", "#0984e3", "#00b894", "#fdcb6e", "#d63031", "#2d3436", "#a29bfe", "#55efc4", "#fab1a0", "#74b9ff"];
 
 async function newChar(preset) {
@@ -262,13 +273,13 @@ async function newChar(preset) {
     const name = "New fighter";
     const id = uniqueId("fighter");
     spec = { id, name, name_id: uniqueNameId("newfighter"), host, base: freeBase(host, id), colours: 8, moves: {}, stats: {},
-             color: PALETTE[S.chars.length % PALETTE.length], tags: [], notes: "" };
+             color: PALETTE[S.chars.length % PALETTE.length], tags: [], notes: "", options: clone(DEFAULT_OPTIONS) };
   }
   try {
     await api("/api/characters/" + spec.id, { method: "PUT", body: spec });
     await loadLibrary();
     await openChar(spec.id);
-    toast(preset ? "Started from " + (preset.name || "the preset") : "New character created", "good");
+    toast(preset ? "Started from " + (preset.name || "the example") : "New fighter made", "good");
   } catch (e) { toast("Could not create it: " + e.message, "bad"); }
 }
 // exceptId: the character being renamed, whose own name id is free to keep. Every other caller
@@ -378,14 +389,14 @@ function renderHeader() {
   av.appendChild(charAvatar(c, "l"));
   const nameEl = $("#char-name");
   if (document.activeElement !== nameEl) nameEl.value = c.name || "";
-  $("#char-sub").textContent = `${fname(c.host)} body · costumes c${c.base}–c${c.base + c.colours - 1} · name id “${c.name_id}”`;
+  $("#char-sub").textContent = `${fname(c.host)}'s body · ${c.colours} colour${c.colours > 1 ? "s" : ""} · ${charMoves(c)} move${charMoves(c) === 1 ? "" : "s"} from other fighters`;
   $("#pill-moves").textContent = charMoves(c);
   $("#pill-moves").classList.toggle("on", charMoves(c) > 0);
   const nStats = Object.keys(c.stats || {}).length + Object.keys(c.motion || {}).length;
   $("#pill-stats").textContent = nStats;
   $("#pill-stats").classList.toggle("on", nStats > 0);
   const e = S.validation.errors.length, w = S.validation.warnings.length;
-  $("#pill-build").textContent = e ? `${e} to fix` : w ? `${w} notes` : "ready";
+  $("#pill-build").textContent = e ? `${e} to fix` : "ready";
   $("#pill-build").className = "pill" + (e ? "" : " on");
   $("#btn-undo").disabled = !S.hist.length;
   $("#btn-redo").disabled = !S.fut.length;
@@ -410,6 +421,7 @@ function renderTab() {
   if (!keep) { body.style.animation = "none"; void body.offsetWidth; body.style.animation = ""; }
   const fn = { identity: tabIdentity, moves: tabMoves, stats: tabStats, overview: tabOverview, build: tabBuild }[S.tab];
   body.appendChild(fn());
+  if (S.ui.drawerMode === "stats" && !$("#drawer").classList.contains("hidden")) drawAdvancedStats();
   if (keep) {
     const same = [...body.querySelectorAll(keep.tag)].filter((x) => focusSig(x) === keep.sig);
     const el = same[keep.i];
@@ -428,30 +440,32 @@ function tabIdentity() {
   const mine = S.validation.errors.filter((e) => /name|costume|colour|host/i.test(e));
   const left = h("div", {},
     h("div", { class: "panel" },
-      h("h3", {}, "Who"),
-      field("Name", h("input", { value: c.name || "", maxlength: 40, oninput: (e) => edit((x) => { x.name = e.target.value; }, { quiet: true }) })),
-      field("Name id", h("div", { class: "row" },
-        h("input", { value: c.name_id, maxlength: 24, class: "mono", oninput: (e) => edit((x) => { x.name_id = e.target.value.toLowerCase().replace(/[^a-z0-9]/g, ""); }, { quiet: true }) }),
-        h("button", { class: "small", onclick: () => edit((x) => { x.name_id = uniqueNameId(x.name, x.id); }) }, "From name")),
-        "Keys the CSS labels (nam_chr1_00_<id>), the portraits and the roster row. Lowercase letters and digits."),
-      field("Accent colour", h("div", { class: "swatches" }, PALETTE.map((p) => h("div", { class: "swatch" + (c.color === p ? " on" : ""), style: { background: p }, title: p, onclick: () => edit((x) => { x.color = p; }) })),
-        h("input", { type: "color", value: c.color || "#ff7a45", oninput: (e) => edit((x) => { x.color = e.target.value; }, { quiet: true }), title: "Any colour" }))),
-      field("Tags", h("input", { value: (c.tags || []).join(", "), placeholder: "e.g. heavy, zoner", oninput: (e) => edit((x) => { x.tags = e.target.value.split(",").map((t) => t.trim()).filter(Boolean); }, { quiet: true }) })),
-      field("Notes", h("textarea", { rows: 3, style: { width: "100%" }, oninput: (e) => edit((x) => { x.notes = e.target.value; }, { quiet: true }) }, c.notes || ""))),
-    h("div", { class: "panel" },
-      h("h3", {}, "Costume slots"),
-      field("Colours", h("div", { class: "row" },
+      h("h3", {}, "Name and colour"),
+      field("Name", h("input", { value: c.name || "", maxlength: 40, oninput: (e) => edit((x) => { x.name = e.target.value; }, { quiet: true }) }),
+        "Shown on the character select screen and the victory screen."),
+      field("Colour", h("div", { class: "swatches" }, PALETTE.map((p) => h("div", { class: "swatch" + (c.color === p ? " on" : ""), style: { background: p }, title: p, onclick: () => edit((x) => { x.color = p; }) })),
+        h("input", { type: "color", value: c.color || "#ff7a45", oninput: (e) => edit((x) => { x.color = e.target.value; }, { quiet: true }), title: "Any colour" })),
+        "This app's colour for it: its card and its place in your list."),
+      field("Colours to pick from", h("div", { class: "row" },
         h("input", { type: "range", min: 1, max: 8, value: c.colours,
           oninput: (e) => { edit((x) => { x.colours = +e.target.value; }, { quiet: true }); e.target.nextSibling.textContent = e.target.value; },
-          onchange: () => renderTab() }),
-        h("b", {}, c.colours)), "How many players can pick this character in one match. Colour K wears the host's costume K."),
-      field("First costume", h("div", { class: "row" },
-        h("input", { type: "number", min: 8, max: 127, value: c.base, style: { width: "90px" }, onchange: (e) => edit((x) => { x.base = Math.max(8, Math.min(127, +e.target.value || 120)); }) }),
-        h("button", { class: "small", onclick: () => edit((x) => { x.base = freeBase(x.host, x.id); }) }, "Find a free range")),
-        "Added costumes sit outside the host's own c00–c07, so the host is untouched. 120 is the community convention."),
+          onchange: () => { edit((x) => { x.base = freeBase(x.host, x.id, x.colours); }, { quiet: true }); renderTab(); } }),
+        h("b", {}, c.colours)), "How many colours it has on the select screen, so this many players can pick it in one match. Each wears one of " + fname(c.host) + "'s outfits."),
       h("div", { class: "colour-strip" }, Array.from({ length: c.colours }, (_, k) =>
-        h("span", { class: "colour-chip" }, h("b", {}, "c" + (c.base + k)), " wears ", fname(c.host), " c0" + Math.min(k, (host.costumes || []).length - 1))))));
-  left.appendChild(optionsPanel());
+        h("span", { class: "colour-chip" }, h("b", {}, "Colour " + (k + 1)), " wears ", fname(c.host), "'s outfit " + (Math.min(k, (host.costumes || []).length - 1) + 1)))),
+      field("Tags", h("input", { value: (c.tags || []).join(", "), placeholder: "e.g. heavy, zoner", oninput: (e) => edit((x) => { x.tags = e.target.value.split(",").map((t) => t.trim()).filter(Boolean); }, { quiet: true }) })),
+      field("Notes", h("textarea", { rows: 3, style: { width: "100%" }, oninput: (e) => edit((x) => { x.notes = e.target.value; }, { quiet: true }) }, c.notes || ""))),
+    h("details", { class: "panel advanced" },
+      h("summary", {}, "Advanced"),
+      field("Internal name", h("div", { class: "row" },
+        h("input", { value: c.name_id, maxlength: 24, class: "mono", oninput: (e) => edit((x) => { x.name_id = e.target.value.toLowerCase().replace(/[^a-z0-9]/g, ""); }, { quiet: true }) }),
+        h("button", { class: "small", onclick: () => edit((x) => { x.name_id = uniqueNameId(x.name, x.id); }) }, "From the name")),
+        "The name its files use. Lowercase letters and digits; each fighter needs its own."),
+      field("Costume slots", h("div", { class: "row" },
+        h("input", { type: "number", min: 8, max: 127, value: c.base, style: { width: "90px" }, onchange: (e) => edit((x) => { x.base = Math.max(8, Math.min(127, +e.target.value || 120)); }) }),
+        h("span", { class: "muted" }, "to " + (c.base + c.colours - 1)),
+        h("button", { class: "small", onclick: () => edit((x) => { x.base = freeBase(x.host, x.id); }) }, "Find free slots")),
+        "Its colours are added to " + fname(c.host) + " as new costume slots (c" + c.base + "–c" + (c.base + c.colours - 1) + "), past " + fname(c.host) + "'s own eight, so " + fname(c.host) + " is untouched. Two fighters on the same body need different slots.")));
   if (mine.length) left.insertBefore(h("div", {}, mine.map((e) => h("div", { class: "msg err" }, e))), left.firstChild);
   const right = h("div", {}, hostPicker(), hostPanel());
   return h("div", { class: "grid2" }, left, right);
@@ -466,35 +480,27 @@ function optionsPanel() {
     return field(label, h("div", { class: "row" },
       h("input", { type: "range", min: 0.25, max: 2.5, step: 0.05, value: v, oninput: (e) => { out.textContent = "×" + (+e.target.value).toFixed(2); },
         onchange: (e) => setOpt(k, +e.target.value === 1 ? undefined : +e.target.value) }), out,
-      v !== 1 ? h("button", { class: "small ghost", title: "Back to the sources' own", onclick: () => setOpt(k, undefined) }, "↺") : null), hint);
+      v !== 1 ? h("button", { class: "small ghost", title: "Back to each move's own", onclick: () => setOpt(k, undefined) }, "↺") : null), hint);
   };
-  return h("div", { class: "panel" },
-    h("h3", {}, "Options for the ported moves"),
-    mul("damage_mul", "Damage", "Multiplies every ported hitbox's damage. ×1 keeps each source's own numbers."),
-    mul("kbg_mul", "Knockback growth", "Multiplies every ported hitbox's knockback growth."),
-    field("Effects", h("select", { onchange: (e) => setOpt("effects", e.target.value === "sys" ? undefined : e.target.value) },
-      h("option", { value: "sys", selected: o.effects !== "source" }, "Engine effects only (sys_*)"),
-      h("option", { value: "source", selected: o.effects === "source" }, "The sources' own effects (transplant)")),
+  const toggle = (k, label, hint, on = !!o[k]) => field(label, h("label", { class: "row" },
+    h("input", { type: "checkbox", checked: on, onchange: (e) => setOpt(k, e.target.checked ? true : false) }), on ? "On" : "Off"), hint);
+  return h("details", { class: "panel advanced", open: S.ui.optsOpen || false, ontoggle: (e) => { S.ui.optsOpen = e.target.open; } },
+    h("summary", {}, "Advanced move options"),
+    mul("damage_mul", "Damage", "Multiplies the damage of every move taken from another fighter. ×1 keeps each move's own."),
+    mul("kbg_mul", "Knockback", "Multiplies how much harder those moves launch as damage builds up."),
+    field("Effects", h("select", { onchange: (e) => setOpt("effects", e.target.value === "sys" ? "sys" : "source") },
+      h("option", { value: "source", selected: o.effects === "source" }, "Each move's own effects"),
+      h("option", { value: "sys", selected: o.effects !== "source" }, "Only the game's shared effects")),
       o.effects === "source"
-        ? "Each source's own effects are merged into one archive this character loads (smashline's effect transplant). Carried for: " +
-          ([...(S.fxDonors || [])].map(fname).join(", ") || "none — no effect archive is on this machine") + ". Others fall back to sys_*."
-        : "Hit sparks, smoke and flashes only: always loaded, nothing to ship. The sources' own swooshes and glows are dropped."),
-    field("Status-machine specials", h("label", { class: "row" },
-      h("input", { type: "checkbox", checked: !!o.native_specials, onchange: (e) => setOpt("native_specials", e.target.checked ? true : undefined) }),
-      "Run the source's own code (experimental)"),
-      "A special with its own status machine (class 3) normally keeps the host's move. On: when the move is self-contained and its statuses land on nothing this character still uses, its source fighter's own compiled status code runs on this character, with the source's params. Each move's fit is shown in the move browser. It also runs a source's own override of a shared status (Ness's aerials run his own AttackAir) when every slot that uses that status comes from that source. Proven on hardware with Mario's up special, Ken's side special and Donkey Kong's neutral special on Fox."),
-    o.native_specials ? field("Colliding statuses", h("label", { class: "row" },
-      h("input", { type: "checkbox", checked: !!o.remap_statuses, onchange: (e) => setOpt("remap_statuses", e.target.checked ? true : undefined) }),
-      "Install them at free numbers (experimental)"),
-      "Every fighter numbers its own statuses from the same base, so a source's status can land on one this character still uses (Captain Falcon's Raptor Boost lands on Fox's). Off: such a move keeps the host's. On: its statuses are installed at free numbers, and while its code runs it sees its own numbering at every status request, read and global-table slot. Not yet proven on hardware.") : null,
-    field("Objects the moves spawn", h("label", { class: "row" },
-      h("input", { type: "checkbox", checked: !!o.clone_articles, onchange: (e) => setOpt("clone_articles", e.target.checked ? true : undefined) }),
-      "Clone them from their sources (experimental)"),
-      "Off: a projectile or prop a ported move spawns is left out. On: each one whose own code passes the donor-param audit is cloned from its source (smashline's clone_weapon, Rat of Doom's rules), its files shipped in every one of the host's costumes. Objects made only of effects hit but cannot be seen. Not yet proven on hardware."),
-    field("Size correction", h("label", { class: "row" },
-      h("input", { type: "checkbox", checked: o.scale_hitboxes !== false, onchange: (e) => setOpt("scale_hitboxes", e.target.checked ? undefined : false) }),
-      "Scale each move to this body"),
-      "On: animations and top-anchored hitboxes are scaled by source size / host size, so a move reaches as far relative to this body as it does on its source. Off: each move keeps its source's world reach."));
+        ? "The flames, sparks and trails each move has on its own fighter. Available for: " +
+          ([...(S.fxDonors || [])].map(fname).join(", ") || "none yet: their effect files come from your copy of the game (Make mod → Advanced)") + ". Others use the game's shared hit sparks."
+        : "Hit sparks, smoke and flashes only. Each move's own glows and trails are left out."),
+    toggle("native_specials", "Specials", "On: a special runs exactly as it does on its own fighter, when its fighter's code can run on this body. Off: specials keep " + fname(c.host) + "'s.", o.native_specials !== false && !!o.native_specials),
+    o.native_specials ? toggle("remap_statuses", "Specials that clash", "Some specials share the game's internal numbering with this body's own moves. On: they're given free numbers so both work. Off: those keep " + fname(c.host) + "'s.") : null,
+    toggle("clone_articles", "Projectiles and props", "On: the fireballs, arrows and other objects moves throw come with them. Off: those moves are left without them."),
+    field("Fit moves to this body", h("label", { class: "row" },
+      h("input", { type: "checkbox", checked: o.scale_hitboxes !== false, onchange: (e) => setOpt("scale_hitboxes", e.target.checked ? undefined : false) }), o.scale_hitboxes !== false ? "On" : "Off"),
+      "On: a move reaches as far, for this body's size, as it does on its own fighter. Off: it keeps its fighter's reach."));
 }
 function field(label, input, hint) {
   return h("div", { class: "field" }, h("label", {}, label), input, hint ? h("div", { class: "hint" }, hint) : null);
@@ -517,119 +523,204 @@ function hostPicker() {
         class: "fighter-card" + (f.id === c.host ? " on" : "") + (f.host === "refused" ? " refused" : ""),
         role: "button", tabindex: 0, "aria-pressed": f.id === c.host ? "true" : "false", "aria-label": f.name + (f.host === "refused" ? " (cannot host)" : ""),
         onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); e.currentTarget.click(); } },
-        title: f.host_note || `${f.name}: scale ${fmt(f.scale)}, weight ${fmt(f.weight)}, ${f.bones.length} bones`,
+        title: f.host_note || `${f.name}: size ${fmt(f.scale, 2)}×, weight ${fmt(f.weight)}`,
         onclick: () => {
-          if (f.host === "refused") { toast(f.name + " cannot host: " + f.host_note, "warn"); return; }
+          if (f.host === "refused") { toast(f.name + "'s body can't be used: " + f.host_note, "warn"); return; }
           if (f.id === c.host) return;
           const ported = charMoves(c);
           const go = () => edit((x) => { x.host = f.id; x.base = freeBase(f.id, x.id); });
-          if (ported) confirmBox("Change the host to " + f.name + "?", "Your " + ported + " ported moves stay; each is re-measured against " + f.name + "'s body (scale and bones).", "Change host", go);
+          if (ported) confirmBox("Use " + f.name + "'s body?", "Your " + ported + " moves stay, fitted to " + f.name + "'s size.", "Use this body", go);
           else go();
         },
       }, avatar(f.id, "s"), h("div", {}, h("div", { class: "fn" }, f.name), h("div", { class: "fs" }, `${f.series || ""} · ${fmt(f.scale, 2)}× · ${fmt(f.weight, 0)}`))));
     }
   };
   const tb = h("div", { class: "toolbar" },
-    h("input", { type: "search", placeholder: "Search hosts", value: u.hostSearch, oninput: (e) => { u.hostSearch = e.target.value; draw(); } }),
+    h("input", { type: "search", placeholder: "Search fighters", value: u.hostSearch, oninput: (e) => { u.hostSearch = e.target.value; draw(); } }),
     h("select", { onchange: (e) => { u.hostSort = e.target.value; draw(); } },
-      ["name", "series", "scale", "weight"].map((v) => h("option", { value: v, selected: u.hostSort === v }, "Sort: " + v))),
+      [["name", "name"], ["series", "series"], ["scale", "size"], ["weight", "weight"]].map(([v, l]) => h("option", { value: v, selected: u.hostSort === v }, "Sort: " + l))),
     h("select", { onchange: (e) => { u.hostFilter = e.target.value; draw(); } },
       h("option", { value: "all", selected: u.hostFilter === "all" }, "All bodies"),
-      h("option", { value: "ok", selected: u.hostFilter === "ok" }, "Fully supported only")));
+      h("option", { value: "ok", selected: u.hostFilter === "ok" }, "No caveats only")));
   draw();
-  return h("div", { class: "panel" }, h("h3", {}, "Host body"), tb, grid);
+  return h("div", { class: "panel" }, h("h3", {}, "Body"), h("p", { class: "muted", style: { margin: "0 0 8px" } }, "Your fighter looks like this fighter, in its outfits."), tb, grid);
 }
 function hostPanel() {
   const f = S.fighters[S.cur.host];
   if (!f) return h("div");
   const st = hostStats(f.id);
   return h("div", { class: "panel" },
-    h("h3", {}, "The host"),
+    h("h3", {}, "Its body"),
     h("div", { class: "row" }, avatar(f.id, "l"), h("div", {}, h("div", { style: { fontWeight: 700, fontSize: "17px" } }, f.name), h("div", { class: "muted" }, f.series))),
     f.host_note ? h("div", { class: "msg warn" }, f.host_note) : null,
     h("div", { class: "grid3", style: { marginTop: "10px" } },
-      kv("Scale", fmt(f.scale)), kv("Weight", fmt(st.weight)), kv("Bones", f.bones.length),
+      kv("Size", fmt(f.scale, 2) + "×"), kv("Weight", fmt(st.weight)), kv("Outfits", (f.costumes || []).length),
       kv("Run speed", fmt(st.run_speed_max)), kv("Air speed", fmt(st.air_speed_x_stable)), kv("Fall speed", fmt(st.air_speed_y_stable)),
-      kv("Jump", fmt(st.jump_y)), kv("Costumes", (f.costumes || []).length), kv("Jumps", fmt(st.jump_count_max))));
+      kv("Jump", fmt(st.jump_y)), kv("Gravity", fmt(st.air_accel_y)), kv("Jumps", fmt(st.jump_count_max))));
 }
 function kv(k, v) { return h("div", { class: "panel", style: { padding: "8px 10px" } }, h("div", { class: "faint", style: { fontSize: "11px" } }, k), h("div", { style: { fontWeight: 700, fontSize: "16px" } }, v)); }
 
-// ---- Moves -------------------------------------------------------------------------------------
+/// ---- Moves -------------------------------------------------------------------------------------
+const SPECIAL_SLOTS = ["neutralb", "sideb", "upb", "downb"];
+// The server's verdict on every special of a slot for this body (/api/fits), fetched once per
+// (body, slot) and kept: { fighter: {fit, plain, beta, why} }.
+function fitsFor(slotId, host = S.cur.host) {
+  const key = host + "/" + slotId;
+  S.ui.fits = S.ui.fits || {};
+  if (S.ui.fits[key] === undefined) {
+    S.ui.fits[key] = null;
+    api("/api/fits/" + key).then((f) => {
+      S.ui.fits[key] = f;
+      if (S.cur && S.cur.host === host) {
+        if (S.ui.drawerMode === "browser") drawBrowser();
+        if (S.tab === "moves" || S.tab === "overview") renderTab();
+      }
+    }).catch(() => { delete S.ui.fits[key]; });
+  }
+  return S.ui.fits[key];
+}
+// What a slot will do in the finished mod, in words: {kind: host|ok|new|no|wait, text, why}.
+function slotState(slotId, c = S.cur) {
+  const src = (c.moves || {})[slotId];
+  if (!src || src === c.host) return { kind: "host", text: fname(c.host) + "'s own" };
+  return moveVerdict(src, slotId, c);
+}
+// What fighter `src`'s move in a slot would do on this character.
+function moveVerdict(src, slotId, c = S.cur) {
+  if (src === c.host) return { kind: "host", text: fname(c.host) + "'s own" };
+  const m = moveOf(src, slotId);
+  const keep = (why) => ({ kind: "no", text: "keeps " + fname(c.host) + "'s", why });
+  if (!m) return keep(fname(src) + " has no such move");
+  if (!m.anim_local) return keep(fname(src) + "'s animations aren't on this computer yet");
+  const tr = troubleOf(src, slotId);
+  if (m.klass !== 3) {
+    if (tr && tr.lost > 0) return { kind: "part", text: "from " + fname(src), why: tr.text };
+    return { kind: "ok", text: "from " + fname(src), why: tr ? tr.text : "" };
+  }
+  if (!SPECIAL_SLOTS.includes(slotId)) return keep("This move isn't supported yet");
+  const o = c.options || {};
+  if (!o.native_specials) return keep("Specials are off (Moves, Advanced move options)");
+  const fits = fitsFor(slotId, c.host);
+  if (!fits) return { kind: "wait", text: "from " + fname(src), why: "checking whether it works on " + fname(c.host) + "…" };
+  const f = fits[src];
+  if (!f) return keep("Not supported yet");
+  if (f.fit === "blocked") return keep(f.plain || "Not supported yet");
+  if (f.fit === "remap" && !o.remap_statuses) return keep("It clashes with one of " + fname(c.host) + "'s moves (Advanced: Specials that clash)");
+  if (/objects cloned|ItemModule/.test(f.why || "") && !o.clone_articles) return keep("Its projectile is off (Advanced: Projectiles and props)");
+  return { kind: f.beta ? "new" : "ok", text: "from " + fname(src), why: (f.beta ? "Works, using parts not yet tested on a console" : "Works") + (tr ? ". " + tr.text : "") };
+}
+// A move that leans on something only its own fighter has (trouble.py's scan and notes): null, or
+// {short, text, lost} -- lost: how many of its hitboxes don't survive on another body.
+function troubleOf(fid, slotId) {
+  const t = (S.trouble || {})[fid];
+  if (!t) return null;
+  const rows = (t.moves || {})[slotId] || [];
+  const boxes = rows.reduce((a, r) => a + (r.boxes || 0), 0), kept = rows.reduce((a, r) => a + (r.kept || 0), 0);
+  const gone = rows.some((r) => r.script === null);
+  const lost = gone ? boxes || 1 : boxes - kept;
+  const sys = t.system;
+  const special = SPECIAL_SLOTS.includes(slotId);
+  if (!lost && !(sys && (rows.length || special))) return null;
+  const parts = [];
+  if (lost > 0) parts.push(gone ? "This move doesn't come over at all." : `${lost} of its ${boxes} hitboxes don't come over to another body.`);
+  if (sys) parts.push(sys.name + ": " + sys.porting);
+  return { short: sys ? sys.name.replace(/^.*?'s /, "") : "partly", text: parts.join(" "), lost: Math.max(0, lost), boxes };
+}
+function stateChip(st) {
+  const label = { host: "own", ok: "✓", new: "✓ new", part: "◐ partly", no: "✕", wait: "…" }[st.kind];
+  return h("span", { class: "state " + st.kind, title: st.why || st.text || "" }, label);
+}
 function tabMoves() {
   const c = S.cur;
   const wrap = h("div", {});
+  for (const sl of SPECIAL_SLOTS) fitsFor(sl);
   const fill = h("select", { onchange: (e) => { const f = e.target.value; e.target.value = ""; if (f) fillFrom(f); } },
-    h("option", { value: "" }, "Fill every slot from…"), S.db.fighters.filter((f) => f.source === "ok").sort((a, b) => a.name.localeCompare(b.name)).map((f) => h("option", { value: f.id }, f.name)));
+    h("option", { value: "" }, "Every move from…"),
+    S.db.fighters.filter((f) => f.source === "ok" && playable(f.id)).sort((a, b) => a.name.localeCompare(b.name)).map((f) => h("option", { value: f.id }, f.name)));
   wrap.appendChild(h("div", { class: "toolbar" },
     fill,
-    h("button", { onclick: () => edit((x) => { x.moves = {}; }) }, "Reset all to host"),
-    h("button", { onclick: randomize, title: "Fill every slot with a random class-2 move" }, "Surprise me"),
+    h("button", { onclick: () => edit((x) => { x.moves = {}; }) }, "All back to " + fname(c.host) + "'s"),
+    h("button", { onclick: randomize, title: "A random move in every slot, from moves that work on " + fname(c.host) }, "Surprise me"),
     h("span", { class: "spacer" }),
     h("div", { class: "row", style: { gap: "0" } },
       ["cards", "table"].map((v) => h("button", { class: "small" + (S.ui.moveView === v || (!S.ui.moveView && v === "cards") ? " primary" : ""),
         onclick: () => { S.ui.moveView = v; renderTab(); } }, v === "cards" ? "Cards" : "Table"))),
     h("select", { onchange: (e) => { S.ui.moveFilter = e.target.value; renderTab(); } },
-      [["all", "Show all slots"], ["ported", "Ported only"], ["host", "Host's only"], ["warn", "With notes"]].map(([v, l]) => h("option", { value: v, selected: S.ui.moveFilter === v }, l)))));
-  if (S.ui.moveView === "table") { wrap.appendChild(movesTable()); return wrap; }
+      [["all", "Every move"], ["ported", "From other fighters"], ["host", fname(c.host) + "'s own"], ["no", "Keeping " + fname(c.host) + "'s"]]
+        .map(([v, l]) => h("option", { value: v, selected: S.ui.moveFilter === v }, l)))));
+  const shownBy = (st) => S.ui.moveFilter === "ported" ? st.kind !== "host" : S.ui.moveFilter === "host" ? st.kind === "host"
+    : S.ui.moveFilter === "no" ? st.kind === "no" : true;
+  if (S.ui.moveView === "table") {
+    wrap.appendChild(movesTable(shownBy));
+    wrap.appendChild(optionsPanel());
+    return wrap;
+  }
   for (const group of S.db.slot_groups) {
     const slots = S.db.slots.filter((x) => x.group === group);
     const grid = h("div", { class: "slot-grid" });
     let shown = 0;
     slots.forEach((slot, i) => {
+      const st = slotState(slot.id);
+      if (!shownBy(st)) return;
+      shown++;
       const src = (c.moves || {})[slot.id];
       const ported = src && src !== c.host;
-      const m = moveOf(ported ? src : c.host, slot.id);
-      const warns = slotWarnings(slot.id);
-      if (S.ui.moveFilter === "ported" && !ported) return;
-      if (S.ui.moveFilter === "host" && ported) return;
-      if (S.ui.moveFilter === "warn" && !warns.length) return;
-      shown++;
-      const k = m ? m.klass : null;
+      // What plays: the chosen move, or the host's where it is kept.
+      const playsFrom = st.kind === "no" ? c.host : (ported ? src : c.host);
+      const m = moveOf(playsFrom, slot.id);
+      const notes = slotWarnings(slot.id);
       grid.appendChild(h("div", {
-        class: "slot-card" + (ported ? (k === 3 ? " class3" : " ported") : ""), style: { animationDelay: (i * 15) + "ms" },
-        role: "button", tabindex: 0, "aria-label": slot.label + ": " + fname(ported ? src : c.host) + (ported ? ", ported" : ", the host's"),
+        class: "slot-card " + st.kind, style: { animationDelay: (i * 15) + "ms" },
+        role: "button", tabindex: 0, "aria-label": slot.label + ": " + st.text,
         onclick: () => openBrowser(slot.id), onkeydown: (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openBrowser(slot.id); } },
-        title: "Click to browse every fighter's " + slot.label,
+        title: "Pick any fighter's " + slot.label,
       },
         h("div", { class: "sl" }, h("span", {}, slot.label),
-          h("span", { class: "row", style: { gap: "6px" } },
-            warns.length ? h("span", { class: "icon-warn", title: warns.join("\n") }, "⚠ " + warns.length) : null,
-            ported ? h("span", { class: "klass " + (k === 3 ? "k3" : "k2") }, k === 3 ? "CLASS 3" : "PORTED") : h("span", { class: "klass kh" }, "HOST"))),
+          h("span", { class: "row", style: { gap: "6px" } }, notes.length ? h("span", { class: "icon-warn", title: notes.join("\n") }, "ⓘ " + notes.length) : null, stateChip(st))),
         h("div", { class: "src" }, avatar(ported ? src : c.host, "s"), h("span", {}, fname(ported ? src : c.host))),
+        st.kind === "no" ? h("div", { class: "why" }, st.why + ", so " + fname(c.host) + "'s plays") : null,
         m ? h("div", { class: "stats-line" },
-          h("span", {}, "start ", h("b", {}, fmt(m.first_active))), h("span", {}, "faf ", h("b", {}, fmt(m.faf))), h("span", {}, "dmg ", h("b", {}, fmt(m.max_damage, 1))))
-          : h("div", { class: "stats-line" }, h("span", {}, "the host has no such move"))));
+          h("span", { title: "The first frame it can hit" }, "hits ", h("b", {}, fmt(m.first_active))),
+          h("span", { title: "The first frame you can act again" }, "ends ", h("b", {}, fmt(m.faf))),
+          h("span", {}, "dmg ", h("b", {}, fmt(m.max_damage, 1))))
+          : h("div", { class: "stats-line" }, h("span", {}, fname(playsFrom) + " has no such move"))));
     });
-    const groupFill = h("select", { class: "small", style: { padding: "2px 6px", fontSize: "12px" }, title: "Every slot of this group from one fighter",
+    const groupFill = h("select", { class: "small", style: { padding: "2px 6px", fontSize: "12px" }, title: "Every move of this group from one fighter",
       onchange: (e) => { const f = e.target.value; e.target.value = ""; if (f) fillGroup(group, f); } },
-      h("option", { value: "" }, "Fill this group from…"),
-      S.db.fighters.filter((f) => f.source === "ok" && slots.some((x) => moveOf(f.id, x.id))).sort((a, b) => a.name.localeCompare(b.name)).map((f) => h("option", { value: f.id }, f.name)));
+      h("option", { value: "" }, "All from…"),
+      S.db.fighters.filter((f) => f.source === "ok" && playable(f.id) && slots.some((x) => moveOf(f.id, x.id))).sort((a, b) => a.name.localeCompare(b.name))
+        .map((f) => h("option", { value: f.id }, f.name)));
     if (shown) wrap.appendChild(h("div", { class: "slot-group" }, h("div", { class: "group-title" },
-      h("h4", {}, group, h("span", { class: "pill" }, slots.filter((x) => (c.moves || {})[x.id] && c.moves[x.id] !== c.host).length + "/" + slots.length)),
+      h("h4", {}, group, h("span", { class: "pill" }, slots.filter((x) => slotState(x.id).kind !== "host").length + "/" + slots.length)),
       h("span", { class: "spacer" }), groupFill), grid));
   }
-  wrap.appendChild(h("div", { class: "panel" }, h("h3", {}, "What the classes mean"),
-    h("p", { class: "muted" }, h("span", { class: "klass k2" }, "CLASS 2"), " the source's scripts and its own animation, generated: frame data, hitboxes and timing are the source's (ADR 0003). ",
-      h("span", { class: "klass k3" }, "CLASS 3"), " the move has its own status machine (most specials). Normally the host keeps its own. With \"Run the source's own code\" on, a move that fits runs its source's own compiled status code on this character. The objects and remapping options widen what fits, and the move browser and the build report say which. Rat of Doom's four specials were transcribed by hand before this existed.")));
+  wrap.appendChild(h("div", { class: "legend", style: { margin: "4px 0 14px" } },
+    h("span", {}, stateChip({ kind: "ok" }), " works"),
+    h("span", {}, stateChip({ kind: "new" }), " works, using parts not yet tested on a console"),
+    h("span", {}, stateChip({ kind: "part" }), " some of it doesn't come over (hover for what)"),
+    h("span", {}, stateChip({ kind: "no" }), " can't be carried over yet, so " + fname(c.host) + "'s plays"),
+    h("span", {}, stateChip({ kind: "host" }), " " + fname(c.host) + "'s own")));
+  wrap.appendChild(optionsPanel());
   return wrap;
 }
-function movesTable() {
+function movesTable(shownBy) {
   const c = S.cur;
   const sort = S.ui.moveSort || { key: "order", asc: true };
   const rows = S.db.slots.map((slot, i) => {
     const src = (c.moves || {})[slot.id];
     const ported = src && src !== c.host;
+    const st = slotState(slot.id);
     const m = moveOf(ported ? src : c.host, slot.id), hm = moveOf(c.host, slot.id);
-    return { i, slot, src: ported ? src : c.host, ported, m, hm, warns: slotWarnings(slot.id) };
-  }).filter((r) => S.ui.moveFilter === "ported" ? r.ported : S.ui.moveFilter === "host" ? !r.ported : S.ui.moveFilter === "warn" ? r.warns.length : true);
+    return { i, slot, src: ported ? src : c.host, ported, st, m, hm, notes: slotWarnings(slot.id) };
+  }).filter((r) => shownBy(r.st));
   const val = { order: (r) => r.i, slot: (r) => r.slot.label, source: (r) => fname(r.src), start: (r) => r.m ? r.m.first_active : null,
-    faf: (r) => r.m ? r.m.faf : null, dmg: (r) => r.m ? r.m.max_damage : null, boxes: (r) => r.m ? r.m.hitboxes : null, klass: (r) => r.m ? r.m.klass : null };
+    faf: (r) => r.m ? r.m.faf : null, dmg: (r) => r.m ? r.m.max_damage : null, works: (r) => ["ok", "new", "wait", "no", "host"].indexOf(r.st.kind) };
   rows.sort((a, b) => {
     const x = val[sort.key](a), y = val[sort.key](b);
     const r = typeof x === "string" ? x.localeCompare(y) : ((x ?? Infinity) - (y ?? Infinity));
     return sort.asc ? r : -r;
   });
-  const cols = [["slot", "Slot"], ["source", "Source"], ["start", "Startup"], ["faf", "FAF"], ["dmg", "Damage"], ["boxes", "Boxes"], ["klass", "Class"], ["order", "Notes"]];
+  const cols = [["slot", "Move"], ["source", "From"], ["start", "Hits on"], ["faf", "Ends"], ["dmg", "Damage"], ["works", "Works"], ["order", "Notes"]];
   const delta = (v, hv, lower) => (typeof v !== "number" || typeof hv !== "number" || v === hv) ? null :
     h("span", { style: { color: (lower ? v < hv : v > hv) ? "var(--good)" : "var(--bad)", fontSize: "11px", marginLeft: "4px" } }, (v > hv ? "+" : "") + fmt(v - hv, 1));
   const t = h("table", { class: "data" });
@@ -637,67 +728,76 @@ function movesTable() {
     onclick: () => { S.ui.moveSort = { key: k, asc: sort.key === k ? !sort.asc : true }; renderTab(); } }, l)))));
   t.appendChild(h("tbody", {}, rows.map((r) => h("tr", { style: { cursor: "pointer" }, onclick: () => openBrowser(r.slot.id) },
     h("td", {}, r.slot.label, h("div", { class: "faint", style: { fontSize: "11px" } }, r.slot.group)),
-    h("td", {}, h("div", { class: "row" }, avatar(r.src, "s"), fname(r.src), r.ported ? null : h("span", { class: "badge" }, "host"))),
+    h("td", {}, h("div", { class: "row" }, avatar(r.src, "s"), fname(r.src))),
     h("td", { class: "num" }, r.m ? fmt(r.m.first_active) : "–", r.ported && r.m && r.hm ? delta(r.m.first_active, r.hm.first_active, true) : null),
     h("td", { class: "num" }, r.m ? fmt(r.m.faf) : "–", r.ported && r.m && r.hm ? delta(r.m.faf, r.hm.faf, true) : null),
     h("td", { class: "num" }, r.m ? fmt(r.m.max_damage, 1) : "–", r.ported && r.m && r.hm ? delta(r.m.max_damage, r.hm.max_damage, false) : null),
-    h("td", { class: "num" }, r.m ? r.m.hitboxes : "–"),
-    h("td", {}, r.m ? h("span", { class: "klass " + (!r.ported ? "kh" : r.m.klass === 3 ? "k3" : "k2") }, r.ported ? r.m.klass : "host") : null),
-    h("td", { style: { fontSize: "12px" } }, r.warns.map((w) => h("div", { class: "faint" }, "• " + w)))))));
+    h("td", {}, stateChip(r.st), r.st.kind === "no" ? h("div", { class: "faint", style: { fontSize: "11px" } }, r.st.why) : null),
+    h("td", { style: { fontSize: "12px" } }, r.notes.map((w) => h("div", { class: "faint" }, "• " + w)))))));
   return h("div", { class: "panel", style: { padding: "4px 8px" } }, t);
 }
+// Things worth knowing about a slot's move on this body, in words (its state says whether it works).
 function slotWarnings(slotId) {
   const c = S.cur, src = (c.moves || {})[slotId];
   if (!src || src === c.host) return [];
   const m = moveOf(src, slotId), w = [];
-  if (!m) return ["the source has no such move"];
-  const o = c.options || {}, built = S.report && S.report.id === c.id ? (S.report.slots || {})[slotId] : null;
-  if (m.klass === 3) {
-    if (built && built.source === src && built.native) w.push("class 3: runs " + fname(src) + "'s own code (last build)");
-    else if (o.native_specials) w.push("class 3: runs natively if it fits (see the move browser), else the host keeps its own " + S.slotById[slotId].label);
-    else w.push("class 3: the host keeps its own " + S.slotById[slotId].label);
+  if (!m) return [];
+  const o = c.options || {};
+  const tr = troubleOf(src, slotId);
+  if (tr) w.push(tr.text);
+  const objs = (m.articles || []).map((a) => a.split("_ARTICLE_").pop().toLowerCase().replace(/_/g, " "));
+  if (objs.length && m.klass !== 3) w.push(o.clone_articles ? "Brings its " + objs.join(", ") + " where it can" : "Its " + objs.join(", ") + " is left out (Advanced: Projectiles and props)");
+  if ((m.fx_own || []).length) {
+    if (o.effects !== "source") w.push("Its own effects are left out: only the game's shared sparks (Advanced: Effects)");
+    else if (!(S.fxDonors || new Set()).has(src)) w.push("Its own effects need " + fname(src) + "'s effect file from your game (Make mod, Advanced)");
   }
-  if (m.articles.length) w.push((o.clone_articles ? "objects cloned if they pass the audit: " : "articles stripped: ") + m.articles.map((a) => a.split("_ARTICLE_").pop().toLowerCase()).join(", "));
-  if (m.fx_own.length) w.push(m.fx_own.length + " fighter effect(s) dropped (sys_* kept)");
-  const hb = new Set((S.fighters[c.host] || {}).bones.map((b) => b.toLowerCase()));
-  const miss = m.bones.filter((b) => b !== "top" && !hb.has(b.toLowerCase()));
-  if (miss.length) w.push("bones the host lacks: " + miss.join(", "));
-  if ((m.overrides || []).length) w.push("the source overrides " + m.overrides.join(", ") + ": read the move before trusting it");
-  if (!m.anim_local) w.push("an animation is not extracted locally");
+  const hb = new Set(((S.fighters[c.host] || {}).bones || []).map((b) => b.toLowerCase()));
+  const miss = (m.bones || []).filter((b) => b !== "top" && !hb.has(b.toLowerCase()));
+  if (miss.length) w.push("Part of it is anchored to a body part " + fname(c.host) + " doesn't have; the nearest one is used");
   return w;
+}
+// The moves a fill takes: every one that works on this body (a special only when it does).
+function fillable(f, slotId) {
+  const m = moveOf(f, slotId);
+  if (!m || !m.anim_local) return false;
+  if (m.klass !== 3) return !((troubleOf(f, slotId) || {}).lost >= ((troubleOf(f, slotId) || {}).boxes || Infinity));
+  const fits = SPECIAL_SLOTS.includes(slotId) ? fitsFor(slotId) : null;
+  return !!(fits && fits[f] && fits[f].fit !== "blocked");
 }
 function fillGroup(group, f) {
   let n = 0, skipped = 0;
   edit((x) => {
     x.moves = x.moves || {};
     for (const slot of S.db.slots.filter((y) => y.group === group)) {
-      const m = moveOf(f, slot.id);
-      if (!m) continue;
-      if (m.klass === 3) { skipped++; continue; }
+      if (!moveOf(f, slot.id)) continue;
+      if (f !== x.host && !fillable(f, slot.id)) { skipped++; continue; }
       if (f === x.host) delete x.moves[slot.id]; else x.moves[slot.id] = f;
       n++;
     }
   });
-  toast(`${group}: ${n} slot(s) from ${fname(f)}` + (skipped ? `, ${skipped} class-3 left alone` : ""), "good");
+  toast(`${group}: ${n} move(s) from ${fname(f)}` + (skipped ? `; ${skipped} that can't be carried over yet were left as they were` : ""), "good", 4000);
 }
 function fillFrom(f) {
+  let skipped = 0;
   edit((x) => {
     x.moves = x.moves || {};
-    for (const slot of S.db.slots) if (moveOf(f, slot.id) && moveOf(f, slot.id).klass !== 3) {
+    for (const slot of S.db.slots) {
+      if (!moveOf(f, slot.id)) continue;
+      if (f !== x.host && !fillable(f, slot.id)) { skipped++; continue; }
       if (f === x.host) delete x.moves[slot.id]; else x.moves[slot.id] = f;
     }
   });
-  toast("Every class-2 slot filled from " + fname(f), "good");
+  toast("Every move from " + fname(f) + (skipped ? `, except ${skipped} that can't be carried over yet` : ""), "good", 4000);
 }
 function randomize() {
   edit((x) => {
     x.moves = {};
     for (const slot of S.db.slots) {
-      const cands = S.db.fighters.filter((f) => f.source === "ok" && f.id !== x.host && moveOf(f.id, slot.id) && moveOf(f.id, slot.id).klass === 2 && moveOf(f.id, slot.id).anim_local);
+      const cands = S.db.fighters.filter((f) => f.source === "ok" && playable(f.id) && f.id !== x.host && fillable(f.id, slot.id) && moveOf(f.id, slot.id).anim_local);
       if (cands.length && slot.group !== "Taunts") x.moves[slot.id] = cands[Math.floor(Math.random() * cands.length)].id;
     }
   });
-  toast("A random moveset — undo with Ctrl+Z", "info");
+  toast("A random moveset: undo with Ctrl+Z", "info");
 }
 
 // ---- the move browser (drawer) -----------------------------------------------------------------
@@ -716,34 +816,26 @@ function drawBrowser() {
   const b = S.ui.browser, slotId = b.slot;
   const body = $("#drawer-body");
   body.innerHTML = "";
-  const rows = S.db.fighters.filter((f) => moveOf(f.id, slotId) && (f.source === "ok" || f.id === S.cur.host)).map((f) => ({ f, m: moveOf(f.id, slotId) }));
+  const rows = S.db.fighters.filter((f) => moveOf(f.id, slotId) && playable(f.id) && (f.source === "ok" || f.id === S.cur.host)).map((f) => ({ f, m: moveOf(f.id, slotId) }));
+  const special = SPECIAL_SLOTS.includes(slotId);
+  const fits = special ? fitsFor(slotId) : null;
+  const verdict = (r) => moveVerdict(r.f.id, slotId);
   const cols = [
     ["fighter", "Fighter", (r) => r.f.name],
-    ["first_active", "Startup", (r) => r.m.first_active],
-    ["faf", "FAF", (r) => r.m.faf],
+    ["first_active", "Hits on", (r) => r.m.first_active],
+    ["faf", "Ends", (r) => r.m.faf],
     ["max_damage", "Damage", (r) => r.m.max_damage],
-    ["hitboxes", "Boxes", (r) => r.m.hitboxes],
+    ["hitboxes", "Hitboxes", (r) => r.m.hitboxes],
     ["frames", "Length", (r) => r.m.frames],
-    ["klass", "Class", (r) => r.m.klass],
-    ["native", "Native", (r) => ({ native: 0, remap: 1, blocked: 2 })[(fitsOf(r.f.id) || {}).fit] ?? 3],
-    ["scale", "Scale", (r) => r.f.scale],
+    ["works", "Works on " + fname(S.cur.host), (r) => ["host", "ok", "new", "wait", "no"].indexOf(verdict(r).kind)],
+    ["scale", "Size", (r) => r.f.scale],
   ];
-  // Which class-3 moves of a special slot can run natively here (the server's /api/fits, cached).
-  const special = ["neutralb", "sideb", "upb", "downb"].includes(slotId);
-  const fitKey = S.cur.host + "/" + slotId;
-  S.ui.fits = S.ui.fits || {};
-  const fitsOf = (id) => (S.ui.fits[fitKey] || {})[id];
-  if (special && S.ui.fits[fitKey] === undefined) {
-    S.ui.fits[fitKey] = null;
-    api("/api/fits/" + fitKey).then((f) => { S.ui.fits[fitKey] = f; if (S.ui.drawerMode === "browser" && b.slot === slotId) drawBrowser(); })
-      .catch(() => { delete S.ui.fits[fitKey]; });
-  }
   const q = b.search.toLowerCase();
   // The body's size as the character will have it: its own scale stat if set (the generator corrects by it too).
   const hostScale = typeof (S.cur.stats || {}).scale === "number" ? S.cur.stats.scale : (S.fighters[S.cur.host] || {}).scale;
-  let list = rows.filter((r) => (!q || (r.f.name + " " + r.f.series).toLowerCase().includes(q)) && (b.klass === "all" || String(r.m.klass) === b.klass)
+  let list = rows.filter((r) => (!q || (r.f.name + " " + r.f.series).toLowerCase().includes(q))
     && (!b.sameScale || Math.abs((r.f.scale || 1) - (hostScale || 1)) < 1e-3) && (!b.noArticles || !r.m.articles.length)
-    && (!b.nativeOnly || r.m.klass !== 3 || ["native", "remap"].includes((fitsOf(r.f.id) || {}).fit)));
+    && (!b.nativeOnly || verdict(r).kind !== "no"));
   const col = cols.find((c) => c[0] === b.sort) || cols[0];
   list.sort((x, y) => {
     const a = col[2](x), z = col[2](y);
@@ -752,22 +844,19 @@ function drawBrowser() {
   });
   body.appendChild(h("div", { class: "toolbar" },
     h("input", { type: "search", placeholder: "Search fighters", value: b.search, oninput: (e) => { b.search = e.target.value; drawBrowser(); setTimeout(() => { const i = $("#drawer-body input[type=search]"); if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); } }, 0); } }),
-    h("select", { onchange: (e) => { b.klass = e.target.value; drawBrowser(); } },
-      [["all", "Any class"], ["2", "Class 2 only"], ["3", "Class 3 only"]].map(([v, l]) => h("option", { value: v, selected: b.klass === v }, l))),
-    h("label", { class: "row", title: "Same scale as the host: the animation needs no size correction" }, h("input", { type: "checkbox", checked: b.sameScale, onchange: (e) => { b.sameScale = e.target.checked; drawBrowser(); } }), "same scale"),
-    h("label", { class: "row", title: "Moves that spawn no article" }, h("input", { type: "checkbox", checked: b.noArticles, onchange: (e) => { b.noArticles = e.target.checked; drawBrowser(); } }), "no articles"),
-    special ? h("label", { class: "row", title: "Class-3 moves whose own code can run on " + fname(S.cur.host) + " (with remapping where it says so)" },
-      h("input", { type: "checkbox", checked: b.nativeOnly, onchange: (e) => { b.nativeOnly = e.target.checked; drawBrowser(); } }), "runs natively") : null,
-    special && S.ui.fits[fitKey] === null ? h("span", { class: "muted" }, h("span", { class: "spinner" }), " judging each move's fit…") : null,
+    h("label", { class: "row", title: "Only moves that work on " + fname(S.cur.host) }, h("input", { type: "checkbox", checked: b.nativeOnly, onchange: (e) => { b.nativeOnly = e.target.checked; drawBrowser(); } }), "only ones that work"),
+    h("label", { class: "row", title: "Fighters the same size as this body: their moves need no fitting" }, h("input", { type: "checkbox", checked: b.sameScale, onchange: (e) => { b.sameScale = e.target.checked; drawBrowser(); } }), "same size"),
+    h("label", { class: "row", title: "Moves that throw or place nothing" }, h("input", { type: "checkbox", checked: b.noArticles, onchange: (e) => { b.noArticles = e.target.checked; drawBrowser(); } }), "no projectiles"),
+    special && fits === null ? h("span", { class: "muted" }, h("span", { class: "spinner" }), " checking which ones work…") : null,
     (() => {
-      const waiting = special ? Object.values(S.ui.fits[fitKey] || {}).filter((x) => /not on disk/.test(x.why || "")).length : 0;
+      const waiting = special ? Object.values(fits || {}).filter((x) => /not on disk/.test(x.why || "")).length : 0;
       return waiting ? h("button", { class: "small", onclick: fetchArticles,
-        title: "Pull every article file the native specials wait on (all slots, all hosts) from the running game, in one go" },
-        "Fetch article files (" + waiting + " here wait on them)") : null;
+        title: "With Smash running, copy the files these moves' projectiles need from your game, for every move at once" },
+        "Get projectile files (" + waiting + " here need them)") : null;
     })(),
-    h("span", { class: "muted", title: "Startup and FAF are game frames, as frame data lists them. * marks a move that changes its own speed (FT_MOTION_RATE)." }, list.length + " fighters · ↑↓ to move, Enter to use"),
+    h("span", { class: "muted", title: "Frames as frame data lists them. * marks a move that changes its own speed." }, list.length + " fighters · ↑↓ to move, Enter to use"),
     h("span", { class: "spacer" }),
-    h("button", { onclick: () => { edit((x) => { delete x.moves[slotId]; }); closeDrawer(); } }, "Use the host's"),
+    h("button", { onclick: () => { edit((x) => { delete x.moves[slotId]; }); closeDrawer(); } }, fname(S.cur.host) + "'s own"),
     h("button", { class: "primary", disabled: !b.pick, onclick: () => { assign(slotId, b.pick); closeDrawer(); } }, "Use " + fname(b.pick))));
   const table = h("table", { class: "data" });
   const thead = h("tr", {}, cols.map(([key, label]) => h("th", {
@@ -785,21 +874,17 @@ function drawBrowser() {
   };
   for (const r of list) {
     const isHost = r.f.id === S.cur.host;
-    tbody.appendChild(h("tr", { class: r.f.id === b.pick ? "selected" : "", style: { cursor: "pointer" }, onclick: () => { b.pick = r.f.id; drawBrowser(); }, ondblclick: () => { assign(slotId, r.f.id); closeDrawer(); } },
-      h("td", {}, h("div", { class: "row" }, avatar(r.f.id, "s"), r.f.name, isHost ? h("span", { class: "badge" }, "host") : null,
-        (S.fxDonors || new Set()).has(r.f.id) && r.m.fx_own.length ? h("span", { class: "badge ok", title: "its own effects can be transplanted (Identity → Effects)" }, "fx") : null)),
-      h("td", { class: "num", title: r.m.rate_scaled ? "game frames: the move changes its speed (FT_MOTION_RATE)" : null }, fmt(r.m.first_active), r.m.rate_scaled ? h("span", { class: "faint" }, "*") : null,
+    const v = verdict(r);
+    const trouble = troubleOf(r.f.id, slotId);
+    tbody.appendChild(h("tr", { class: (r.f.id === b.pick ? "selected" : "") + (v.kind === "no" ? " dim" : ""), style: { cursor: "pointer" }, onclick: () => { b.pick = r.f.id; drawBrowser(); }, ondblclick: () => { assign(slotId, r.f.id); closeDrawer(); } },
+      h("td", {}, h("div", { class: "row" }, avatar(r.f.id, "s"), r.f.name, isHost ? h("span", { class: "badge" }, "this body") : null,
+        trouble ? h("span", { class: "badge warn", title: trouble.text }, "⚠ " + trouble.short) : null)),
+      h("td", { class: "num", title: r.m.rate_scaled ? "This move changes its own speed: frames as frame data counts them" : null }, fmt(r.m.first_active), r.m.rate_scaled ? h("span", { class: "faint" }, "*") : null,
         hm ? delta(r.m.first_active, hm.first_active, true) : null),
       h("td", { class: "num" }, fmt(r.m.faf), hm ? delta(r.m.faf, hm.faf, true) : null),
       h("td", { class: "num" }, fmt(r.m.max_damage, 1), hm ? delta(r.m.max_damage, hm.max_damage, false) : null),
       h("td", { class: "num" }, r.m.hitboxes), h("td", { class: "num" }, fmt(r.m.frames)),
-      h("td", {}, h("span", { class: "klass " + (r.m.klass === 3 ? "k3" : "k2") }, r.m.klass)),
-      h("td", {}, (() => {
-        const fit = fitsOf(r.f.id);
-        if (!fit) return r.m.klass === 3 && special && S.ui.fits[fitKey] === null ? h("span", { class: "faint" }, "…") : null;
-        return h("span", { class: "badge" + (fit.fit === "native" ? " ok" : fit.fit === "remap" ? " info" : ""), title: fit.why },
-          { native: "runs", remap: "remap", blocked: "no" }[fit.fit]);
-      })()),
+      h("td", { title: v.why || "" }, stateChip(v), v.kind === "no" ? h("span", { class: "faint", style: { fontSize: "11px", marginLeft: "6px" } }, v.why) : null),
       h("td", { class: "num" }, fmt(r.f.scale, 2))));
   }
   table.appendChild(tbody);
@@ -828,9 +913,9 @@ function browserKey(e) {
 }
 function assign(slotId, f) {
   edit((x) => { x.moves = x.moves || {}; if (!f || f === x.host) delete x.moves[slotId]; else x.moves[slotId] = f; });
-  const m = moveOf(f, slotId);
-  if (m && m.klass === 3) toast(fname(f) + "'s " + S.slotById[slotId].label + " is class 3: " + ((S.cur.options || {}).native_specials
-    ? "it runs its own code if it fits (the move browser says)" : "the host keeps its own in the build"), "warn", 5000);
+  const st = f && f !== S.cur.host ? moveVerdict(f, slotId) : { kind: "host" };
+  if (st.kind === "no") toast(fname(f) + "'s " + S.slotById[slotId].label + " can't come over yet (" + st.why + "), so " + fname(S.cur.host) + "'s plays", "warn", 6000);
+  else if (st.kind === "part") toast(S.slotById[slotId].label + " ← " + fname(f) + ", partly: " + st.why, "warn", 6000);
   else toast(S.slotById[slotId].label + " ← " + fname(f), "good", 1600);
   if (slotId.startsWith("jab") && f !== S.cur.host) suggestCombo(f);
 }
@@ -857,51 +942,50 @@ async function loadDetail(f, slotId, el) {
   el.innerHTML = "";
   const m = d.summary;
   const warn = [];
-  if (m.klass === 3) {
-    const box = h("div", { class: "msg warn" }, "Class 3: this move runs its own status scripts (" + (m.statuses || []).join(", ") + "). ",
-      h("span", { class: "muted" }, "checking whether its own code can run on " + fname(S.cur.host) + "…"));
-    warn.push(box);
-    api("/api/needs/" + f + "/" + slotId + "/" + S.cur.host).then((n) => {
-      if (!n.need) return;
-      const tierText = { "self-contained": "self-contained: its own statuses only", articles: "spawns objects that are the move (cloned with the objects option)",
-        "fighter-system": "calls its fighter's own code in main", grab: "a grab: the victim's half is kind-keyed engine code", unmapped: "its functions are not in the status map" }[n.need.tier] || n.need.tier;
-      const fits = !n.plan.problems.length;
-      const ok = fits && !n.collisions.length;
-      box.className = "msg " + (ok ? "ok" : fits ? "info" : "warn");
-      box.innerHTML = "";
-      box.appendChild(h("div", {}, h("b", {}, "Class 3 — " + tierText + ". ")));
-      const needsOpts = ['"Run the source\'s own code"'];
-      if (n.clone) needsOpts.push('"Clone them from their sources"');
-      if (fits && n.collisions.length) needsOpts.push('"Install them at free numbers"');
-      if (fits) box.appendChild(h("div", {}, `Its own code can run on ${fname(S.cur.host)}: ${n.lines} status line(s) of ${fname(f)}'s, ${n.blank} of ${fname(S.cur.host)}'s blanked, ${n.params} param(s) answered${n.clone ? ", " + n.clone + " object(s) cloned" : ""}. Needs ${needsOpts.join(" and ")} (Identity → options).`));
-      for (const p of n.plan.problems) box.appendChild(h("div", {}, "• " + p));
-      for (const c of n.collisions.slice(0, 4)) box.appendChild(h("div", {}, `• its ${c[3].split("_STATUS_KIND_").pop().toLowerCase()} would land on ${fname(S.cur.host)}'s ${c[0].split("_STATUS_KIND_").pop().toLowerCase()} (${(S.slotById[c[1]] || {}).label || c[1]})${fits ? ": installed at a free number when remapping is on" : ""}`));
-      if (n.need.instance_work.length) box.appendChild(h("div", { class: "faint" }, "Instance work: " + n.need.instance_work.map((w) => w.split("_INSTANCE_WORK_ID_").pop().toLowerCase()).slice(0, 6).join(", ")));
-    }).catch(() => {});
+  // The verdict, in words: does it work on this body, and what of it doesn't come over.
+  if (f !== S.cur.host) {
+    const st = moveVerdict(f, slotId);
+    const cls = { ok: "ok", new: "info", part: "warn", no: "warn", wait: "info" }[st.kind] || "info";
+    const head = { ok: "Works on " + fname(S.cur.host) + ".", new: "Works on " + fname(S.cur.host) + ", using parts not yet tested on a console.",
+      part: "Partly comes over to " + fname(S.cur.host) + ".", no: "Can't come over to " + fname(S.cur.host) + " yet: " + fname(S.cur.host) + "'s own plays instead.",
+      wait: "Checking whether it works on " + fname(S.cur.host) + "…" }[st.kind];
+    warn.push(h("div", { class: "msg " + cls }, h("b", {}, head), st.why && st.kind !== "ok" && st.kind !== "wait" ? h("div", {}, st.why) : null));
   }
   if ((d.articles || []).length) {
     const clonable = d.articles.filter((a) => a.ok);
-    warn.push(h("div", { class: "msg " + (clonable.length === d.articles.length ? "info" : "warn") },
-      h("div", {}, "Spawns " + d.articles.map((a) => a.art).join(", ") + ". Without the objects option each is stripped and the move ships without it."),
-      d.articles.map((a) => h("div", {}, "• " + a.art + ": " + (a.ok
-        ? "clones" + (a.donor_params ? " (its spawn code reads " + fname(f) + "'s params, so the character makes " + fname(f) + "'s param object each match)" : "") + (a.fetch ? "; its files must be fetched first (Build tab)" : "")
-        : "does not clone: " + a.why)))));
+    const on = !!(S.cur.options || {}).clone_articles;
+    warn.push(h("div", { class: "msg " + (on && clonable.length === d.articles.length ? "info" : "warn") },
+      h("div", {}, "Throws or places: " + d.articles.map((a) => a.art.replace(/_/g, " ")).join(", ") + "."),
+      d.articles.map((a) => h("div", {}, "• " + a.art.replace(/_/g, " ") + ": " + (!on ? "left out (Advanced: Projectiles and props)" : a.ok
+        ? "comes along" + (a.fetch ? ", once its files are copied from your game (Get projectile files, with Smash running)" : "")
+        : "can't come along yet")))));
   }
+  const tech = h("details", { class: "panel", style: { marginTop: "12px" } }, h("summary", {}, "Technical details"));
+  if (m.klass === 3 && f !== S.cur.host) {
+    tech.appendChild(h("p", { class: "faint" }, "Its own statuses: " + (m.statuses || []).join(", ")));
+    api("/api/needs/" + f + "/" + slotId + "/" + S.cur.host).then((n) => {
+      if (!n.need) return;
+      tech.appendChild(h("p", { class: "faint" }, `Tier: ${n.need.tier}. ${n.lines} status line(s) of ${fname(f)}'s, ${n.blank} of ${fname(S.cur.host)}'s blanked, ${n.params} param(s) answered, ${n.clone} object(s) cloned.`));
+      for (const p of n.plan.problems) tech.appendChild(h("div", { class: "faint" }, "• " + p));
+      for (const c of n.collisions.slice(0, 4)) tech.appendChild(h("div", { class: "faint" }, `• its ${c[3].split("_STATUS_KIND_").pop().toLowerCase()} lands on ${fname(S.cur.host)}'s ${c[0].split("_STATUS_KIND_").pop().toLowerCase()}: installed at a free number`));
+      if (n.need.instance_work.length) tech.appendChild(h("div", { class: "faint" }, "Its own instance work: " + n.need.instance_work.map((w) => w.split("_INSTANCE_WORK_ID_").pop().toLowerCase()).slice(0, 8).join(", ")));
+    }).catch(() => {});
+  }
+  if (d.source) tech.appendChild(h("pre", { class: "code" }, d.source));
   el.appendChild(h("div", { class: "grid2" },
     h("div", { class: "panel" }, h("h3", {}, fname(f) + " · " + S.slotById[slotId].label),
       warn,
       timeline(d),
       h("div", { class: "grid3", style: { marginTop: "10px" } },
-        kv("Startup", fmt(m.first_active) + (m.first_active_script != null && m.first_active_script !== m.first_active ? " (script frame " + fmt(m.first_active_script) + ")" : "")),
-        kv("FAF", fmt(m.faf) + (m.faf_script != null && m.faf_script !== m.faf ? " (script " + fmt(m.faf_script) + ")" : "")), kv("Max damage", fmt(m.max_damage, 1)),
-        kv("Hitboxes", m.hitboxes), kv("Animation", fmt(m.frames) + "f"), kv("Bones", m.bones.join(", ") || "–")),
-      d.effects.length ? h("p", { class: "muted", style: { fontSize: "12px" } }, "Effects: ", d.effects.map((e) => h("span", { class: "badge" + (e.startsWith("sys_") ? " ok" : ""), title: e.startsWith("sys_") ? "kept" : "dropped" }, e))) : null,
+        kv("Hits on frame", fmt(m.first_active)), kv("Can act again on", fmt(m.faf)), kv("Most damage", fmt(m.max_damage, 1)),
+        kv("Hitboxes", m.hitboxes), kv("Length", fmt(m.frames) + " frames"), kv("Hits with", (m.bones || []).filter((b) => b !== "top").slice(0, 3).join(", ") || "body")),
+      d.effects.length ? h("p", { class: "muted", style: { fontSize: "12px" } }, "Effects: ", d.effects.map((e) => h("span", { class: "badge" + (e.startsWith("sys_") || (S.cur.options || {}).effects === "source" ? " ok" : ""), title: e.startsWith("sys_") ? "the game's shared effect" : "its fighter's own effect" }, e))) : null,
       d.sounds.length ? h("p", { class: "muted", style: { fontSize: "12px" } }, "Sounds: ", d.sounds.map((e) => h("span", { class: "badge" }, e))) : null),
     h("div", { class: "panel" }, h("h3", {}, "Hitboxes"),
-      m.rate_scaled ? h("p", { class: "faint", style: { fontSize: "12px", margin: "0 0 6px" } }, "This move changes its own speed (FT_MOTION_RATE): the frames below are script frames; startup and FAF above are game frames.") : null,
+      m.rate_scaled ? h("p", { class: "faint", style: { fontSize: "12px", margin: "0 0 6px" } }, "This move changes its own speed, so the frames below are its script's; the ones above are as frame data counts them.") : null,
       d.hitboxes.length ? h("div", { class: "table-wrap", style: { maxHeight: "300px" } }, hitboxTable(d.hitboxes)) : h("p", { class: "muted" }, "No ATTACK calls in its game script."))));
   if (d.motions.length) el.appendChild(posePlayer(f, slotId, d));
-  if (d.source) el.appendChild(h("details", { class: "panel", style: { marginTop: "12px" } }, h("summary", {}, "Its game script, as the generator copies it"), h("pre", { class: "code" }, d.source)));
+  el.appendChild(tech);
 }
 
 // ---- the move in motion: its own skeleton, its own animation, its boxes on their bones ----------
@@ -1161,7 +1245,148 @@ function timeline(d) {
 }
 
 // ---- Stats -------------------------------------------------------------------------------------
+// ---- Stats: traits, each like a fighter you pick ------------------------------------------------
+// A trait is a handful of fields that only make sense together (a fighter's whole air drift, its
+// whole fall), so it is copied from one fighter as a set. `rep` is the field its bar shows.
+function statGroup(name) { return ((S.db.stat_groups || []).find((g) => g.name === name) || { fields: [] }).fields; }
+function traits() {
+  if (S.traits) return S.traits;
+  const pick = (names) => names.filter((n) => S.statType[n]);
+  S.traits = [
+    { id: "weight", label: "Weight", fields: pick(["weight"]), rep: "weight", hint: "How hard it is to launch. Heavier survives longer." },
+    // The game's size value is each model's own multiplier (Bowser's is 0.82), so "like Bowser" would
+    // shrink the body: size is a slider over this body's own size instead.
+    { id: "size", label: "Size", fields: pick(["scale"]), rep: null, slider: true, hint: "How big it is, against its body's own size. Its moves are fitted to the new size." },
+    { id: "walk", label: "Walking", fields: pick(statGroup("Walk")), rep: "walk_speed_max", hint: "Top walking speed and how fast it gets there." },
+    { id: "run", label: "Running", fields: pick(statGroup("Dash & run")), rep: "run_speed_max", hint: "Dash, run speed, and how quickly it stops (traction)." },
+    { id: "jump", label: "Jumps", fields: pick(statGroup("Jumps")), rep: "jump_y", hint: "Jump heights, how many jumps, and the take-off." },
+    { id: "air", label: "Air speed", fields: pick(["air_accel_x_mul", "air_accel_x_add", "air_speed_x_stable", "air_brake_x"]), rep: "air_speed_x_stable", hint: "How fast it drifts sideways in the air." },
+    { id: "fall", label: "Falling", fields: pick(["air_accel_y", "air_speed_y_stable", "dive_speed_y", "air_brake_y"]), rep: "air_speed_y_stable", hint: "Gravity, fall speed and fast-fall speed. Also changes how high its jumps go." },
+    { id: "landing", label: "Landing lag", fields: pick(statGroup("Landing lag")), rep: "landing_frame", hint: "How long it's stuck after landing, from a jump or from each aerial.", lowerBetter: true },
+    { id: "shield", label: "Shield", fields: pick([...statGroup("Shield & guard"), "shield_radius"]), rep: "shield_radius", hint: "Shield size and how fast it can act out of shield." },
+    { id: "jab", label: "Jab", fields: pick(statGroup("Jab combo")), rep: "attack_combo_max", hint: "How many hits the jab chains, and whether it ends in a rapid jab." },
+    { id: "smash", label: "Smash charge", fields: pick(statGroup("Smash charge")), rep: "attack_4_hold_scale", hint: "How much stronger a fully charged smash attack is." },
+    { id: "dodge", label: "Dodges and rolls", table: "motion", fields: ((S.db.motion || {}).fields || []).map((f) => f.name).filter((n) => !n.startsWith("0x") && (S.motionType[n] === "float" || S.motionType[n] === "int")), rep: null, hint: "Spot dodge, rolls and air dodges: how long they're safe and how soon they end." },
+  ].filter((t) => t.fields.length);
+  return S.traits;
+}
+function traitValue(c, t, f) {
+  const T = TBL(t.table || "stats");
+  const mine = (c[T.key] || {})[f];
+  return mine !== undefined ? mine : (T.rows[c.host] || {})[f];
+}
+// Whose values the trait has now: the fighter it was last set like, else any fighter that matches
+// every field, else null (changed by hand).
+function traitLike(c, t) {
+  const T = TBL(t.table || "stats");
+  const same = (id) => t.fields.every((f) => { const a = traitValue(c, t, f), b = (T.rows[id] || {})[f]; return a === b || (typeof a === "number" && typeof b === "number" && Math.abs(a - b) < 1e-6); });
+  const said = (c.stat_like || {})[t.id];
+  if (said && T.rows[said] && same(said)) return said;
+  if (same(c.host)) return c.host;
+  return S.db.fighters.find((x) => playable(x.id) && T.rows[x.id] && same(x.id))?.id || null;
+}
+function setTraitLike(t, fid, x) {
+  if (t.slider) return;
+  const T = TBL(t.table || "stats");
+  const src = T.rows[fid] || {}, hv = T.rows[x.host] || {};
+  x[T.key] = x[T.key] || {};
+  for (const f of t.fields) {
+    if (!(f in src)) continue;
+    if (src[f] === hv[f]) delete x[T.key][f]; else x[T.key][f] = src[f];
+  }
+  x.stat_like = x.stat_like || {};
+  if (fid === x.host) delete x.stat_like[t.id]; else x.stat_like[t.id] = fid;
+}
+function fighterSelect(value, onpick, extra) {
+  return h("select", { class: "like", onchange: (e) => { if (e.target.value) onpick(e.target.value); } },
+    extra || null,
+    S.db.fighters.filter((f) => f.has_stats && playable(f.id)).sort((a, b) => a.name.localeCompare(b.name))
+      .map((f) => h("option", { value: f.id, selected: f.id === value }, f.name + (f.id === S.cur.host ? " (its body)" : ""))));
+}
+// A bar from the lowest fighter to the highest, named at both ends, with this body and yours on it.
+function refBar(field, mine, hostV, opts = {}) {
+  const r = (opts.motion ? S.motionRange : S.statRange)[field];
+  if (!r || typeof mine !== "number") return h("span", { class: "faint" }, "–");
+  const span = (r.max - r.min) || 1;
+  const pos = (v) => Math.max(0, Math.min(100, ((v - r.min) / span) * 100));
+  const ends = (ids) => ids.slice(0, 2).map(fname).join(", ") + (ids.length > 2 ? " +" + (ids.length - 2) : "");
+  const bar = h("div", { class: "ref-bar", title: "Click for every fighter's value", onclick: () => statPicker(field, opts.motion ? "motion" : "stats") },
+    h("div", { class: "ref-track" },
+      typeof hostV === "number" ? h("div", { class: "tick host", style: { left: pos(hostV) + "%" }, title: fname(S.cur.host) + ": " + fmt(hostV) }) : null,
+      h("div", { class: "tick mine", style: { left: pos(mine) + "%" }, title: (S.cur.name || "yours") + ": " + fmt(mine) })),
+    h("div", { class: "ref-ends" },
+      h("span", {}, (opts.lowerBetter ? "least: " : "lowest: ") + ends(r.minBy) + " " + fmt(r.min)),
+      h("span", {}, (opts.lowerBetter ? "most: " : "highest: ") + ends(r.maxBy) + " " + fmt(r.max))));
+  return bar;
+}
 function tabStats() {
+  const c = S.cur;
+  const wrap = h("div", {});
+  const base = (() => {
+    const likes = traits().filter((t) => !t.slider).map((t) => traitLike(c, t));
+    return likes.every((x) => x && x === likes[0]) ? likes[0] : null;
+  })();
+  wrap.appendChild(h("div", { class: "panel stats-base" },
+    h("div", {}, h("h3", { style: { margin: "0 0 4px" } }, "Stats"),
+      h("p", { class: "muted", style: { margin: 0 } }, "Each of your fighter's traits works like a fighter you pick. Start from one fighter for everything, then change any trait.")),
+    h("span", { class: "spacer" }),
+    h("label", { class: "row" }, "Everything like ",
+      fighterSelect(base || "", (fid) => edit((x) => { for (const t of traits()) setTraitLike(t, fid, x); }),
+        base ? null : h("option", { value: "", selected: true }, "a mix"))),
+    h("button", { onclick: () => openAdvancedStats() }, "Advanced stats…")));
+  const list = h("div", { class: "panel" });
+  for (const t of traits()) {
+    if (t.slider) { list.appendChild(sizeRow(c, t)); continue; }
+    const like = traitLike(c, t);
+    const T = TBL(t.table || "stats");
+    const mine = t.rep ? traitValue(c, t, t.rep) : null;
+    const hostV = t.rep ? (T.rows[c.host] || {})[t.rep] : null;
+    list.appendChild(h("div", { class: "trait" },
+      h("div", { class: "trait-name" }, h("b", {}, t.label), h("div", { class: "faint" }, t.hint)),
+      h("div", { class: "trait-like" }, "like ",
+        fighterSelect(like || "", (fid) => edit((x) => setTraitLike(t, fid, x)), like ? null : h("option", { value: "", selected: true }, "changed by hand")),
+        like && like !== c.host ? h("button", { class: "small ghost", title: "Back to " + fname(c.host) + "'s", onclick: () => edit((x) => setTraitLike(t, x.host, x)) }, "↺") : null),
+      h("div", { class: "trait-bar" }, t.rep ? refBar(t.rep, mine, hostV, { lowerBetter: t.lowerBetter }) : h("span", { class: "faint" }, t.fields.length + " values, set together"))));
+  }
+  wrap.appendChild(list);
+  const jumpLike = traitLike(c, traits().find((t) => t.id === "jump") || { fields: [] });
+  const fallLike = traitLike(c, traits().find((t) => t.id === "fall") || { fields: [] });
+  if (jumpLike && fallLike && jumpLike !== fallLike)
+    wrap.appendChild(h("div", { class: "msg info" }, "Jumps like " + fname(jumpLike) + " and falling like " + fname(fallLike) + ": jump height depends on falling too, so the jumps won't be exactly " + fname(jumpLike) + "'s. Overview, Jumps and falls, draws them."));
+  wrap.appendChild(h("div", { class: "legend" },
+    h("span", {}, h("i", { style: { background: "var(--accent)" } }), c.name || "yours"),
+    h("span", {}, h("i", { style: { background: "var(--muted)" } }), fname(c.host) + "'s body")));
+  return wrap;
+}
+function sizeRow(c, t) {
+  const hostScale = (S.db.stats.rows[c.host] || {}).scale || 1;
+  const k = ((c.stats || {}).scale ?? hostScale) / hostScale;
+  const out = h("b", { class: "mono" }, "×" + k.toFixed(2));
+  return h("div", { class: "trait" },
+    h("div", { class: "trait-name" }, h("b", {}, t.label), h("div", { class: "faint" }, t.hint)),
+    h("div", { class: "trait-like" }, out, k !== 1 ? h("button", { class: "small ghost", title: "Back to " + fname(c.host) + "'s size", onclick: () => edit((x) => { delete x.stats.scale; }) }, "↺") : null),
+    h("div", { class: "trait-bar" }, h("input", { type: "range", min: 0.6, max: 1.6, step: 0.02, value: k, style: { width: "100%" },
+      oninput: (e) => { out.textContent = "×" + (+e.target.value).toFixed(2); },
+      onchange: (e) => edit((x) => { const v = +(+e.target.value * hostScale).toFixed(4); x.stats = x.stats || {}; if (Math.abs(+e.target.value - 1) < 1e-9) delete x.stats.scale; else x.stats.scale = v; }) }),
+      h("div", { class: "ref-ends" }, h("span", {}, "smaller"), h("span", {}, fname(c.host) + "'s size at ×1"), h("span", {}, "bigger"))));
+}
+function openAdvancedStats() {
+  S.ui.drawerMode = "stats";
+  $("#drawer-title").textContent = "Advanced stats: every value";
+  drawAdvancedStats();
+  $("#drawer").classList.remove("hidden");
+  $("#scrim").classList.remove("hidden");
+}
+function drawAdvancedStats() {
+  const body = $("#drawer-body");
+  const keep = body.scrollTop;
+  body.innerHTML = "";
+  body.appendChild(statsAdvanced());
+  body.scrollTop = keep;
+}
+
+// The full table, every field of the fighter's params (Stats, Advanced stats).
+function statsAdvanced() {
   const c = S.cur, u = S.ui;
   const tn = u.statTable === "motion" && S.db.motion ? "motion" : "stats";
   const T = TBL(tn);
@@ -1500,7 +1725,7 @@ function tabOverview() {
     h("div", { class: "glyph" }, initials(c.name || "?")),
     h("div", { class: "on" }, "on ", fname(c.host), "'s body"),
     h("div", { class: "bigname" }, c.name || "Unnamed"),
-    h("div", { class: "on", style: { marginTop: "6px" } }, `${c.colours} colour${c.colours > 1 ? "s" : ""} · c${c.base}–c${c.base + c.colours - 1} · ${charMoves(c)} moves ported · ${Object.keys(c.stats || {}).length} stats changed`),
+    h("div", { class: "on", style: { marginTop: "6px" } }, `${c.colours} colour${c.colours > 1 ? "s" : ""} · ${charMoves(c)} moves from other fighters · ${Object.keys(c.stats || {}).length} stats changed`),
     (c.tags || []).length ? h("div", { class: "row", style: { marginTop: "10px" } }, c.tags.map((t) => h("span", { class: "badge", style: { color: "#fff", borderColor: "rgba(255,255,255,.5)" } }, t))) : null,
     h("div", { class: "row", style: { marginTop: "10px", gap: "6px" } }, optionBadges(c).map((t) => h("span", { class: "badge", style: { color: "#fff", borderColor: "rgba(255,255,255,.5)" } }, t))),
     c.notes ? h("p", { style: { maxWidth: "420px", opacity: .9 } }, c.notes) : null);
@@ -1509,18 +1734,16 @@ function tabOverview() {
     const r = S.statRange[k];
     if (!r) continue;
     const mine = statOf(c, k), hv = hostStats(c.host)[k];
-    const pct = (v) => Math.max(2, Math.min(100, ((v - r.min) / ((r.max - r.min) || 1)) * 100));
-    // Yours as the bar, the host as a marker on it, both on the roster's own min-max scale.
-    const track = h("div", { class: "bar-track", title: `${fname(c.host)} ${fmt(hv)} · roster ${fmt(r.min)}–${fmt(r.max)}` },
-      h("div", { class: "b mine", style: { width: "0%" } }), h("div", { class: "host-mark", style: { left: pct(hv) + "%" } }));
-    requestAnimationFrame(() => { track.children[0].style.width = pct(mine) + "%"; });
-    bars.appendChild(h("div", { class: "bar-row" }, h("span", {}, label), track, h("span", { class: "mono" }, fmt(mine, 2))));
+    // Yours and the body's on the roster's own scale, the lightest/slowest and heaviest/fastest named.
+    bars.appendChild(h("div", { class: "bar-row ref" }, h("span", {}, label), refBar(k, mine, hv), h("span", { class: "mono" }, fmt(mine, 2))));
   }
   const moves = h("div", { class: "movelist" }, S.db.slots.map((slot) => {
     const src = (c.moves || {})[slot.id];
     const ported = src && src !== c.host;
     const m = moveOf(ported ? src : c.host, slot.id);
-    return h("div", {}, h("span", {}, slot.label), h("span", { class: ported ? "" : "faint" }, ported ? fname(src) + (m && m.klass === 3 ? " (host's: class 3)" : "") : "host"));
+    const st = slotState(slot.id);
+    return h("div", {}, h("span", {}, slot.label), h("span", { class: ported && st.kind !== "no" ? "" : "faint", title: st.why || "" },
+      !ported ? fname(c.host) + "'s" : st.kind === "no" ? fname(c.host) + "'s (" + fname(src) + "'s can't come over yet)" : fname(src) + (st.kind === "part" ? " (partly)" : "")));
   }));
   return h("div", {},
     h("div", { class: "row", style: { justifyContent: "flex-end", marginBottom: "8px" } },
@@ -1528,7 +1751,7 @@ function tabOverview() {
         modal("The character card", h("div", {}, cv), [{ label: "Close" }, { label: "Save as PNG", kind: "primary", run: () => downloadCard(c) }]); } }, "Card preview"),
       h("button", { class: "primary", onclick: () => downloadCard(c) }, "Save the card as PNG")),
     h("div", { class: "hero" }, hero, h("div", { class: "panel" },
-      h("div", { class: "row" }, h("h3", { style: { margin: 0 } }, "Shape, against the roster"), h("span", { class: "spacer" }),
+      h("div", { class: "row" }, h("h3", { style: { margin: 0 } }, "Its shape, against the roster"), h("span", { class: "spacer" }),
         h("select", { onchange: (e) => { S.ui.compare = e.target.value; renderTab(); } },
           h("option", { value: "" }, "Compare with…"), S.db.fighters.filter((f) => f.has_stats).sort((a, b) => a.name.localeCompare(b.name)).map((f) => h("option", { value: f.id, selected: S.ui.compare === f.id }, f.name)))),
       radar(c, S.ui.compare))),
@@ -1536,15 +1759,14 @@ function tabOverview() {
     h("div", { class: "panel", style: { marginTop: "16px" } }, h("h3", {}, "Jumps and falls"), jumpsPanel(c)),
     h("div", { class: "panel", style: { marginTop: "16px" } }, h("h3", {}, "Moveset reel"), moveReel(c)),
     h("div", { class: "grid2", style: { marginTop: "16px" } },
-      h("div", { class: "panel" }, h("h3", {}, "Key stats"), h("div", { class: "legend" }, h("span", {}, h("i", { style: { background: "var(--text)", width: "3px" } }), fname(c.host) + " (marker)"), h("span", {}, h("i", { style: { background: "var(--accent)" } }), c.name), h("span", {}, "scale: the roster's min to max")), bars),
+      h("div", { class: "panel" }, h("h3", {}, "Against the whole roster"), h("div", { class: "legend" }, h("span", {}, h("i", { style: { background: "var(--accent)" } }), c.name || "yours"), h("span", {}, h("i", { style: { background: "var(--muted)" } }), fname(c.host) + "'s body"), h("span", {}, "each bar runs from the lowest fighter to the highest")), bars),
       h("div", { class: "panel" }, h("h3", {}, "Moveset"), moves)));
 }
 function moveReel(c) {
-  // What ships in each slot: the ported move, or the host's own where the port keeps it (class 3).
+  // What ships in each slot: the chosen move, or the body's own where that one can't come over.
   const shipped = (slot) => {
     const src = (c.moves || {})[slot.id];
-    const m = src && src !== c.host ? moveOf(src, slot.id) : null;
-    return m && m.klass !== 3 ? src : c.host;
+    return src && src !== c.host && slotState(slot.id, c).kind !== "no" ? src : c.host;
   };
   const slots = S.db.slots.filter((slot) => moveOf(shipped(slot), slot.id) && (moveOf(shipped(slot), slot.id).hitboxes || 0) > 0);
   if (!slots.length) return h("p", { class: "muted" }, "No move with hitboxes to play.");
@@ -1660,8 +1882,7 @@ function cardPng(c) {
   g.font = "500 18px Segoe UI, sans-serif";
   ported.slice(0, 24).forEach((x, i) => {
     const colx = 56 + Math.floor(i / 6) * 280, rowy = H - 162 + (i % 6) * 26;
-    const m = moveOf(c.moves[x.id], x.id);
-    g.globalAlpha = m && m.klass === 3 ? 0.55 : 1;
+    g.globalAlpha = slotState(x.id, c).kind === "no" ? 0.55 : 1;
     g.fillText(`${x.label}: ${fname(c.moves[x.id])}`, colx, rowy);
   });
   g.globalAlpha = 1;
@@ -1692,9 +1913,12 @@ function radar(c, other) {
   const pt = (i, v) => { const a = -Math.PI / 2 + (i / axes.length) * Math.PI * 2; return [cx + Math.cos(a) * R * v, cy + Math.sin(a) * R * v]; };
   for (const lvl of [0.25, 0.5, 0.75, 1]) svg.appendChild(s("polygon", { points: axes.map((_, i) => pt(i, lvl).join(",")).join(" "), fill: "none", stroke: "var(--line)" }));
   axes.forEach(([k, label], i) => {
-    const [x, y] = pt(i, 1.16);
+    const [x, y] = pt(i, 1.18);
     svg.appendChild(s("line", { x1: cx, y1: cy, x2: pt(i, 1)[0], y2: pt(i, 1)[1], stroke: "var(--line)" }));
-    svg.appendChild(s("text", { x, y, fill: "var(--muted)", "font-size": 11, "text-anchor": "middle", "dominant-baseline": "middle" }, label));
+    svg.appendChild(s("text", { x, y: y - 5, fill: "var(--muted)", "font-size": 11, "text-anchor": "middle", "dominant-baseline": "middle" }, label));
+    // The edge of the chart is the roster's top fighter for that stat.
+    const top = (S.statRange[k] || {}).maxBy || [];
+    if (top.length) svg.appendChild(s("text", { x, y: y + 8, fill: "var(--faint)", "font-size": 9, "text-anchor": "middle", "dominant-baseline": "middle" }, "edge: " + fname(top[0])));
   });
   const norm = (spec, k) => { const r = S.statRange[k]; return Math.max(0.04, Math.min(1, (statOf(spec, k) - r.min) / ((r.max - r.min) || 1))); };
   const host = { host: c.host, stats: {} };
@@ -1712,8 +1936,134 @@ function radar(c, other) {
     other ? h("span", {}, h("i", { style: { background: "var(--info)" } }), fname(other)) : null), h("div", { class: "radar-wrap" }, svg));
 }
 
-// ---- Build -------------------------------------------------------------------------------------
+// ---- Make mod: the finished mod as a folder to drop onto the SD card (export.py) -----------------
+const INSTALL_STEPS = [
+  "Put your Switch's SD card in your computer.",
+  "Drag the \"atmosphere\" and \"ultimate\" folders from the mod's folder onto the top level of the card, where its own \"atmosphere\" folder is. If Windows asks to merge folders or replace files, say yes. (On a Mac, hold Option while dropping and choose Merge.)",
+  "Put the card back and start Smash: your fighters are on the character select screen.",
+];
+function installSteps() {
+  return h("ol", { class: "how", style: { margin: "6px 0 0" } }, INSTALL_STEPS.map((t) => h("li", {}, t)));
+}
+function makeMod(preselect) {
+  if (S.dirty) saveNow();
+  const pick = new Set(preselect || (S.cur ? [S.cur.id] : []));
+  const card = $("#modal-card");
+  card.innerHTML = "";
+  const close = () => $("#modal").classList.add("hidden");
+  const nameIn = h("input", { style: { width: "100%" }, maxlength: 60 });
+  const autoName = () => (pick.size === 1 ? (S.chars.find((c) => pick.has(c.id)) || {}).name : "Fighter Builder mods") || "Fighter Builder mods";
+  let nameTouched = false;
+  nameIn.value = autoName();
+  nameIn.oninput = () => { nameTouched = true; };
+  const list = h("div", { class: "make-list" });
+  const go = h("button", { class: "primary big" }, "Make mod");
+  const drawList = () => {
+    list.innerHTML = "";
+    for (const c of S.chars.slice().sort((a, b) => a.name.localeCompare(b.name))) {
+      const on = pick.has(c.id);
+      list.appendChild(h("label", { class: "make-item" + (on ? " on" : "") },
+        h("input", { type: "checkbox", checked: on, onchange: (e) => {
+          if (e.target.checked) pick.add(c.id); else pick.delete(c.id);
+          if (!nameTouched) nameIn.value = autoName();
+          drawList();
+        } }),
+        charAvatar(c, "s"), h("div", { class: "meta" }, h("div", { class: "nm" }, c.name), h("div", { class: "sub" }, fname(c.host) + "'s body · " + charMoves(c) + " moves"))));
+    }
+    go.disabled = !pick.size;
+    go.textContent = pick.size > 1 ? "Make mod (" + pick.size + " fighters)" : "Make mod";
+  };
+  drawList();
+  const body = h("div", {},
+    h("p", { class: "muted" }, "Pick the fighters to put in the mod. You get one folder, laid out like your SD card, to drag onto the card in one go."),
+    h("div", { class: "row", style: { marginBottom: "6px" } },
+      h("button", { class: "small", onclick: () => { S.chars.forEach((c) => pick.add(c.id)); if (!nameTouched) nameIn.value = autoName(); drawList(); } }, "All"),
+      h("button", { class: "small", onclick: () => { pick.clear(); if (!nameTouched) nameIn.value = autoName(); drawList(); } }, "None")),
+    list,
+    field("Mod name", nameIn, "The folder's name."));
+  const status = h("div", {});
+  const actions = h("div", { class: "modal-actions" }, h("button", { onclick: close }, "Close"), go);
+  card.appendChild(h("h2", {}, "Make mod"));
+  card.appendChild(body);
+  card.appendChild(status);
+  card.appendChild(actions);
+  $("#modal").classList.remove("hidden");
+  go.onclick = async () => {
+    go.disabled = true;
+    body.style.display = "none";
+    status.innerHTML = "";
+    const prog = h("div", { class: "progress" }, h("div"));
+    const log = h("div", { class: "log", style: { maxHeight: "180px" } });
+    status.appendChild(h("p", {}, h("span", { class: "spinner" }), " Making your mod. Fighters that changed since they were last made are built first, which takes a minute or two each."));
+    status.appendChild(prog);
+    status.appendChild(log);
+    let job;
+    try { job = await api("/api/export", { method: "POST", body: { ids: [...pick], name: nameIn.value.trim() } }); }
+    catch (e) { status.innerHTML = ""; status.appendChild(h("div", { class: "msg err" }, e.message)); body.style.display = ""; go.disabled = false; return; }
+    followJob(job.id, async (j) => {
+      log.innerHTML = "";
+      for (const l of (j.lines || []).slice(-40)) log.appendChild(logLine(l));
+      log.scrollTop = log.scrollHeight;
+      if (j.state === "running") return;
+      status.innerHTML = "";
+      const r = j.result || {};
+      if (j.state === "done" && r.ok) {
+        S.lastExport = r;
+        status.appendChild(h("div", { class: "msg ok" }, h("b", {}, "Your mod is ready. "), r.characters.length + " fighter" + (r.characters.length > 1 ? "s" : "") + " in it."));
+        for (const e of r.errors || []) status.appendChild(h("div", { class: "msg warn" }, "Left out: " + e));
+        status.appendChild(h("div", { class: "row", style: { margin: "10px 0" } },
+          h("button", { class: "primary", onclick: async () => { try { await api("/api/reveal-export", { method: "POST", body: { path: r.folder } }); } catch (e) { toast(e.message, "bad"); } } }, "Open the folder"),
+          h("a", { class: "button-link", href: "/api/export-zip?path=" + encodeURIComponent(r.zip), download: "" }, "Download as a zip")));
+        status.appendChild(h("b", {}, "To install it"));
+        status.appendChild(installSteps());
+        await loadLibrary();
+        if (S.cur && S.tab === "build") renderTab();
+      } else {
+        status.appendChild(h("div", { class: "msg err" }, "The mod wasn't made: " + ((r.errors || []).join("; ") || "see Jobs for the details")));
+        body.style.display = "";
+        go.disabled = false;
+      }
+    });
+  };
+}
+// The Make mod tab: the button, what to know first, and the advanced tools.
 function tabBuild() {
+  const c = S.cur, v = S.validation;
+  const wrap = h("div", {});
+  const states = S.db.slots.map((slot) => ({ slot, st: slotState(slot.id) }));
+  const kept = states.filter((x) => x.st.kind === "no"), part = states.filter((x) => x.st.kind === "part"), fresh = states.filter((x) => x.st.kind === "new");
+  wrap.appendChild(h("div", { class: "panel make-hero" },
+    h("div", {},
+      h("h3", { style: { margin: "0 0 4px" } }, "Make " + (c.name || "your fighter") + " into a mod"),
+      h("p", { class: "muted", style: { margin: 0 } }, "One folder, laid out like your SD card. You can put other fighters from your list in the same mod.")),
+    h("span", { class: "spacer" }),
+    h("button", { class: "primary big", disabled: v.errors.length > 0, onclick: () => makeMod() }, "Make mod")));
+  for (const e of v.errors) wrap.appendChild(h("div", { class: "msg err" }, e));
+  const notes = h("div", { class: "panel" }, h("h3", {}, "Good to know before you make it"));
+  if (!kept.length && !part.length && !fresh.length) notes.appendChild(h("div", { class: "msg ok" }, "Every move you picked comes over."));
+  if (kept.length) notes.appendChild(h("div", { class: "msg warn" }, h("b", {}, kept.length + " move(s) keep " + fname(c.host) + "'s: "),
+    kept.map((x) => x.slot.label + " (" + x.st.why + ")").join("; ")));
+  if (part.length) notes.appendChild(h("div", { class: "msg warn" }, h("b", {}, part.length + " move(s) only partly come over: "),
+    part.map((x) => x.slot.label).join(", "), h("div", { class: "faint" }, "Hover a move on the Moves tab for what's missing.")));
+  if (fresh.length) notes.appendChild(h("div", { class: "msg info" }, h("b", {}, fresh.length + " move(s) use parts not yet tested on a console: "),
+    fresh.map((x) => x.slot.label).join(", ")));
+  wrap.appendChild(notes);
+  wrap.appendChild(hostFilesPanel(c));
+  wrap.appendChild(h("div", { class: "panel" }, h("h3", {}, "Projectile and effect files"),
+    h("div", { class: "row", style: { flexWrap: "wrap", gap: "10px" } },
+      h("span", { class: "muted" }, "Some moves' projectiles, and each fighter's own effects, need files from your copy of the game. " +
+        "Effect files are on this computer for " + (S.fxDonors || new Set()).size + " fighters. Copying the rest needs Smash running on the console."),
+      h("button", { class: "small", onclick: fetchArticles, title: "Smash must be running on the console, with the file-sharing plugin (libarc_network) installed, on the same network" }, "Get them from your game"))));
+  wrap.appendChild(h("div", { class: "panel" }, h("h3", {}, "To install it"), installSteps(),
+    h("p", { class: "faint", style: { fontSize: "12px", marginBottom: 0 } }, "Needed on the console once, as for any moveset mod: Atmosphere (custom firmware), Skyline, ARCropolis (with its own \"ultimate\" folder, from 4.1 on), NRO Hook, and Smashline 2. Made for Smash Ultimate 13.0.5.")));
+  wrap.appendChild(h("details", { class: "panel advanced", open: S.ui.buildOpen || false, ontoggle: (e) => { S.ui.buildOpen = e.target.open; } },
+    h("summary", {}, "Advanced: step by step, sending to a console over Wi-Fi, and the files"),
+    buildAdvanced()));
+  return wrap;
+}
+
+// ---- Build, step by step (Make mod, Advanced) ---------------------------------------------------
+function buildAdvanced() {
   const c = S.cur, v = S.validation;
   const wrap = h("div", {});
   const rep = S.report;
@@ -1751,7 +2101,6 @@ function tabBuild() {
     h("h3", {}, job ? `${job.kind} — ${job.state}${job.state === "running" ? "" : " in " + job.elapsed + "s"}` : "Log", job && job.state === "running" ? h("span", { class: "spinner", style: { marginLeft: "8px" } }) : null),
     job && job.state === "running" ? h("div", { class: "progress" }, h("div")) : null, log));
   setTimeout(() => { const l = $("#job-log"); if (l) l.scrollTop = l.scrollHeight; }, 0);
-  wrap.appendChild(hostFilesPanel(c));
   if (rep && rep.ok) wrap.appendChild(reportPanel(rep));
   if (genAt && c.host === "pikachu") wrap.appendChild(parityPanel(c.id));
   if (genAt) wrap.appendChild(h("div", { class: "row", style: { margin: "4px 0 12px" } },
@@ -1759,8 +2108,7 @@ function tabBuild() {
     h("button", { onclick: () => showOutput(c.id, "roster/" + c.name_id + ".row") }, "View the roster row"),
     h("button", { onclick: () => showOutput(c.id, "") }, "Browse every generated file"),
     h("button", { onclick: async () => { try { await api("/api/reveal/" + c.id, { method: "POST" }); } catch (e) { toast(e.message, "bad"); } } }, "Open the folder"),
-    shippable ? h("a", { href: "/api/sdzip/" + c.id, class: "button-link", download: c.name_id + "-sd.zip", title: "The character laid out as the SD card wants it" }, "Download for SD card")
-      : built ? h("span", { class: "faint", title: why }, "SD download: " + why) : null));
+    null));
   wrap.appendChild(h("div", { class: "panel" }, h("h3", {}, "Where it goes"),
     h("p", { class: "muted" }, "Output: ", h("span", { class: "mono" }, "work/builder/out/" + c.id + "/"), " — ",
       h("span", { class: "mono" }, "mod/"), " (the ARCropolis folder), ", h("span", { class: "mono" }, "plugin/"), " (the moveset crate), ",
@@ -1778,14 +2126,14 @@ function hostFilesPanel(c) {
     const ok = v.total && !v.missing;
     const articleMissing = (v.missing || 0) - (v.body_missing || 0);
     body.appendChild(h("div", { class: "row", style: { flexWrap: "wrap", gap: "10px" } },
-      h("span", { class: "badge " + (ok ? "ok" : "warn") }, ok ? "body shipped" : "body shared"),
-      h("span", {}, ok ? `all ${v.total} of ${fname(c.host)}'s model files for these colours are on disk: the body ships as this character's own.`
-        : (v.body_missing ? `${v.body_missing} of ${v.total} of ${fname(c.host)}'s model files are not on disk, so the body is shared from ${fname(c.host)}'s costumes, and a skin over ${fname(c.host)} on the console can break it. ` : "")
-          + (articleMissing > 0 ? `${articleMissing} file(s) of the articles to clone are not on disk yet.` : "")),
-      ok ? null : h("button", { class: "primary small", title: "Smash must be running, with libarc_network in the skyline plugins (tools/arc-fetch.sh)",
-        onclick: () => runJob("fetch") }, "Fetch from the running game")));
+      h("span", { class: "badge " + (ok ? "ok" : "warn") }, ok ? "its own copy" : "borrowed"),
+      h("span", {}, ok ? `All of ${fname(c.host)}'s outfit files for these colours are on this computer, so the mod carries its own copy: a skin mod that changes ${fname(c.host)} can't change your fighter.`
+        : (v.body_missing ? `${fname(c.host)}'s outfit files aren't on this computer yet, so the mod borrows them from the console's ${fname(c.host)}. It works, but a skin mod that changes ${fname(c.host)}'s outfits would change your fighter too. ` : "")
+          + (articleMissing > 0 ? `The files for ${articleMissing === 1 ? "one projectile" : articleMissing + " projectile files"} aren't here yet either.` : "")),
+      ok ? null : h("button", { class: "primary small", title: "Copies the files from your copy of the game. Smash must be running on the console, with the file-sharing plugin (libarc_network) installed, on the same network.",
+        onclick: () => runJob("fetch") }, "Get them from your game")));
   }).catch((e) => { body.innerHTML = ""; body.appendChild(h("div", { class: "msg warn" }, e.message)); });
-  return h("div", { class: "panel", style: { marginTop: "14px" } }, h("h3", {}, "The host's own files"), body);
+  return h("div", { class: "panel", style: { marginTop: "14px" } }, h("h3", {}, "Your fighter's outfits"), body);
 }
 function parityPanel(id) {
   const body = h("div", {}, h("button", { onclick: async () => {
@@ -1871,7 +2219,7 @@ function reportPanel(rep) {
   for (const slot of S.db.slots) {
     const r = rep.slots[slot.id];
     if (!r || r.status === "host") continue;
-    const res = { ported: h("span", { class: "klass k2" }, "ported"), "kept-host": h("span", { class: "klass k3" }, "host's kept"), missing: h("span", { class: "klass kh" }, "missing") }[r.status] || r.status;
+    const res = { ported: h("span", { class: "state ok" }, "✓"), "kept-host": h("span", { class: "state no" }, "✕ " + fname(S.cur.host) + "'s"), missing: h("span", { class: "state host" }, "missing") }[r.status] || r.status;
     tb.appendChild(h("tr", {}, h("td", {}, slot.label), h("td", {}, res), h("td", {}, fname(r.source)),
       h("td", { class: "mono", style: { fontSize: "12px" } }, (r.motions || []).join(", ")),
       h("td", { style: { fontSize: "12px" } }, r.reason ? h("div", {}, r.reason) : null, (r.warnings || []).map((w) => h("div", { class: "faint" }, "• " + w)),
@@ -1911,6 +2259,7 @@ async function runJob(kind) {
     else job = await api("/api/deploy/" + c.id, { method: "POST", body: { go: kind === "deploy" } });
   } catch (e) { toast(e.message, "bad"); return; }
   S.activeJob[c.id] = job;
+  S.ui.buildOpen = true;
   if (S.tab !== "build") setTab("build"); else renderTab();
   followJob(job.id, async (j) => {
     S.activeJob[c.id] = Object.assign(S.activeJob[c.id] || {}, j);
@@ -2017,19 +2366,19 @@ async function fromPreset() {
 }
 function palette() {
   const items = [];
-  for (const c of S.chars) items.push({ label: c.name, hint: "character · " + fname(c.host), run: () => openChar(c.id) });
+  for (const c of S.chars) items.push({ label: c.name, hint: "your fighter · " + fname(c.host) + "'s body", run: () => openChar(c.id) });
   if (S.cur) {
     for (const slot of S.db.slots) items.push({ label: slot.label, hint: "browse every fighter's", run: () => { setTab("moves"); openBrowser(slot.id); } });
-    for (const t of ["identity", "moves", "stats", "overview", "build"]) items.push({ label: "Go to " + t, hint: "tab", run: () => setTab(t) });
+    for (const [t, l] of [["identity", "Look"], ["moves", "Moves"], ["stats", "Stats"], ["overview", "Overview"], ["build", "Make mod"]]) items.push({ label: "Go to " + l, hint: "tab", run: () => setTab(t) });
   }
-  for (const f of S.db.fighters) items.push({ label: f.name, hint: "fighter compendium · " + f.series, run: () => compendium(f.id) });
+  for (const f of S.db.fighters.filter((x) => playable(x.id))) items.push({ label: f.name, hint: "fighter · " + f.series, run: () => compendium(f.id) });
   if (S.cur) {
-    for (const f of S.db.stats.fields.filter((x) => !x.name.startsWith("0x"))) items.push({ label: f.name, hint: "stat" + (STAT_HELP[f.name] ? " · " + STAT_HELP[f.name] : ""), run: () => { S.ui.statSearch = f.name; setTab("stats"); } });
+    for (const f of S.db.stats.fields.filter((x) => !x.name.startsWith("0x"))) items.push({ label: f.name, hint: "advanced stat" + (STAT_HELP[f.name] ? " · " + STAT_HELP[f.name] : ""), run: () => { S.ui.statSearch = f.name; setTab("stats"); openAdvancedStats(); } });
     for (const f of S.db.fighters.filter((x) => x.source === "ok")) items.push({ label: "Fill every slot from " + f.name, hint: "moves", run: () => fillFrom(f.id) });
-    items.push({ label: "Generate", hint: "build", run: () => runJob("generate") }, { label: "Build plugin", hint: "build", run: () => runJob("build") });
+    items.push({ label: "Make mod", hint: "a folder for your SD card", run: () => makeMod() });
   }
-  items.push({ label: "New character", hint: "library", run: () => newChar() }, { label: "Toggle theme", hint: "view", run: () => $("#btn-theme").click() });
-  const input = h("input", { type: "search", placeholder: "Jump to a character, slot, stat or action…", style: { width: "100%", fontSize: "15px", padding: "9px 12px" } });
+  items.push({ label: "New fighter", hint: "your fighters", run: () => newChar() }, { label: "Toggle theme", hint: "view", run: () => $("#btn-theme").click() });
+  const input = h("input", { type: "search", placeholder: "Jump to a fighter, move, stat or action…", style: { width: "100%", fontSize: "15px", padding: "9px 12px" } });
   const list = h("div", { style: { maxHeight: "50vh", overflow: "auto", marginTop: "10px" } });
   let sel = 0, shown = [];
   const draw = () => {
@@ -2062,17 +2411,17 @@ function compendium(fid) {
   fid = fid || S.ui.compendium || (S.cur && S.cur.host) || "mario";
   S.ui.compendium = fid;
   const f = S.fighters[fid];
-  $("#drawer-title").textContent = "Fighter compendium";
+  $("#drawer-title").textContent = "Fighters";
   const body = $("#drawer-body");
   body.innerHTML = "";
   const pick = h("select", { onchange: (e) => compendium(e.target.value) },
     S.db.fighters.slice().sort((a, b) => a.name.localeCompare(b.name)).map((x) => h("option", { value: x.id, selected: x.id === fid }, x.name)));
   const st = hostStats(fid);
   body.appendChild(h("div", { class: "row", style: { marginBottom: "12px" } }, avatar(fid, "l"),
-    h("div", {}, h("div", { style: { fontSize: "20px", fontWeight: 800 } }, f.name), h("div", { class: "muted" }, `${f.series} · scale ${fmt(f.scale)} · ${f.bones.length} bones · ${(f.costumes || []).length} costumes`)),
+    h("div", {}, h("div", { style: { fontSize: "20px", fontWeight: 800 } }, f.name), h("div", { class: "muted" }, `${f.series} · size ${fmt(f.scale, 2)}× · ${(f.costumes || []).length} outfits`)),
     h("span", { class: "spacer" }), pick,
-    S.cur ? h("button", { class: "primary", onclick: () => { fillFrom(fid); closeDrawer(); setTab("moves"); }, title: "Every class-2 slot of the open character from " + f.name }, "Use this whole moveset") : null,
-    S.cur ? h("button", { onclick: () => { copyAllFrom(fid); } }, "Use these stats") : null));
+    S.cur ? h("button", { class: "primary", onclick: () => { fillFrom(fid); closeDrawer(); setTab("moves"); }, title: "Every move of " + f.name + "'s that works on your fighter" }, "Use this whole moveset") : null,
+    S.cur ? h("button", { onclick: () => { edit((x) => { for (const t of traits()) setTraitLike(t, fid, x); }); toast("Every stat like " + f.name + "'s", "good"); } }, "Use these stats") : null));
   if (f.host_note) body.appendChild(h("div", { class: "msg warn" }, f.host_note));
   body.appendChild(h("div", { class: "grid3", style: { marginBottom: "14px" } },
     KEY_STATS.map(([k, label]) => kv(label, fmt(st[k], 3)))));
@@ -2082,10 +2431,11 @@ function compendium(fid) {
     const grid = h("div", { class: "slot-grid" });
     for (const slot of slots) {
       const m = moveOf(fid, slot.id);
-      grid.appendChild(h("div", { class: "slot-card" + (m.klass === 3 ? " class3" : " ported"), onclick: () => { if (S.cur) { closeDrawer(); setTab("moves"); openBrowser(slot.id); S.ui.browser.pick = fid; drawBrowser(); } } },
-        h("div", { class: "sl" }, h("span", {}, slot.label), h("span", { class: "klass " + (m.klass === 3 ? "k3" : "k2") }, "CLASS " + m.klass)),
+      const st = S.cur && fid !== S.cur.host ? moveVerdict(fid, slot.id) : null;
+      grid.appendChild(h("div", { class: "slot-card " + (st ? st.kind : "ok"), onclick: () => { if (S.cur) { closeDrawer(); setTab("moves"); openBrowser(slot.id); S.ui.browser.pick = fid; drawBrowser(); } } },
+        h("div", { class: "sl" }, h("span", {}, slot.label), st ? stateChip(st) : null),
         h("div", { class: "stats-line", style: { marginTop: "6px" } }, h("span", {}, "start ", h("b", {}, fmt(m.first_active))), h("span", {}, "faf ", h("b", {}, fmt(m.faf))), h("span", {}, "dmg ", h("b", {}, fmt(m.max_damage, 1)))),
-        m.articles.length ? h("div", { class: "faint", style: { fontSize: "11px", marginTop: "4px" } }, "spawns " + m.articles.map((a) => a.split("_ARTICLE_").pop().toLowerCase()).join(", ")) : null));
+        m.articles.length ? h("div", { class: "faint", style: { fontSize: "11px", marginTop: "4px" } }, "throws " + m.articles.map((a) => a.split("_ARTICLE_").pop().toLowerCase().replace(/_/g, " ")).join(", ")) : null));
     }
     body.appendChild(h("div", { class: "slot-group" }, h("h4", {}, group), grid));
   }
@@ -2093,19 +2443,21 @@ function compendium(fid) {
   $("#scrim").classList.remove("hidden");
 }
 function help() {
-  const keys = [["Ctrl+K", "jump to anything"], ["1–5", "switch tabs"], ["/", "search the library"], ["Ctrl+S", "save now"],
-    ["Ctrl+Z / Ctrl+Y", "undo / redo"], ["N", "new character"], ["F", "fighter compendium"], ["J", "jobs"], ["T", "light / dark"],
-    ["Esc", "close a panel"], ["↑ ↓ Enter", "pick in the move browser"], ["Double-click a move", "use it at once"]];
+  const keys = [["Ctrl+K", "jump to anything"], ["1–5", "switch tabs"], ["M", "make the mod"], ["/", "search your fighters"], ["Ctrl+S", "save now"],
+    ["Ctrl+Z / Ctrl+Y", "undo / redo"], ["N", "new fighter"], ["F", "every fighter's moves and stats"], ["T", "light / dark"],
+    ["Esc", "close a panel"], ["↑ ↓ Enter", "pick in the move list"], ["Double-click a move", "use it at once"]];
   const sec = (t, ...p) => h("div", { style: { margin: "10px 0" } }, h("b", {}, t), ...p.map((x) => h("p", { class: "muted", style: { margin: "4px 0" } }, x)));
-  modal("How the builder works", h("div", { style: { maxHeight: "65vh", overflow: "auto" } },
-    sec("A character is three things",
-      "Added costume slots on the host fighter (c120 and up, so the host's own eight are untouched); a moveset plugin gated to those costumes; and a roster row with its own stats.",
-      "That is exactly how George is built. The row and stats are data: Rat of Doom's plugin reads every .row file in /ultimate/rat-roster/ at boot and registers it, so Rat of Doom's plugin must be installed."),
-    sec("How a move is ported",
-      "Its source's own scripts, verbatim from the game's dumps, under the source's script names; its source's own animation, scaled to the host's size with foreign tracks trimmed; and its source's flags and timing in the motion list.",
-      "Checked against Rat of Doom's hand-built port: 31 of 31 game scripts match box for box."),
-    sec("What it cannot do (and says so)",
-      "Class-3 specials (own status machine) keep the host's move. Articles a move spawns are stripped. The sources' sounds are dropped, and their effects too unless the transplant option has their archive."),
+  modal("How Fighter Builder works", h("div", { style: { maxHeight: "65vh", overflow: "auto" } },
+    sec("Your fighter",
+      "It uses another fighter's body and outfits, and gets its own portrait on the character select screen beside that fighter. The fighter it's based on stays exactly as it was."),
+    sec("Moves",
+      "Any fighter's move can go in any slot. Each one plays its own fighter's animation, hitboxes and timing, fitted to your fighter's size.",
+      "Most specials run exactly as on their own fighter. A few can't come over yet: they grab, they rely on something only their fighter has (a meter, a form, a gimmick), or their projectile can't come along. Those slots keep the body's own special, and the Moves tab says why."),
+    sec("Stats",
+      "Each trait (weight, speed, jumps…) works like a fighter you pick. Advanced stats has every single value."),
+    sec("Making the mod",
+      "Make mod gives you one folder, laid out like your SD card. Drag its two folders onto the card's top level, say yes to merging, and start the game.",
+      "Needed on the console once, as for any moveset mod: Atmosphere, Skyline, ARCropolis, NRO Hook, and Smashline 2."),
     sec("Keys"),
     h("table", { class: "data" }, h("tbody", {}, keys.map(([k, v]) => h("tr", {}, h("td", {}, h("kbd", {}, k)), h("td", {}, v)))))),
     [{ label: "Close" }]);
@@ -2129,6 +2481,7 @@ function bind() {
   $("#btn-delete").onclick = delChar;
   $("#btn-export").onclick = exportChar;
   $("#btn-jobs").onclick = showJobs;
+  $("#btn-make").onclick = () => makeMod();
   $("#btn-help").onclick = help;
   $("#btn-palette").onclick = palette;
   $("#btn-lib").onclick = () => document.querySelector(".sidebar").classList.toggle("open");
@@ -2154,6 +2507,7 @@ function bind() {
     else if (S.cur && "12345".includes(e.key)) setTab(["identity", "moves", "stats", "overview", "build"][+e.key - 1]);
     else if (e.key === "n" || e.key === "N") newChar();
     else if (e.key === "j" || e.key === "J") showJobs();
+    else if (e.key === "m" || e.key === "M") makeMod();
     else if (e.key === "f" || e.key === "F") compendium();
     else if (e.key === "t" || e.key === "T") $("#btn-theme").click();
     else if (e.key === "?") help();
@@ -2169,6 +2523,7 @@ function bind() {
     await loadDb();
     try { S.rows = await api("/api/rows"); } catch { S.rows = []; }
     try { S.fxDonors = new Set(await api("/api/effect-donors")); } catch { S.fxDonors = new Set(); }
+    try { S.trouble = await api("/api/trouble"); } catch { S.trouble = {}; }
     await loadLibrary();
     if (S.chars.length) await openChar(S.chars.slice().sort((a, b) => (b._saved || 0) - (a._saved || 0))[0].id);
   } catch (e) {
