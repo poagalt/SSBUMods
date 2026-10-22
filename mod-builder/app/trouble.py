@@ -65,14 +65,19 @@ def analyse(f, moves_rs, moves, src=None):
     src = src if src is not None else dumped_scripts(f)
     gen = generated_scripts(moves_rs, f)
     per = {}
+    other = "luigi" if f == "mario" else "mario"
     for (slot, script), body in gen.items():
         if not script.startswith("game_"):
             continue
         sb = src.get(script, "")
         n_src, n_gen = len(ATTACK.findall(sb)), len(ATTACK.findall(live(body)))
+        # The move as its own fighter plays it with the system off (no Arsene, no ink): the source's
+        # script with the same conditions rebuilt and read as they start. What the port can match.
+        folded = [generate.fold_own_state(l, other)[0] for l in generate.rebuild_flag_conditions(sb.split("\n"))]
+        n_off = len(ATTACK.findall(live("\n".join(folded))))
         state = own_state(f, sb)
         if n_gen < n_src or state:
-            per.setdefault(slot, []).append({"script": script, "boxes": n_src, "kept": n_gen, "reads": state})
+            per.setdefault(slot, []).append({"script": script, "boxes": n_src, "boxes_off": n_off, "kept": n_gen, "reads": state})
     # A slot with hitboxes in the game whose game script was not written at all lost everything.
     for slot, m in moves.items():
         if m and m.get("klass") != 3 and (m.get("hitboxes") or 0) > 0 and not any(k[0] == slot for k in gen):
@@ -155,18 +160,17 @@ SYSTEMS = {
                "fix": "Pick one tier and port that branch (for example always diamond, or always wood), or carry the material system over."},
     "inkling": {"name": "Inkling's ink",
                 "what": "Inkling has an ink tank. Her specials and smash attacks spend ink, and her hits ink opponents, who then take extra damage.",
-                "porting": "Without the tank, moves that check for ink either never fire or fire without limit, and opponents are not inked.",
+                "porting": "Her moves play their out-of-ink versions (her smash attacks a little weaker); every hitbox of those comes over. Nothing is spent and nothing refills.",
                 "fix": "Treat the tank as always full, or carry the tank (and its refill on shield) over."},
     "reflet": {"name": "Robin's tomes and Levin Sword",
                "what": "Robin's specials draw on tomes with limited uses, and the smash attacks and aerials use the Levin Sword until "
                        "its uses run out, then the weaker bronze sword.",
-               "porting": "The moves branch on Levin Sword uses left. On another body they always take one side: always the Levin Sword or "
-                          "always the bronze one, depending on how each script reads it.",
+               "porting": "The moves play their bronze-sword versions (the Levin Sword's uses read as none left); every hitbox of those comes over.",
                "fix": "Choose Levin or bronze for every move, or carry the uses and the recharge over."},
     "jack": {"name": "Joker's Rebellion Gauge and Arsene",
              "what": "Joker's gauge fills as he takes damage. When it fills, or his counter succeeds, Arsene appears for a while and "
                      "his specials change and hit harder.",
-             "porting": "No gauge fills on another body, so Arsene never appears; specials play their Arsene-less versions.",
+             "porting": "No gauge fills on another body, so Arsene never appears: his normals play their Arsene-less versions (all but two hitboxes of those come over), and specials theirs.",
              "fix": "Carry the gauge over, or offer an always-Arsene version."},
     "brave": {"name": "Hero's MP and command menu",
               "what": "Hero's specials cost MP, his down special opens a menu of random spells, and his side smash can land a critical hit.",
@@ -321,11 +325,14 @@ def label(slot):
     return SLOT_LABEL.get(slot, slot)
 
 
-def lost_slots(moves):
-    """{slot: (hitboxes lost, hitboxes in the game's scripts, gone entirely)} of a fighter's scan rows."""
+def lost_slots(moves, system_off=True):
+    """{slot: (hitboxes lost, hitboxes to have, gone entirely)} of a fighter's scan rows. With
+    system_off, measured against the move as its fighter plays it with its system off (the
+    system-only versions, Arsene's or the ink's, don't count as lost: nothing on another body
+    turns them on); else against every hitbox in the game's script."""
     out = {}
     for slot, rows in moves.items():
-        boxes = sum(r["boxes"] or 0 for r in rows)
+        boxes = sum((r.get("boxes_off", r["boxes"]) if system_off else r["boxes"]) or 0 for r in rows)
         kept = sum(r["kept"] or 0 for r in rows)
         gone = any(r["script"] is None for r in rows)
         if boxes - kept > 0 or gone:
@@ -357,7 +364,14 @@ def report(blocked=None):
             lines.append("- **Measured:** %s." % "; ".join("%s %s" % (label(sl), "doesn't come over" if gone else "loses %d of %d hitboxes" % (n, b))
                                                        for sl, (n, b, gone) in sorted(lost.items(), key=lambda kv: -kv[1][0])))
         lines.append("")
-    others = {f: lost_slots(m) for f, m in found.items() if f not in SYSTEMS and lost_slots(m)}
+    # Sora's moves are lost whole for another reason: his animations were never extracted here.
+    unextracted = {f for f, moves in g.load()["moves"].items() if moves and not any((m or {}).get("anim_local") for m in moves.values())}
+    if unextracted & set(found):
+        lines += ["## Fighters whose animations aren't on this computer", "",
+                  "%s: none of their moves can be ported until their animation files are extracted from the game "
+                  "(DLC fighters the extraction missed). The builder keeps the body's own moves there and says so." % ", ".join(
+                      names.get(f, f) for f in sorted(unextracted & set(found))), ""]
+    others = {f: lost_slots(m) for f, m in found.items() if f not in SYSTEMS and f not in unextracted and lost_slots(m)}
     if others:
         lines += ["## Other moves that lose hitboxes", "",
                   "Fighters with no fighter-wide system, whose moves still branch on their own state somewhere.", ""]
@@ -371,6 +385,8 @@ def report(blocked=None):
         lines += ["## Specials that can't come over to Fox", "", "From the move browser's verdicts for Fox's body.", ""]
         by = {}
         for (f, slot), why in blocked.items():
+            if f in ("koopag", "nana", "miienemyf", "miienemyg", "miienemys"):
+                continue  # not playable
             by.setdefault(why, []).append("%s's %s" % (names.get(f, f), label(slot).lower()))
         for why, who in sorted(by.items(), key=lambda kv: -len(kv[1])):
             lines.append("- **%s** (%d): %s." % (why, len(who), ", ".join(sorted(who))))
