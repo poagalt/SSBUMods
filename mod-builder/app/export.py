@@ -81,7 +81,13 @@ def readme(specs, fighters):
     lines += [
         "",
         "NEEDED ON THE CONSOLE ONCE (as for any moveset mod)",
+    ] + ([
+        # Built against HDR-Development/smashline#87 (generate.smashline_api): it needs ozone.
+        "  Atmosphere (custom firmware), ozone (in place of Skyline: WuBoytH/ozone), ARCropolis, NRO Hook,",
+        "  and Smashline 2 with its cloning update. Older Smashline 2 builds won't run these fighters.",
+    ] if generate.smashline_api() == "87" else [
         "  Atmosphere (custom firmware), Skyline, ARCropolis, NRO Hook, and Smashline 2.",
+    ]) + [
         "  ARCropolis 4.1 and later also has an \"ultimate\" folder of its own: copy that onto the card too,",
         "  or the game's menus fail with error 2-0069.",
         "  Made for Super Smash Bros. Ultimate 13.0.5.",

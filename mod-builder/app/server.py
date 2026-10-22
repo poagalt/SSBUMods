@@ -144,6 +144,8 @@ def plain_problem(p, src):
             return "Uses an item (%s), which can't be carried over yet" % art
         if "itself" in why:
             return "Its %s makes another object, which can't be carried over yet" % art
+        if "of its own" in why:
+            return "This body has its own %s, and the newer Smashline won't take a second one of that name" % art
         if "reads" in why and "param entry" in why:
             return "Its %s only works with %s in the match" % (art, src)
         if "not been audited" in why:
@@ -153,6 +155,8 @@ def plain_problem(p, src):
         return "It grabs the opponent, which isn't supported yet"
     if p.startswith("fighter-system"):
         return "It relies on something only %s has (a meter, a form, or a gimmick)" % src
+    if "only %s's own code sets" % src in p or "own code sets" in p:
+        return "It reads a value only %s's own code keeps (a meter's limit, a size, a position), which would be 0 on this body" % src
     if "is also used by" in p:
         return "It shares a setting with %s's other moves, which can't be carried over yet" % src
     if "statuses outside this move" in p:

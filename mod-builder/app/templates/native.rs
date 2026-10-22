@@ -265,6 +265,7 @@ pub unsafe fn base(source: usize) -> u64 {
 /// test that goes wrong still says whether the source module loaded, where, and how fast.
 pub unsafe extern "C" fn on_start(_fighter: &mut L2CFighterCommon) {
     clear_side(_fighter);
+    install_commands(_fighter);
     let mut line = String::new();
     for (i, s) in SOURCES.iter().enumerate() {
         s.base.store(0, Ordering::Release);
@@ -441,6 +442,55 @@ fn to_here(source: usize, kind: i32) -> i32 {
 
 const GT_STATUS_KIND: i32 = 0xb;
 const GT_PREV_STATUS_KIND: i32 = 0xa;
+/// The pad's command flags this frame (CMD_CAT4), and the command checker the common statuses call
+/// (CHECK_SPECIAL_COMMAND), as every fighter with inputs uses them (SSBU Mod Workshop, episode 45).
+const GT_CMD_CAT4: i32 = 0x23;
+const GT_CHECK_SPECIAL_COMMAND: i32 = 0x3c;
+
+/// One input version a native port brings (generate: needs.COMMANDS, in COMMANDS).
+pub struct InputCommand {
+    pub cat4: i32,
+    pub term: i32,
+    /// The status it enters, at its number here (after any remapping).
+    pub kind: i32,
+    /// The source's checker takes it in the air too.
+    pub air: bool,
+}
+
+/// THE INPUTS, AS THE SOURCE ENABLES THEM: its agent init turns on
+/// FIGHTER_INSTANCE_WORK_ID_FLAG_CAN_SPECIAL_COMMAND, without which the pad never reports a command,
+/// and stores its checker at global_table[0x3C]. Ours goes there instead, for this character only
+/// (on_start runs for its costumes). `.assign` writes the slot through the engine's own operator=;
+/// an L2CValue is not the slot's size (see set_slot).
+unsafe fn install_commands(fighter: &mut L2CFighterCommon) {
+    if COMMANDS.is_empty() {
+        return;
+    }
+    WorkModule::on_flag(fighter.module_accessor, *FIGHTER_INSTANCE_WORK_ID_FLAG_CAN_SPECIAL_COMMAND);
+    fighter.global_table[GT_CHECK_SPECIAL_COMMAND].assign(&L2CValue::Ptr(check_special_command as *const () as _));
+}
+
+/// The sources' checkers, branch for branch (needs.COMMANDS): the flag in this frame's cat4, the
+/// transition term enabled, sub_transition_term_id_cont_disguise, then change_status(kind, true) and
+/// true. The first that matches wins, in the sources' own order (Ryu tests 41236 before 236).
+unsafe extern "C" fn check_special_command(fighter: &mut L2CFighterCommon) -> L2CValue {
+    let cat4 = fighter.global_table[GT_CMD_CAT4].get_i32();
+    let air = StatusModule::situation_kind(fighter.module_accessor) == *SITUATION_KIND_AIR;
+    for c in COMMANDS.iter() {
+        if cat4 & c.cat4 == 0 || (air && !c.air) {
+            continue;
+        }
+        if !WorkModule::is_enable_transition_term(fighter.module_accessor, c.term) {
+            continue;
+        }
+        if !fighter.sub_transition_term_id_cont_disguise(cat4.into()).get_bool() {
+            continue;
+        }
+        fighter.change_status(c.kind.into(), true.into());
+        return true.into();
+    }
+    false.into()
+}
 
 /// The engine's table slot is 16 bytes; a smash-rs L2CValue is 24 (memory: globaltable write scope),
 /// so only the slot's own 16 are written.

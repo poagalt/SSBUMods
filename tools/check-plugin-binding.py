@@ -27,7 +27,11 @@ import sys
 from collections import defaultdict
 
 R_NONE = 0
-SKIP = {"main"}  # looked up per module by Skyline itself, never through another module
+# `main` is looked up per module by Skyline itself, never through another module. skyline-rs's
+# `__custom_init`/`__custom_fini` are every plugin's DT_INIT/DT_FINI; smashline reaches its fini by
+# name, so it binds to the first plugin's, but a fini runs only when a module unloads, which a
+# plugin never does.
+SKIP = {"main", "__custom_init", "__custom_fini"}
 
 
 def load(path):

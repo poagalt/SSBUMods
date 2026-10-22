@@ -51,6 +51,10 @@ COMBOS = [
      {"native_specials": True, "remap_statuses": True}),
     ("an item made through ItemModule (the item route)", "fox", {"downb": "link"},
      {"native_specials": True, "clone_articles": True}),
+    # Ryu's hadoken and tatsumaki by their motions, Terry's Rising Tackle by its charge: the command
+    # checker (needs.COMMANDS, templates/native.rs `check_special_command`).
+    ("input versions entered by a command checker", "fox", {"neutralb": "ryu", "sideb": "ryu", "upb": "dolly"},
+     {"native_specials": True, "remap_statuses": True, "command_inputs": True}),
 ]
 
 

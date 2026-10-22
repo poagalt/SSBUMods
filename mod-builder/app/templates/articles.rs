@@ -38,7 +38,9 @@ mod hooks;
 
 pub fn install() {
     for c in CLONES.iter() {
-        let i = smashline::clone_weapon(c.donor, c.weapon, HOST, c.name, true);
+        // `clone_one` (articles_table.rs) is the call for the smashline crate this plugin is built
+        // against: its shape changed in HDR-Development/smashline#87 (generate.smashline_api).
+        let i = clone_one(c);
         c.index.store(i, Ordering::Release);
     }
     donor_params::install();

@@ -241,6 +241,33 @@ Each stage is proven on hardware before the next widens the set.
      and WorkModule's customize number.
    Open: how the main and loop lines follow the variant. That answers whether a host can run a
    variant by registering that variant's PRE on its own special and answering the customize number.
+7. **Input versions of specials** (built 2026-10-22, option "Fighting-game inputs", OFF by default,
+   awaiting the hardware test on "Command Test": Fox with Ryu's neutral, side and up special).
+   A fighter with inputs does two things in its agent init: it turns on
+   `FIGHTER_INSTANCE_WORK_ID_FLAG_CAN_SPECIAL_COMMAND`, and it stores its command checker at
+   `global_table[0x3C]`, which the common statuses' `sub_transition_group_check_special_command`
+   calls. The checkers were decompiled with their constants named (`work/rea/<fighter>-check-
+   special-command.named.c`). Ryu's (lua2cpp_ryu +0x5b40, also Ken's: it branches on FIGHTER_KIND_KEN)
+   tests HI (623), N2 (41236), N (236) and S (214), in that order. Each branch is: the cat4 flag, the
+   transition term, `sub_transition_term_id_cont_disguise`, then `change_status(<command status>,
+   true)`. Terry's (lua2cpp_dolly +0x3b50) goes supers (GO meter), Rising Tackle ([2]8, +0x63d0), 623,
+   236, then 214.
+   The command statuses were already part of their move slots, so a native port carries their code;
+   only the way in was missing. The character now does what the agent init does: `needs.COMMANDS`
+   is the transcription, and `templates/native.rs` `check_special_command` installs the same
+   branches, for the specials it ports, from `on_start` (its own costumes only). Left out:
+   * the air 214, whose branch also asks `FighterSpecializer_Ryu::check_special_air_s_command`, which
+     reads Ryu's param through main's own WorkModule calls;
+   * the command normals (Ken's 632/41236, every Kazuya input, Electric Wind God Fist =
+     `COMMAND_623STRICT` into `ATTACK_STEP_2F`), which have no move slot;
+   * Terry's 236/214 (his side special has no statuses in the move index);
+   * bodies with their own checker (Ryu, Ken, Terry, Kazuya).
+8. **A plugin installs its own hooks** (2026-10-21, after the Training crash): every
+   `#[skyline::hook]` is `#[no_mangle]`, and the skyline target links `--export-dynamic` without
+   `-Bsymbolic`. So `install_hook!` took a hook's address from the first loaded plugin exporting
+   that name: seven test characters ran the first one's hooks, and CSK ran Rat of Doom's
+   never-installed ones. Every generated crate links `-Bsymbolic` (`generate.BUILD_RS`) and names its
+   hooks `fb_*`. `tools/check-plugin-binding.py` gates every build.
 
 ## Moves that depend on their own fighter (normals too)
 

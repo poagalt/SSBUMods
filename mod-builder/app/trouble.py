@@ -178,17 +178,23 @@ SYSTEMS = {
               "fix": "Infinite MP, or carry the MP bar over. The menu itself needs Hero's own code."},
     "littlemac": {"name": "Little Mac's KO Meter",
                   "what": "Little Mac's meter fills as he deals and takes damage; full, his neutral special becomes the KO Uppercut.",
-                  "porting": "Without the meter the KO Uppercut never comes; the rest of the neutral special works.",
-                  "fix": "Carry the meter over, or start each stock with it full."},
+                  "porting": "His neutral special doesn't come over: it compares the meter with its limit, and only his own code sets "
+                             "the limit, so on another body it reads 0 and every punch would be a KO Uppercut (found 10-22; refused "
+                             "since). His other specials come over.",
+                  "fix": "Answer the limit with his own value; then the meter: full at each stock, or carried over."},
     "dolly": {"name": "Terry's GO and command inputs",
               "what": "At 100% or more, GO! lets Terry use Buster Wolf and Power Geyser. His specials also come out stronger from "
                       "fighting-game inputs (quarter circles, charge motions), and he always faces his opponent one on one.",
-              "porting": "The command inputs are read by Terry's own code, so a ported special keeps its button version only; no GO.",
-              "fix": "Carry the input reading over for each command special."},
+              "porting": "With \"Fighting-game inputs\" on (experimental), Rising Tackle's charge input and the 623 Power Dunk come "
+                         "over; Burn Knuckle's and Crack Shoot's inputs don't (his side special isn't mapped yet), and there's no GO.",
+              "fix": "Map his side special; carry the GO meter for his supers."},
     "ryu": {"name": "Ryu's command inputs", "what": "Ryu's specials and some attacks come out stronger from fighting-game inputs, and he faces his opponent one on one.",
-            "porting": "Only the button versions come over; the true Shoryuken and other input versions are lost.", "fix": "Carry the input reading over."},
+            "porting": "With \"Fighting-game inputs\" on (experimental), the input Hadoken, Shakunetsu, Shoryuken and ground Tatsumaki "
+                       "come over; the air Tatsumaki input and his command attacks don't, and he doesn't turn to face the opponent.",
+            "fix": "Test on the console (Command Test); then the air Tatsumaki and the command attacks."},
     "ken": {"name": "Ken's command inputs", "what": "As Ryu: input versions of specials and attacks, and facing the opponent.",
-            "porting": "Only the button versions come over.", "fix": "Carry the input reading over."},
+            "porting": "As Ryu, with \"Fighting-game inputs\" on: his input specials come over, his command kicks don't.",
+            "fix": "As Ryu."},
     "demon": {"name": "Kazuya's command attacks and Rage",
               "what": "Kazuya has dozens of fighting-game command attacks (Electric Wind God Fist, Spinning Demon...) and Rage at high damage, "
                       "which powers his Rage Drive.",
@@ -275,13 +281,14 @@ DECISIONS = [
      ["Never Arsene (today).", "Always Arsene.", "Carry the gauge over."]),
     ("Hero's MP and menu", "Spells cost MP; the menu is random.",
      ["Infinite MP.", "Carry MP over.", "Leave Hero's specials out."]),
-    ("Little Mac's KO Uppercut", "Needs his meter full.",
-     ["Never (today).", "Full at the start of each stock.", "Carry the meter over."]),
-    ("Terry, Ryu, Ken: command inputs", "Their stronger input versions need the body to read motion inputs. The modding "
-     "community has a working recipe for any fighter (WuBoy, Lily λ): turn on FIGHTER_INSTANCE_WORK_ID_FLAG_CAN_SPECIAL_COMMAND "
-     "at init and install a command checker in global_table[0x3C]; a body that already has a checker (Terry, Ryu, Ken, Kazuya) "
-     "ignores another.",
-     ["Button versions only (today).", "Build it: the source's own checker installed for its command specials (each needs a console test)."]),
+    ("Little Mac's KO Uppercut", "His neutral special is refused for now: on another body the meter's limit reads 0, which made "
+     "every neutral special a KO Uppercut. Once the limit has his own value, the meter still has to fill.",
+     ["Never: the plain neutral special only.", "Full at the start of each stock.", "Carry the meter over."]),
+    ("Terry, Ryu, Ken: command inputs", "Built on 10-22 as \"Fighting-game inputs\" under Advanced move options, OFF by default: "
+     "the character turns on FIGHTER_INSTANCE_WORK_ID_FLAG_CAN_SPECIAL_COMMAND and installs a checker at global_table[0x3C] "
+     "copied branch for branch from the source's own (needs.COMMANDS), for the specials it ports. Not on a body with its own "
+     "inputs (Terry, Ryu, Ken, Kazuya). Command Test (c24) is the console test.",
+     ["Keep it off by default until Command Test passes.", "Turn it on by default now.", "Leave it out of the app."]),
     ("Kazuya's command attacks (Electric Wind God Fist and dozens more)", "They have no move slot: each is an input sequence into its own status.",
      ["Skip them.", "Add an 'extra inputs' kind of slot that carries a command and its statuses (large)."]),
     ("Cloud's Limit, Shulk's Arts, Wario's Waft, R.O.B.'s fuel, Banjo's feathers",

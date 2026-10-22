@@ -497,6 +497,10 @@ function optionsPanel() {
         : "Hit sparks, smoke and flashes only. Each move's own glows and trails are left out."),
     toggle("native_specials", "Specials", "On: a special runs exactly as it does on its own fighter, when its fighter's code can run on this body. Off: specials keep " + fname(c.host) + "'s.", o.native_specials !== false && !!o.native_specials),
     o.native_specials ? toggle("remap_statuses", "Specials that clash", "Some specials share the game's internal numbering with this body's own moves. On: they're given free numbers so both work. Off: those keep " + fname(c.host) + "'s.") : null,
+    // needs.COMMANDS: the fighters whose specials have stick-motion versions the builder can bring.
+    o.native_specials && (SPECIAL_SLOTS.some((s) => ["ryu", "ken", "dolly"].includes((c.moves || {})[s])) || S.db.slots.some((x) => isCommandSlot(x.id) && (c.moves || {})[x.id]))
+      ? toggle("command_inputs", "Fighting-game inputs", "Experimental, not yet tried on a console. On: Ryu's, Ken's and Terry's specials also come out with their stick motions, as their stronger input versions (quarter circle for Hadoken, Z motion for Shoryuken, charge down then up for Rising Tackle), and the command attacks you added come out with theirs (Z motion and A for Wind God Fist). Off: the button versions only, and no command attacks.")
+      : null,
     toggle("clone_articles", "Projectiles and props", "On: the fireballs, arrows and other objects moves throw come with them. Off: those moves are left without them."),
     field("Fit moves to this body", h("label", { class: "row" },
       h("input", { type: "checkbox", checked: o.scale_hitboxes !== false, onchange: (e) => setOpt("scale_hitboxes", e.target.checked ? undefined : false) }), o.scale_hitboxes !== false ? "On" : "Off"),
@@ -562,6 +566,12 @@ function kv(k, v) { return h("div", { class: "panel", style: { padding: "8px 10p
 
 /// ---- Moves -------------------------------------------------------------------------------------
 const SPECIAL_SLOTS = ["neutralb", "sideb", "upb", "downb"];
+// Moves entered by a stick motion that have no slot of their own (catalog.COMMAND_SLOTS: Kazuya's
+// Wind God Fists). On another body each is ADDED beside that body's moves, so an empty one is
+// "none", not the body's own; they run natively, like specials, and need "Fighting-game inputs".
+const COMMAND_GROUP = "Command attacks";
+const isCommandSlot = (id) => ((S.slotById || {})[id] || {}).group === COMMAND_GROUP;
+const nativeSlot = (id) => SPECIAL_SLOTS.includes(id) || isCommandSlot(id);
 // The server's verdict on every special of a slot for this body (/api/fits), fetched once per
 // (body, slot) and kept: { fighter: {fit, plain, beta, why} }.
 function fitsFor(slotId, host = S.cur.host) {
@@ -582,14 +592,14 @@ function fitsFor(slotId, host = S.cur.host) {
 // What a slot will do in the finished mod, in words: {kind: host|ok|new|no|wait, text, why}.
 function slotState(slotId, c = S.cur) {
   const src = (c.moves || {})[slotId];
-  if (!src || src === c.host) return { kind: "host", text: fname(c.host) + "'s own" };
+  if (!src || src === c.host) return isCommandSlot(slotId) ? { kind: "host", text: "none yet" } : { kind: "host", text: fname(c.host) + "'s own" };
   return moveVerdict(src, slotId, c);
 }
 // What fighter `src`'s move in a slot would do on this character.
 function moveVerdict(src, slotId, c = S.cur) {
   if (src === c.host) return { kind: "host", text: fname(c.host) + "'s own" };
   const m = moveOf(src, slotId);
-  const keep = (why) => ({ kind: "no", text: "keeps " + fname(c.host) + "'s", why });
+  const keep = (why) => ({ kind: "no", text: isCommandSlot(slotId) ? "not added" : "keeps " + fname(c.host) + "'s", why });
   if (!m) return keep(fname(src) + " has no such move");
   if (!m.anim_local) return keep(fname(src) + "'s animations aren't on this computer yet");
   const tr = troubleOf(src, slotId);
@@ -597,9 +607,10 @@ function moveVerdict(src, slotId, c = S.cur) {
     if (tr && tr.lost > 0) return { kind: "part", text: "from " + fname(src), why: tr.text };
     return { kind: "ok", text: "from " + fname(src), why: tr ? tr.text : "" };
   }
-  if (!SPECIAL_SLOTS.includes(slotId)) return keep("This move isn't supported yet");
+  if (!nativeSlot(slotId)) return keep("This move isn't supported yet");
   const o = c.options || {};
   if (!o.native_specials) return keep("Specials are off (Moves, Advanced move options)");
+  if (isCommandSlot(slotId) && !o.command_inputs) return keep("Fighting-game inputs are off (Moves, Advanced move options)");
   const fits = fitsFor(slotId, c.host);
   if (!fits) return { kind: "wait", text: "from " + fname(src), why: "checking whether it works on " + fname(c.host) + "…" };
   const f = fits[src];
@@ -635,7 +646,9 @@ function stateChip(st) {
 function tabMoves() {
   const c = S.cur;
   const wrap = h("div", {});
-  for (const sl of SPECIAL_SLOTS) fitsFor(sl);
+  for (const sl of S.db.slots) {
+    if (nativeSlot(sl.id)) fitsFor(sl.id);
+  }
   const fill = h("select", { onchange: (e) => { const f = e.target.value; e.target.value = ""; if (f) fillFrom(f); } },
     h("option", { value: "" }, "Every move from…"),
     S.db.fighters.filter((f) => f.source === "ok" && playable(f.id)).sort((a, b) => a.name.localeCompare(b.name)).map((f) => h("option", { value: f.id }, f.name)));
@@ -679,13 +692,15 @@ function tabMoves() {
       },
         h("div", { class: "sl" }, h("span", {}, slot.label),
           h("span", { class: "row", style: { gap: "6px" } }, notes.length ? h("span", { class: "icon-warn", title: notes.join("\n") }, "ⓘ " + notes.length) : null, stateChip(st))),
-        h("div", { class: "src" }, avatar(ported ? src : c.host, "s"), h("span", {}, fname(ported ? src : c.host))),
-        st.kind === "no" ? h("div", { class: "why" }, st.why + ", so " + fname(c.host) + "'s plays") : null,
+        isCommandSlot(slot.id) && !ported
+          ? h("div", { class: "src" }, h("span", { class: "muted" }, "Pick one to add it to " + fname(c.host)))
+          : h("div", { class: "src" }, avatar(ported ? src : c.host, "s"), h("span", {}, fname(ported ? src : c.host))),
+        st.kind === "no" ? h("div", { class: "why" }, st.why + (isCommandSlot(slot.id) ? ", so it isn't added" : ", so " + fname(c.host) + "'s plays")) : null,
         m ? h("div", { class: "stats-line" },
           h("span", { title: "The first frame it can hit" }, "hits ", h("b", {}, fmt(m.first_active))),
           h("span", { title: "The first frame you can act again" }, "ends ", h("b", {}, fmt(m.faf))),
           h("span", {}, "dmg ", h("b", {}, fmt(m.max_damage, 1))))
-          : h("div", { class: "stats-line" }, h("span", {}, fname(playsFrom) + " has no such move"))));
+          : h("div", { class: "stats-line" }, h("span", {}, isCommandSlot(slot.id) ? "Entered with a stick motion" : fname(playsFrom) + " has no such move"))));
     });
     const groupFill = h("select", { class: "small", style: { padding: "2px 6px", fontSize: "12px" }, title: "Every move of this group from one fighter",
       onchange: (e) => { const f = e.target.value; e.target.value = ""; if (f) fillGroup(group, f); } },
@@ -763,7 +778,7 @@ function fillable(f, slotId) {
   const m = moveOf(f, slotId);
   if (!m || !m.anim_local) return false;
   if (m.klass !== 3) return !((troubleOf(f, slotId) || {}).lost >= ((troubleOf(f, slotId) || {}).boxes || Infinity));
-  const fits = SPECIAL_SLOTS.includes(slotId) ? fitsFor(slotId) : null;
+  const fits = nativeSlot(slotId) ? fitsFor(slotId) : null;
   return !!(fits && fits[f] && fits[f].fit !== "blocked");
 }
 function fillGroup(group, f) {
@@ -796,7 +811,8 @@ function randomize() {
     x.moves = {};
     for (const slot of S.db.slots) {
       const cands = S.db.fighters.filter((f) => f.source === "ok" && playable(f.id) && f.id !== x.host && fillable(f.id, slot.id) && moveOf(f.id, slot.id).anim_local);
-      if (cands.length && slot.group !== "Taunts") x.moves[slot.id] = cands[Math.floor(Math.random() * cands.length)].id;
+      // Taunts are a joke, and command attacks are additions, not a slot to fill.
+      if (cands.length && slot.group !== "Taunts" && slot.group !== COMMAND_GROUP) x.moves[slot.id] = cands[Math.floor(Math.random() * cands.length)].id;
     }
   });
   toast("A random moveset: undo with Ctrl+Z", "info");

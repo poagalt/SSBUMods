@@ -786,6 +786,10 @@ API_FIXES = [
     # A wait whose lua state the dump printed as a bool: the same script's unrolled loop of
     # one-frame waits (Rosalina's down special, 56 of them).
     (re.compile(r"^(\s*)wait\((?:true|false), (\d+)(?:\.0)?\);"), r"\1wait(agent.lua_state_agent, \2.0);"),
+    # An article target the dump printed bare: skyline-smash takes it as ArticleOperationTarget, which
+    # the dump writes out for remove_exist and set_visibility_whole but not for shoot_exist (Wii Fit's
+    # Sun Salutation and Dark Samus's Charge Shot, selftest --native seeds 5 and 13).
+    (re.compile(r"(?<!ArticleOperationTarget\()(\*ARTICLE_OPE_TARGET_[A-Z_]+)"), r"ArticleOperationTarget(\1)"),
 ]
 
 
@@ -1454,6 +1458,43 @@ fn main() {
 """
 
 
+def smashline_api(plugin=None):
+    """Which `clone_weapon` the smashline crate Rat of Doom pins has: "1.6" for (donor, base kind,
+    owner, name, original code) -> clone index, or "87" for HDR-Development/smashline#87's (owner,
+    name, base kind, original code) -> {generate_id, weapon_id}. Read from the pinned checkout's own
+    source when cargo has fetched it; a rev it has not is taken as 1.6, the released line."""
+    toml = open(os.path.join(plugin or RAT_PLUGIN, "Cargo.toml"), encoding="utf-8").read()
+    m = re.search(r'^smashline\s*=.*rev\s*=\s*"([0-9a-f]+)"', toml, re.M)
+    if not m:
+        return "1.6"
+    root = os.path.join(os.path.expanduser("~"), ".cargo", "git", "checkouts")
+    for d in (os.listdir(root) if os.path.isdir(root) else []):
+        if not d.startswith("smashline-"):
+            continue
+        for rev in os.listdir(os.path.join(root, d)):
+            lib = os.path.join(root, d, rev, "crates", "smashline", "src", "lib.rs")
+            if m.group(1).startswith(rev) and os.path.isfile(lib):
+                return "87" if "-> CloneWeapon" in open(lib, encoding="utf-8").read() else "1.6"
+    return "1.6"
+
+
+def clone_one_rs(api):
+    """articles.rs's clone call, for smashline_api(). Both answer the clone's index past the host's
+    own articles (articles::real adds HOST_ARTICLES back), negative when it did not clone."""
+    if api == "87":
+        return ("/// smashline #87: the owner, the new name, the BASE weapon's kind, original code; the answer is the\n"
+                "/// article id itself, and the clone runs as a weapon kind of its own.\n"
+                "fn clone_one(c: &Clone) -> i32 {\n"
+                "    let w = smashline::clone_weapon(HOST, c.name, c.weapon, true);\n"
+                "    if w.generate_id < HOST_ARTICLES { -1 } else { w.generate_id - HOST_ARTICLES }\n"
+                "}\n")
+    return ("/// smashline 1.6: the donor, its weapon kind, the owner, the new name, original code; the answer is\n"
+            "/// the clone's index in the owner's clone list.\n"
+            "fn clone_one(c: &Clone) -> i32 {\n"
+            "    smashline::clone_weapon(c.donor, c.weapon, HOST, c.name, true)\n"
+            "}\n")
+
+
 def cargo_toml(crate):
     """The moveset crate's manifest, its pins taken from Rat of Doom's (the same runtime on the card).
     The roster row lives in the roster owner, so this crate needs neither CSK nor prc-rs."""
@@ -1577,6 +1618,20 @@ def generate(spec, db=None, progress=None):
                 else:
                     native = plan
                     native_needs[slot_id] = (src, need)
+                    if plan.get("zero_start"):
+                        # needs.written_work: set only by the source's own code, which never runs here.
+                        rep.warn(slot_id, "reads %s, which only %s's own code sets: here it starts at 0 and stays there" % (
+                            ", ".join(w.split("_INSTANCE_WORK_ID_")[-1].lower() for w in plan["zero_start"]), fighters[src]["name"]))
+                    # ITS INPUT VERSIONS (needs.COMMANDS): Ryu's hadoken by quarter circle, Terry's Rising
+                    # Tackle by charge -- entered by a command checker the character installs, as the
+                    # source's own agent init does (templates/native.rs, `check_special_command`).
+                    if opts.get("command_inputs"):
+                        cmds, cwhy = needs.command_plan(src, slot_id, host, plan)
+                        if cwhy:
+                            rep.warn(slot_id, "%s's input versions do not come: %s; the button versions do" % (fighters[src]["name"], cwhy))
+                        elif cmds:
+                            native = dict(plan, commands=cmds)
+                            rep.warn(slot_id, "input versions (experimental, untested on a console): %s" % ", ".join(c["what"] for c in cmds))
                     # Its articles, cloned: the guard maps the source's number to the clone's.
                     for value, const in plan.get("clone", []):
                         ap = article_plan(src, const, host)
@@ -1828,6 +1883,7 @@ def generate(spec, db=None, progress=None):
                          % (cl["src"], cl["weapon"], cl["name"], "Some(%d)" % donor_order.index(dp["donor"]) if dp else "None",
                             cl["src"], cl["art"]))
             fh.write("];\n")
+            fh.write(clone_one_rs(smashline_api()))
         shutil.copyfile(os.path.join(HERE, "templates", "donor_params.rs"), os.path.join(plugin, "src", "donor_params.rs"))
         with open(os.path.join(plugin, "src", "donor_params_table.rs"), "w", encoding="utf-8", newline="\n") as fh:
             fh.write(donor_params_table(clones, spec["id"], enum_int("FIGHTER_KIND_" + host.upper()), host, name_id))
@@ -1872,6 +1928,10 @@ def generate(spec, db=None, progress=None):
                  "/// (source, its status number, the number it is installed at here): status remapping.",
                  "pub static REMAP: &[(usize, i32, i32)] = &[%s];" % ", ".join(
                      "(%d, 0x%x, 0x%x)" % (sources.index(p["source"]), a, b) for p in native_ports for a, b in p.get("remap", [])),
+                 "/// The input versions the command checker enters, in each source checker's order (needs.COMMANDS).",
+                 "pub static COMMANDS: &[InputCommand] = &[%s];" % ", ".join(
+                     "InputCommand { cat4: 0x%x, term: 0x%x, kind: 0x%x, air: %s }" % (c["cat4"], c["term"], c["kind"], "true" if c["air"] else "false")
+                     for p in native_ports for c in p.get("commands", [])),
                  "/// Not spawned (cosmetic: no hitbox in any script): %s" % (", ".join(
                      "%s's %s" % (p["source"], a) for p in native_ports for a in p["suppressed"]) or "none"),
                  "/// (param object, key, the source's value): %s" % ", ".join(sorted({q[3].split(".")[0] for p in native_ports for q in p["params"]})),
@@ -2154,6 +2214,8 @@ def generate(spec, db=None, progress=None):
             "context_shims": sum(len(p.get("shim_ctx", [])) for p in native_ports),
             # (status, line) pairs where a source's reset of its own instance work is made here
             "resets": len({(r["kind"], r["line"]) for p in native_ports for r in p.get("resets", [])}),
+            # the input versions the command checker enters (needs.COMMANDS)
+            "commands": [c["what"] for p in native_ports for c in p.get("commands", [])],
             "clones": [c["art"] for c in clones],
             "donor_params": sorted({c["donor_params"]["donor"] for c in clones if c.get("donor_params")}),
         },

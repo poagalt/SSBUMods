@@ -455,6 +455,110 @@ ITEM_ROUTE_CALLS = {"is_generatable", "generate_article_have_item"}
 # discord-research-2026-10-21.md, section 3). On again only if Item Test proves the Links' bombs safe.
 ITEM_ROUTE_ENABLED = False
 
+# THE INPUT VERSIONS OF A SOURCE'S SPECIALS (generate's "command_inputs" option), transcribed from
+# the source's own command checker: the function its agent init stores at global_table[0x3C]
+# (CHECK_SPECIAL_COMMAND), which the common statuses' sub_transition_group_check_special_command
+# calls. Ryu's is lua2cpp_ryu +0x5b40 and Ken's the same code at lua2cpp_ken +0x5b80 (it branches on
+# FIGHTER_KIND_KEN), Terry's lua2cpp_dolly +0x3b50 with his Rising Tackle at +0x63d0; decompiled with
+# their constants named in work/rea/<fighter>-check-special-command.named.c. Each branch is: the cat4
+# flag set, the transition term enabled, sub_transition_term_id_cont_disguise true, then
+# change_status(<the command status>, true). In the checker's own order, per source:
+# (slot, cat4 flag, transition term, status, taken in the air).
+# Left out, each for a reason:
+#   * Ryu's and Ken's air 214 (Tatsumaki): its branch also asks FighterSpecializer_Ryu::
+#     check_special_air_s_command, which reads Ryu's param through main's own WorkModule calls (past the
+#     builder's hooks) and refuses near the blast line. On the ground it is the plain branch.
+#   * Ken's 41236 and 632 enter ATTACK_COMMAND2/1, command normals, not a special slot.
+#   * Terry's 236 and 214 enter SPECIAL_S_COMMAND / SPECIAL_B_COMMAND, the side special the move
+#     index maps no statuses for (his sideb is empty), and his supers go through his GO-meter helper.
+#   * Kazuya's are all command normals (Electric Wind God Fist is COMMAND_623STRICT into
+#     ATTACK_STEP_2F), lua2cpp_demon +0xda80: not a special slot either.
+COMMANDS = {
+    "ryu": [("upb", "FIGHTER_PAD_CMD_CAT4_FLAG_SPECIAL_HI_COMMAND", "FIGHTER_STATUS_TRANSITION_TERM_ID_CONT_SPECIAL_HI_COMMAND",
+             "FIGHTER_RYU_STATUS_KIND_SPECIAL_HI_COMMAND", True),
+            ("neutralb", "FIGHTER_PAD_CMD_CAT4_FLAG_SPECIAL_N2_COMMAND", "FIGHTER_STATUS_TRANSITION_TERM_ID_CONT_SPECIAL_N2_COMMAND",
+             "FIGHTER_RYU_STATUS_KIND_SPECIAL_N2_COMMAND", True),
+            ("neutralb", "FIGHTER_PAD_CMD_CAT4_FLAG_SPECIAL_N_COMMAND", "FIGHTER_STATUS_TRANSITION_TERM_ID_CONT_SPECIAL_N_COMMAND",
+             "FIGHTER_RYU_STATUS_KIND_SPECIAL_N_COMMAND", True),
+            ("sideb", "FIGHTER_PAD_CMD_CAT4_FLAG_SPECIAL_S_COMMAND", "FIGHTER_STATUS_TRANSITION_TERM_ID_CONT_SPECIAL_S_COMMAND",
+             "FIGHTER_RYU_STATUS_KIND_SPECIAL_S_COMMAND", False)],
+    "ken": [("upb", "FIGHTER_PAD_CMD_CAT4_FLAG_SPECIAL_HI_COMMAND", "FIGHTER_STATUS_TRANSITION_TERM_ID_CONT_SPECIAL_HI_COMMAND",
+             "FIGHTER_RYU_STATUS_KIND_SPECIAL_HI_COMMAND", True),
+            ("neutralb", "FIGHTER_PAD_CMD_CAT4_FLAG_SPECIAL_N_COMMAND", "FIGHTER_STATUS_TRANSITION_TERM_ID_CONT_SPECIAL_N_COMMAND",
+             "FIGHTER_RYU_STATUS_KIND_SPECIAL_N_COMMAND", True),
+            ("sideb", "FIGHTER_PAD_CMD_CAT4_FLAG_SPECIAL_S_COMMAND", "FIGHTER_STATUS_TRANSITION_TERM_ID_CONT_SPECIAL_S_COMMAND",
+             "FIGHTER_RYU_STATUS_KIND_SPECIAL_S_COMMAND", False)],
+    "dolly": [("upb", "FIGHTER_PAD_CMD_CAT4_FLAG_SPECIAL_HI2_COMMAND", "FIGHTER_STATUS_TRANSITION_TERM_ID_CONT_SPECIAL_HI_COMMAND",
+               "FIGHTER_DOLLY_STATUS_KIND_SPECIAL_HI_COMMAND", True),
+              ("downb", "FIGHTER_PAD_CMD_CAT4_FLAG_SPECIAL_HI_COMMAND", "FIGHTER_STATUS_TRANSITION_TERM_ID_CONT_SPECIAL_LW_COMMAND",
+               "FIGHTER_DOLLY_STATUS_KIND_SPECIAL_LW_COMMAND", True)],
+}
+# READ BUT NEVER WRITTEN: instance work a ported status reads that none of its fighter's statuses
+# writes is set by that fighter's own code in main (its init, its frame), which never runs on
+# another body: there it reads 0 (the side table, templates/native.rs). For most that is where the
+# source starts anyway: a charge not yet held, a gauge off, Kirby's copy id. For a limit, a
+# multiplier, a position or an object id, 0 breaks the move. Little Mac's neutral special compares
+# KO_GAGE_MAX_VALUE <= KO_GAGE (operator<= at lua2cpp_littlemac +0x5ea8), so at 0 every one is a KO
+# Uppercut. Bowser's and Charizard's breath scale at 0 is a flame of no size, and Shulk's up special
+# height multiplier at 0 goes nowhere. Measured 2026-10-22: 45 other fighters' specials that ported
+# onto Fox read such work; these names refuse 12 of them.
+ZERO_BREAKS = re.compile(r"_(MAX_VALUE|MUL|SCALE|POS|OBJECT_ID|ARTICLE_ID)$")
+WORK_WRITE = re.compile(r"WorkModule__(set_float|set_int|set_int64|on_flag|off_flag|set_flag|add_float|add_int|sub_float|"
+                        r"sub_int|mul_float|mul_int|div_float|div_int|inc_int|dec_int|count_down_int|turn_off_flag)_impl")
+WORK_READ = re.compile(r"WorkModule__(get_float|get_int|get_int64|is_flag)_impl")
+
+
+@functools.lru_cache(maxsize=None)
+def written_work(fighter):
+    """The instance work any of the fighter's statuses writes: the WorkModule call after each
+    mention of the constant, as the dumps lay a call out (its L2CValue arguments, then the call)."""
+    sdir = os.path.join(STATUS_ROOT, "lua2cpp_%s.nro" % fighter, fighter, fighter, "status")
+    out = set()
+    if not os.path.isdir(sdir):
+        return frozenset()
+    pat = re.compile(r"(?<![A-Za-z0-9])_?(FIGHTER_[A-Z0-9]+_INSTANCE_WORK_ID_[A-Z0-9_]+)")
+    for st in os.listdir(sdir):
+        d = os.path.join(sdir, st)
+        for x in os.listdir(d) if os.path.isdir(d) else []:
+            if not x.endswith(".c"):
+                continue
+            t = open(os.path.join(d, x), encoding="utf-8", errors="replace").read()
+            for m in pat.finditer(t):
+                tail = t[m.end():m.end() + 600]
+                w, r = WORK_WRITE.search(tail), WORK_READ.search(tail)
+                if w and (not r or w.start() < r.start()):
+                    out.add(m.group(1))
+    return frozenset(out)
+
+
+# A body with its own checker: ours would replace it, and its own command moves would stop.
+COMMAND_HOSTS = {"ryu", "ken", "dolly", "demon"}
+
+
+def command_plan(src, slot, host, plan):
+    """The input versions a native port of the source's move brings, from COMMANDS:
+    [{"cat4", "term", "kind" (the number it runs at here), "air", "what"}] in the source checker's
+    order, or (None, why) when there are some and they cannot come."""
+    rows = [r for r in COMMANDS.get(src, []) if r[0] == slot]
+    if not rows:
+        return [], None
+    if host in COMMAND_HOSTS:
+        return None, "%s has command inputs of its own, which another checker would replace" % host
+    c = consts()
+    moved = dict(plan.get("remap", []))
+    ported = {k for k, _line, _off in plan.get("lines", [])}
+    out = []
+    for _slot, cat4, term, status, air in rows:
+        v = c.get(status)
+        if v is None or c.get(cat4) is None or c.get(term) is None:
+            return None, "no value for %s" % ", ".join(x for x in (cat4, term, status) if c.get(x) is None)
+        kind = moved.get(v, v)
+        if kind not in ported:
+            return None, "its input version, %s, is not among the statuses ported" % status.split("_STATUS_KIND_")[-1].lower()
+        out.append({"cat4": c[cat4], "term": c[term], "kind": kind, "air": air,
+                    "what": "%s's %s (%s)" % (src, status.split("_STATUS_KIND_")[-1].lower(), cat4.split("_CAT4_FLAG_")[-1].lower())})
+    return out, None
+
 _RESET_CALL = re.compile(r"WorkModule__(off_flag|on_flag|set_int|set_float|[a-z_]+)_impl\(this->moduleAccessor,([^;]*)\);")
 _CONTROL = re.compile(r"\b(if|while|for|switch|goto)\b")
 
@@ -578,6 +682,13 @@ def native_plan(src, slot, host, need, clone_articles=False):
         if not m or v is None:
             plan["problems"].append("instance work %s has no value" % w)
             continue
+        if w not in written_work(src):
+            if ZERO_BREAKS.search(w):
+                plan["problems"].append("it reads its %s, which only %s's own code sets: here it would be 0" % (
+                    w.split("_INSTANCE_WORK_ID_")[-1].lower(), src))
+                continue
+            # Starts at 0 here, as it does on the source until its own code moves it (the report says so).
+            plan.setdefault("zero_start", []).append(w)
         kind = m.group(1)
         # SHARED WITH ANOTHER OF THE SOURCE'S STATUSES matters only through one that runs on this
         # character with code other than the source's: a common status the source overrides

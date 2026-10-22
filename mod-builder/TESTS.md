@@ -20,10 +20,19 @@ The logs a test leaves on the card are in `sd:/ultimate/mod-builder/`:
 | Helper Test | c64 | specials whose code calls the source's helper functions in main that touch only what every fighter has (`needs.GENERIC_SPECIALIZER`): Mythra's neutral, Ridley's up and Meta Knight's down special | each special; Ridley's up special into a wall (its wall effect); Meta Knight's down special off a ledge (its edge check). No cape or sword shows (both are left out as cosmetic) | untested |
 | Reset Test | c56 | a source's resets on common statuses, made on the host's lines (`templates/native.rs`, `resets`): Wolf's down special (his Landing, CliffCatch and four more clear its flag) and Mega Man's up special (GimmickTornado) | Wolf's reflector in the air, then land: the landing is normal and the next reflector works; Mega Man's up special: Fox springs up with no Rush under him (Rush is left out as cosmetic; the jump is timed by Mega Man's own code) | untested |
 | Item Test | c48 | the item route: Link's down special, whose bomb is an ITEM (`ITEM_KIND_LINKBOMB`), made and held through ItemModule inside the native status. Modders report this crashes at once without Link in the match: off the deploy list; the route is switched off (needs.ITEM_ROUTE_ENABLED) | down special: Fox pulls a bomb and holds it; throw it; down special again detonates it | untested |
+| Command Test | c24 | the input versions of a source's specials, entered by a command checker the character installs (`needs.COMMANDS`, `templates/native.rs` `check_special_command`): Ryu's neutral, side and up special with "Fighting-game inputs" on | 236 + B: the stronger Hadoken; 41236 + B: Shakunetsu; 214 + B on the ground: the input Tatsumaki; 623 + B: the input Shoryuken. The button versions must still come out with plain B. Inputs are read facing the way Fox faces (no auto-turnaround) | untested |
 
 CSK 5.0.7 (pre-release, 13.0.5) is tested with them: every character's CSS row (these, Rat of Doom and George) and
 Rat of Doom's announcer call come through CSK's API when it is loaded (`tools/install-plugin.py csk`;
 `--remove --go` is the rollback).
+
+**Every result above from before 2026-10-21 23:50 was taken with the hooks crossed.** The first boot with CSK
+crashed on clicking Training: a plugin installs the first loaded plugin's hook of the same name (skyline exports
+every hook by name, and nothing was linked -Bsymbolic), so CSK ran Rat of Doom's never-installed roster hooks.
+The same crossing made every test character run the first one's WorkModule/StatusModule hooks instead of its own,
+and made Article Test's and Weapon Test's fighter setup run Rat of Doom's, so their donor objects were never made.
+All plugins are rebuilt with `-Bsymbolic` and checked by `tools/check-plugin-binding.py`. A "works" above may
+change now that each character runs its own code; Article Test's first-shot crash is worth retrying first.
 
 ## Putting them on the card
 
@@ -31,7 +40,7 @@ With the console on and FTP up, from the repository root, in this order:
 
 1. `python -I tools/install-plugin.py csk --go`: the CSK 5.0.7 pre-release (the plan alone without `--go`).
 2. `bash tools/deploy.sh`: Rat of Doom's plugin, which registers the rows through CSK when it is loaded.
-3. `python -I mod-builder/app/deploy.py articletest remaptest overridetest weapontest helpertest resettest --go`.
+3. `python -I mod-builder/app/deploy.py articletest remaptest overridetest weapontest helpertest resettest commandtest --go`.
 
 Restart Smash, then test in the table's order. Item Test is left out: modders on the SSBU modding Discord report that giving a fighter another fighter's own item crashes the moment it runs when the owner isn't in the match (Young Link's bomb on Link, 10/2022), and the item route is switched off in the builder until something proves otherwise. Add `itemtest` to the deploy line only to confirm that on purpose. The logs to read afterwards are in
 `sd:/ultimate/mod-builder/`. If CSK stops the game booting, `python -I tools/install-plugin.py csk --remove --go`
