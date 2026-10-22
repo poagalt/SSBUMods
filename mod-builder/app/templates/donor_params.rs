@@ -67,6 +67,9 @@ static mut COPY_IDS: [u32; 16] = [NO_FILE; 16];
 static mut COPY_EXPR_IDS: [u32; 16] = [NO_FILE; 16];
 static mut MADE: [bool; 16] = [false; 16];
 static mut DECLINED: [bool; 16] = [false; 16];
+/// What the creator answered for the donor's own file and for this character's copy, the last time
+/// ensure() tried them: -1 not tried, 0 false, 1 true. For the probe.
+static mut CREATED: [[i8; 2]; 16] = [[-1; 2]; 16];
 static mut INSTANCE: usize = 0;
 
 unsafe fn text() -> usize {
@@ -135,6 +138,7 @@ pub unsafe fn ensure(i: usize) -> bool {
                 continue;
             }
             let parsed = create(inst, d.kind, &vl);
+            CREATED[i][if which == "its vl.prc" { 0 } else { 1 }] = parsed as i8;
             if ex != NO_FILE {
                 create_expression(inst, d.kind, &ex);
             }
@@ -163,8 +167,38 @@ pub unsafe fn ready(i: usize) -> bool {
     if !DECLINED[i] {
         DECLINED[i] = true;
         log(format!("{}'s param object is not made yet (vl.prc not resident): a spawn declined", DONORS[i].name));
+        probe(i);
     }
     false
+}
+
+/// THE PROBE (2026-10-22): the object could not be made through three fixes, each from a guess
+/// about residency. This prints the real state at the first decline: which files ARCropolis says
+/// are loaded (arcrop_is_file_loaded), including a file this character's own costume loads, as the
+/// control, and what the creator answered for each file it was given.
+unsafe fn probe(i: usize) {
+    let d = &DONORS[i];
+    let mut f: usize = 0;
+    let name = "arcrop_is_file_loaded\0";
+    if skyline::nn::ro::LookupSymbol(&mut f as *mut usize, name.as_ptr()) != 0 || f == 0 {
+        log("probe: ARCropolis has no arcrop_is_file_loaded".into());
+        return;
+    }
+    let loaded: extern "C" fn(u64) -> bool = std::mem::transmute(f);
+    let q = |h: u64| if h == 0 { "-".to_string() } else { loaded(h).to_string() };
+    log(format!(
+        "probe: loaded: its vl.prc {}, its expression_vl.prc {}, the copy {}, the copy's expression {}, this costume's model (control) {}; \
+         file ids: its {:#x}, the copy {:#x}; creator answered: its {}, the copy {}; refcount {}, object {:#x}",
+        q(d.vl), q(d.expr), q(d.copy_vl), q(d.copy_expr), q(PROBE_FILE), FILE_IDS[i], COPY_IDS[i],
+        CREATED[i][0], CREATED[i][1], refcount(i), object(i)));
+}
+
+unsafe fn refcount(i: usize) -> i32 {
+    let inst = accessor();
+    if inst == 0 {
+        return -1;
+    }
+    *((inst + REFCOUNT + DONORS[i].kind as usize * STRIDE) as *const i32)
 }
 
 unsafe extern "C" fn on_start(_fighter: &mut L2CFighterCommon) {
