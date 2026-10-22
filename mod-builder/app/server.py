@@ -151,6 +151,8 @@ def plain_problem(p, src):
         if "not been audited" in why:
             return "Its %s hasn't been checked yet" % art
         return "Its %s can't be carried over yet" % art
+    if p.startswith("grab") and "leads into a grab" in p:
+        return "It can lead into one of %s's grabs, which aren't supported yet" % src
     if p.startswith("grab"):
         return "It grabs the opponent, which isn't supported yet"
     if p.startswith("fighter-system"):

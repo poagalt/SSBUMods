@@ -61,6 +61,10 @@ CAVEAT_HOST = {
     "popo": "the Ice Climbers are two fighters; Nana runs her own copy of every script",
     "nana": "the Ice Climbers are two fighters; Nana runs her own copy of every script",
     "koopag": "Giga Bowser is not selectable on the roster",
+    # A CPU plays the body's own habits, whatever moves it has (the SSBU modding Discord: on an Olimar
+    # body, CPUs wait forever for Pikmin; discord-research-2026-10-22.md, "Most useful" 12).
+    "pikmin": "CPUs playing it wait for Pikmin it may no longer have: fine for players, odd against the computer",
+    "rosetta": "CPUs playing it act for a Luma it may no longer have: fine for players, odd against the computer",
 }
 # No fighter is refused as a SOURCE any more. The Mii fighters were, on the grounds that "a Mii's
 # moveset is built per Mii" -- true of their specials, which the move index does not even list, and
@@ -72,7 +76,7 @@ REFUSED_SOURCE = set()
 # scripts that define it, the source motion kinds whose animation it plays).
 # The motion kinds and script names are the game's own; a slot's scripts are game/effect/sound/
 # expression with the same suffix.
-SLOT_GROUPS = ["Jabs & tilts", "Smash attacks", "Aerials", "Grab & throws", "Specials", "Defensive", "Taunts"]
+SLOT_GROUPS = ["Jabs & tilts", "Smash attacks", "Aerials", "Grab & throws", "Specials", "Command attacks", "Defensive", "Taunts"]
 
 SLOTS = [
     ("jab1", "Jab 1", "Jabs & tilts", ["attack_11"]),
@@ -109,6 +113,16 @@ SLOTS = [
     ("taunt_side", "Side taunt", "Taunts", ["appeal_s_r", "appeal_s_l"]),
     ("taunt_down", "Down taunt", "Taunts", ["appeal_lw_r", "appeal_lw_l"]),
 ]
+# MOVES ENTERED BY A STICK MOTION THAT HAVE NO SLOT OF THEIR OWN: Kazuya's 623 family, from his
+# command checker (lua2cpp_demon +0xda80, needs.COMMANDS). Each is one of its source's status
+# machines (gamedb.MACHINE_DIRS), and on another body a NEW move added beside that body's own:
+# nothing of the host's is replaced, and its motion is synthesised (generate, "new motions").
+COMMAND_SLOTS = [
+    ("cmd_ewgf", "Electric Wind God Fist", "Command attacks", ["attack_step_2f"]),
+    ("cmd_wgf", "Wind God Fist", "Command attacks", ["attack_step_2"]),
+    ("cmd_dragon_uppercut", "Dragon Uppercut", "Command attacks", ["attack_step_2l"]),
+]
+SLOTS += COMMAND_SLOTS
 SLOT_BY_ID = {s[0]: s for s in SLOTS}
 
 # Families a special slot owns: every motion whose kind starts with one of these belongs to it

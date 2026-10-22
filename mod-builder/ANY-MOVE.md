@@ -258,10 +258,19 @@ Each stage is proven on hardware before the next widens the set.
    branches, for the specials it ports, from `on_start` (its own costumes only). Left out:
    * the air 214, whose branch also asks `FighterSpecializer_Ryu::check_special_air_s_command`, which
      reads Ryu's param through main's own WorkModule calls;
-   * the command normals (Ken's 632/41236, every Kazuya input, Electric Wind God Fist =
-     `COMMAND_623STRICT` into `ATTACK_STEP_2F`), which have no move slot;
+   * Ken's command normals (632/41236), which have no move slot. Kazuya's 623 family has a slot group
+     of its own (`catalog.COMMAND_SLOTS`, "Command attacks"): Electric Wind God Fist
+     (`COMMAND_623STRICT` into `ATTACK_STEP_2F`), Wind God Fist (623A) and Dragon Uppercut (623 held).
+     His checker (lua2cpp_demon +0xda80) takes them on the ground when the side or down special term
+     is enabled, and asks no disguise. All three are refused for now: their shared `AttackStep2*` main
+     can go to his crouch dash (`ATTACK_STEP`), and that to his command grab;
    * Terry's 236/214 (his side special has no statuses in the move index);
    * bodies with their own checker (Ryu, Ken, Terry, Kazuya).
+   A move's motions can be numbered: `special_s1` to `special_s4_*` (Dancing Blade), `special_s1/_s2`
+   (the boomerangs, Simon's cross), `special_n1..3` (Steve, Sora). The slot's prefix rule missed them
+   until 2026-10-22 (`gamedb.slot_motions`), so 16 playable fighters had no side special at all.
+   Terry's side special is his own `special_f_*`/`special_b_*` (`gamedb.FIGHTER_SPECIAL_PREFIX`).
+   Dancing Blade (all four) and Cross Slash run natively on Fox with remapping.
 8. **A plugin installs its own hooks** (2026-10-21, after the Training crash): every
    `#[skyline::hook]` is `#[no_mangle]`, and the skyline target links `--export-dynamic` without
    `-Bsymbolic`. So `install_hook!` took a hook's address from the first loaded plugin exporting

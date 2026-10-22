@@ -66,7 +66,10 @@ SLOT_STATUS_DIRS = {
 # throw enters his Shoulder statuses (ShoulderStart, ShoulderWalk, ...), and porting only the throw
 # script was the most expensive bug in the Pikachu project (handbook/porting-a-move.md). Directories
 # with these prefixes make the slot class 3 even though it is not a special.
-MACHINE_DIRS = {"fthrow": ("Shoulder",)}
+MACHINE_DIRS = {"fthrow": ("Shoulder",),
+                # catalog.COMMAND_SLOTS: Kazuya's four AttackStep2* statuses share one main, which picks
+                # the motion by the status it is in.
+                "cmd_ewgf": ("AttackStep2f",), "cmd_wgf": ("AttackStep2",), "cmd_dragon_uppercut": ("AttackStep2l",)}
 
 
 def status_dirs(fighter):
@@ -220,11 +223,22 @@ def read_stats(prc=FIGHTER_PARAM, typer=GETPARAM):
     return {"fields": fields, "rows": rows}
 
 
-def slot_motions(slot_id, kinds):
-    """The predicate a motion kind must meet to belong to this slot."""
+# A SPECIAL'S FAMILY by motion kind: the prefix, the prefix and a suffix (special_n_start), or the
+# prefix and a NUMBER -- Marth's Dancing Blade is special_s1 to special_s4_*, Link's boomerang
+# special_s1/_s2, Cloud's Cross Slash special_s1..3, Steve's crafting special_n1..3, Sora's magic
+# special_n1..3. The numbered ones were missed until 2026-10-22: sixteen playable fighters had no
+# side special at all. Terry's side special is special_f_* (Burn Knuckle) and special_b_* (Crack
+# Shoot), his own names.
+FIGHTER_SPECIAL_PREFIX = {("dolly", "sideb"): ("special_f", "special_air_f", "special_b", "special_air_b")}
+
+
+def slot_motions(slot_id, kinds, fighter=None):
+    """The predicate a motion kind must meet to belong to this slot (on this fighter)."""
     prefixes = catalog.SPECIAL_PREFIX.get(slot_id)
     if prefixes:
-        return lambda k: any(k == p or k.startswith(p + "_") for p in prefixes)
+        prefixes = tuple(prefixes) + FIGHTER_SPECIAL_PREFIX.get((fighter, slot_id), ())
+        return lambda k: any(k == p or k.startswith(p + "_") or (k.startswith(p) and k[len(p):len(p) + 1].isdigit())
+                             for p in prefixes)
     return lambda k: k in kinds
 
 
@@ -277,7 +291,7 @@ def read_moves(db, fighters):
         dirs = status_dirs(f)
         per = {}
         for slot_id, label, group, kinds in catalog.SLOTS:
-            pred = slot_motions(slot_id, kinds)
+            pred = slot_motions(slot_id, kinds, f)
             # The slot's own kinds first, in the catalog's order, so the summary describes the move
             # itself (special_s, not special_air_s_end), then the rest of a special's family.
             rest = sorted((k for k in motions if pred(k) and k not in kinds),

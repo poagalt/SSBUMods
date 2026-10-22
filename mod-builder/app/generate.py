@@ -790,6 +790,10 @@ API_FIXES = [
     # the dump writes out for remove_exist and set_visibility_whole but not for shoot_exist (Wii Fit's
     # Sun Salutation and Dark Samus's Charge Shot, selftest --native seeds 5 and 13).
     (re.compile(r"(?<!ArticleOperationTarget\()(\*ARTICLE_OPE_TARGET_[A-Z_]+)"), r"ArticleOperationTarget(\1)"),
+    # An accessor the dump names `boma` with nothing binding it: Sephiroth's scripts only (51 calls in 42
+    # dumps, the One-Winged Angel checks), where the same scripts' other lines say agent.module_accessor.
+    # Fixed here, before fold_own_state, so his flag reads as it starts on another body (unset).
+    (re.compile(r"\(boma,"), "(agent.module_accessor,"),
 ]
 
 
@@ -1478,6 +1482,14 @@ def smashline_api(plugin=None):
     return "1.6"
 
 
+def clone_name(name_id, src, art):
+    """The name a clone registers under. smashline #87 panics at boot when one body gets the same
+    donor article under two names, and returns the existing clone for the same name again: there,
+    every character on a body that clones one donor's article shares it, named for the donor. Under
+    1.6, the character's own name, as Article Test was proven with."""
+    return "%s_%s" % (src if smashline_api() == "87" else name_id, art)
+
+
 def clone_one_rs(api):
     """articles.rs's clone call, for smashline_api(). Both answer the clone's index past the host's
     own articles (articles::real adds HOST_ARTICLES back), negative when it did not clone."""
@@ -1639,7 +1651,7 @@ def generate(spec, db=None, progress=None):
                         if key not in clone_index:
                             clone_index[key] = len(clones)
                             clones.append({"src": src, "weapon": ap["weapon"], "art": ap["art"], "files": ap["files"],
-                                           "name": "%s_%s" % (name_id, ap["art"]), "donor_params": ap.get("donor_params")})
+                                           "name": clone_name(name_id, src, ap["art"]), "donor_params": ap.get("donor_params")})
                         native_article_map.append((value, clone_index[key], src, ap["art"]))
             if native is None:
                 rep.slot(slot_id, status="kept-host", label=label, source=src, scaffold=sc,
@@ -1820,7 +1832,7 @@ def generate(spec, db=None, progress=None):
                     if ckey not in clone_index:
                         clone_index[ckey] = len(clones)
                         clones.append({"src": src, "weapon": ap["weapon"], "art": ap["art"], "files": ap["files"],
-                                       "name": "%s_%s" % (name_id, ap["art"]), "donor_params": ap.get("donor_params")})
+                                       "name": clone_name(name_id, src, ap["art"]), "donor_params": ap.get("donor_params")})
                     native_article_map.append((value, clone_index[ckey], src, ap["art"]))
                 rep.warn(slot_id, "native: %s's own %s status code runs here (%d line(s)), because every slot that uses it (%s) "
                          "comes from %s" % (fighters[src]["name"], o, len(plan["lines"]),
@@ -1930,7 +1942,9 @@ def generate(spec, db=None, progress=None):
                      "(%d, 0x%x, 0x%x)" % (sources.index(p["source"]), a, b) for p in native_ports for a, b in p.get("remap", [])),
                  "/// The input versions the command checker enters, in each source checker's order (needs.COMMANDS).",
                  "pub static COMMANDS: &[InputCommand] = &[%s];" % ", ".join(
-                     "InputCommand { cat4: 0x%x, term: 0x%x, kind: 0x%x, air: %s }" % (c["cat4"], c["term"], c["kind"], "true" if c["air"] else "false")
+                     "InputCommand { cat4: 0x%x, term: 0x%x, term2: 0x%x, kind: 0x%x, air: %s, disguise: %s }" % (
+                         c["cat4"], c["term"], c.get("term2", 0), c["kind"], "true" if c["air"] else "false",
+                         "true" if c.get("disguise", True) else "false")
                      for p in native_ports for c in p.get("commands", [])),
                  "/// Not spawned (cosmetic: no hitbox in any script): %s" % (", ".join(
                      "%s's %s" % (p["source"], a) for p in native_ports for a in p["suppressed"]) or "none"),
@@ -2021,6 +2035,8 @@ def generate(spec, db=None, progress=None):
                                               reset_call(kind, line), after))
             native_regs.append("        .status(%s, 0x%x, %s)" % (marker, kind, name))
         native_regs.append("        .on_start(crate::native::on_start)")
+        if any(p.get("commands") for p in native_ports):
+            native_regs.append("        .on_line(Main, crate::native::commands_frame)")
     with open(os.path.join(plugin, "src", "lib.rs"), "w", encoding="utf-8", newline="\n") as fh:
         header = PLUGIN_HEADER % {"costumes": ", ".join(map(str, costumes)), "crate": crate}
         if native_ports:
@@ -2346,6 +2362,14 @@ def article_plan(src, const, host=None):
         out["why"] = "%s is not a weapon (no WEAPON_KIND of that name)" % art
         return out
     out["weapon"] = wv
+    # A WEAPON NAME THE BODY ALREADY HAS: smashline #87 panics at boot on it ("its param_<name>
+    # lookups would be remapped to the clone"), because there a clone runs as a kind of its own and
+    # finds its params by name: Falco's blaster on Fox, Mario's fireball on Luigi. 97 weapon names
+    # are shared that way. Under 1.6 a clone runs as its donor's kind, and the name never matters.
+    wname = wk.split("_", 3)[3] if wk.count("_") >= 3 else ""
+    if host and smashline_api() == "87" and "WEAPON_KIND_%s_%s" % (host.upper(), wname) in needs.consts():
+        out["why"] = "%s has an article named %s of its own, and the two would share its settings" % (host, wname.lower())
+        return out
     v = article_verdicts().get("%s:%s" % (src, wk))
     if v is None:
         out["why"] = "%s has not been audited (run the donor-param audit)" % art

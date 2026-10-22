@@ -451,10 +451,14 @@ const GT_CHECK_SPECIAL_COMMAND: i32 = 0x3c;
 pub struct InputCommand {
     pub cat4: i32,
     pub term: i32,
+    /// A second term that also lets it in (Kazuya's 623 family: side OR down special), 0 for none.
+    pub term2: i32,
     /// The status it enters, at its number here (after any remapping).
     pub kind: i32,
     /// The source's checker takes it in the air too.
     pub air: bool,
+    /// The source's checker also asks sub_transition_term_id_cont_disguise (Kazuya's does not).
+    pub disguise: bool,
 }
 
 /// THE INPUTS, AS THE SOURCE ENABLES THEM: its agent init turns on
@@ -470,6 +474,14 @@ unsafe fn install_commands(fighter: &mut L2CFighterCommon) {
     fighter.global_table[GT_CHECK_SPECIAL_COMMAND].assign(&L2CValue::Ptr(check_special_command as *const () as _));
 }
 
+/// THE FLAG, EVERY FRAME: modders found setting it once at the start did not hold on every body
+/// (Bayonetta, in smashline 2), and only a per-frame set did (discord-research-2026-10-22.md).
+pub unsafe extern "C" fn commands_frame(fighter: &mut L2CFighterCommon) {
+    if !COMMANDS.is_empty() {
+        WorkModule::on_flag(fighter.module_accessor, *FIGHTER_INSTANCE_WORK_ID_FLAG_CAN_SPECIAL_COMMAND);
+    }
+}
+
 /// The sources' checkers, branch for branch (needs.COMMANDS): the flag in this frame's cat4, the
 /// transition term enabled, sub_transition_term_id_cont_disguise, then change_status(kind, true) and
 /// true. The first that matches wins, in the sources' own order (Ryu tests 41236 before 236).
@@ -480,10 +492,12 @@ unsafe extern "C" fn check_special_command(fighter: &mut L2CFighterCommon) -> L2
         if cat4 & c.cat4 == 0 || (air && !c.air) {
             continue;
         }
-        if !WorkModule::is_enable_transition_term(fighter.module_accessor, c.term) {
+        let enabled = WorkModule::is_enable_transition_term(fighter.module_accessor, c.term)
+            || (c.term2 != 0 && WorkModule::is_enable_transition_term(fighter.module_accessor, c.term2));
+        if !enabled {
             continue;
         }
-        if !fighter.sub_transition_term_id_cont_disguise(cat4.into()).get_bool() {
+        if c.disguise && !fighter.sub_transition_term_id_cont_disguise(cat4.into()).get_bool() {
             continue;
         }
         fighter.change_status(c.kind.into(), true.into());

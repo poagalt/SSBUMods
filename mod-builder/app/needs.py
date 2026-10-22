@@ -51,7 +51,9 @@ SLOT_OF_KIND = (("SPECIAL_N", "neutralb"), ("SPECIAL_S", "sideb"), ("SPECIAL_HI"
 # A fighter's own constants, whoever's prefix they carry (an echo's are its base's): not the common
 # FIGHTER_STATUS_KIND_*, which has no fighter name in it.
 OWN_KIND = re.compile(r"^FIGHTER_[A-Z0-9]+_STATUS_KIND_")
-VICTIM = re.compile(r"CaptureModule::|LINK_NO_CAPTURE|CATCHED|_CATCH_|capture_|FIGHTER_STATUS_KIND_CAPTURE|THROWN", re.I)
+# `_CATCH_` but not a boomerang's: the Links catching their own boomerang is no grab (it refused
+# their side special, 10-22).
+VICTIM = re.compile(r"CaptureModule::|LINK_NO_CAPTURE|CATCHED|(?<!BOOMERANG)_CATCH_|capture_|FIGHTER_STATUS_KIND_CAPTURE|THROWN", re.I)
 
 # Specializers (code in main, called straight from the status code) whose decompiles were READ and
 # touch nothing of their fighter's own: common modules, status work (the same array on every fighter),
@@ -191,10 +193,12 @@ def analyse(fighter, slot, smove):
     """The needs of one move; {} for a move that is not class 3."""
     if smove.get("klass") != 3:
         return {}
+    named = set(smove.get("statuses", []))
     smove = dict(smove, statuses=closure_dirs(fighter, smove.get("statuses", [])))
     sdir = os.path.join(STATUS_ROOT, "lua2cpp_%s.nro" % fighter, fighter, fighter, "status")
     smap = status_map(fighter)
     statuses, text = [], []
+    by_dir = {}
     own_dirs = set(smove.get("statuses", []))
     for st in smove.get("statuses", []):
         d = os.path.join(sdir, st)
@@ -206,7 +210,9 @@ def analyse(fighter, slot, smove):
         statuses.append({"dir": st, "kind": name, "value": value, "lines": lines, "mapped": mapped,
                          "own": bool(name and OWN_KIND.match(name))})
         for ln in lines:
-            text.append(open(os.path.join(d, ln + ".c"), encoding="utf-8", errors="replace").read())
+            t = open(os.path.join(d, ln + ".c"), encoding="utf-8", errors="replace").read()
+            text.append(t)
+            by_dir.setdefault(st, []).append(t)
     c = "\n".join(text)
     own_kinds = {s["kind"] for s in statuses if s["kind"]}
     # Ghidra writes the constants with a leading underscore (_FIGHTER_MARIO_GENERATE_ARTICLE_CAPPY),
@@ -248,7 +254,10 @@ def analyse(fighter, slot, smove):
     own_code = [s for s in specializer if s not in GENERIC_SPECIALIZER]
     # The ArticleModule calls the status code makes (lua_bind ..._impl), for the guard's scope.
     article_calls = sorted(set(re.findall(r"ArticleModule__([a-z0-9_]+?)_impl", c)))
-    victim = bool(VICTIM.search(c))
+    # WHICH status holds the victim: a move that only LEADS into a grab (Kazuya's Wind God Fists
+    # can go to his crouch dash, and that to his command grab) says so.
+    victim_dirs = [d for d, ts in by_dir.items() if any(VICTIM.search(t) for t in ts)]
+    victim = bool(victim_dirs)
     labels = gamedb_labels()
     params = sorted({labels[int(h, 16)] for h in re.findall(r"0x([0-9a-f]{9,10})\b", c) if int(h, 16) in labels})
     unmapped = [s["dir"] for s in statuses if not s["mapped"]]
@@ -261,7 +270,11 @@ def analyse(fighter, slot, smove):
         reasons.append("the status map has no functions for %s" % ", ".join(unmapped or ["any status"]))
     elif victim:
         tier = "grab"
-        reasons.append("holds a victim: the victim's half is kind-keyed engine code")
+        outside = [d for d in victim_dirs if d not in named]
+        if outside and len(outside) == len(victim_dirs):
+            reasons.append("leads into a grab (its %s status): the victim's half is kind-keyed engine code" % ", ".join(outside[:3]))
+        else:
+            reasons.append("holds a victim: the victim's half is kind-keyed engine code")
     elif own_code:
         tier = "fighter-system"
         reasons.append("calls %s's own code in main (%s)" % (fighter, ", ".join(s.split("::")[1] for s in own_code[:4])))
@@ -471,8 +484,13 @@ ITEM_ROUTE_ENABLED = False
 #   * Ken's 41236 and 632 enter ATTACK_COMMAND2/1, command normals, not a special slot.
 #   * Terry's 236 and 214 enter SPECIAL_S_COMMAND / SPECIAL_B_COMMAND, the side special the move
 #     index maps no statuses for (his sideb is empty), and his supers go through his GO-meter helper.
-#   * Kazuya's are all command normals (Electric Wind God Fist is COMMAND_623STRICT into
-#     ATTACK_STEP_2F), lua2cpp_demon +0xda80: not a special slot either.
+#   * Kazuya's 623 + B (ATTACK_STEP_2S) and crouch dash (623NB, ATTACK_STEP): no slot yet.
+# Kazuya's checker (lua2cpp_demon +0xda80) runs on the ground only, takes his whole 623 family when
+# the side OR down special term is enabled, and asks no disguise: rows carry (terms, disguise) for
+# him. Rage off (FIGHTER_DEMON_INSTANCE_WORK_ID_FLAG_ENABLE_RAGE_SYSTEM, never set on another body),
+# 623 + held A is the Dragon Uppercut, not Rage Drive. His command attacks have slots of their own
+# (catalog.COMMAND_SLOTS); the checker's order is 623A held, 623 strict, 623A.
+DEMON_623_TERMS = ("FIGHTER_STATUS_TRANSITION_TERM_ID_CONT_SPECIAL_S", "FIGHTER_STATUS_TRANSITION_TERM_ID_CONT_SPECIAL_LW")
 COMMANDS = {
     "ryu": [("upb", "FIGHTER_PAD_CMD_CAT4_FLAG_SPECIAL_HI_COMMAND", "FIGHTER_STATUS_TRANSITION_TERM_ID_CONT_SPECIAL_HI_COMMAND",
              "FIGHTER_RYU_STATUS_KIND_SPECIAL_HI_COMMAND", True),
@@ -492,6 +510,12 @@ COMMANDS = {
                "FIGHTER_DOLLY_STATUS_KIND_SPECIAL_HI_COMMAND", True),
               ("downb", "FIGHTER_PAD_CMD_CAT4_FLAG_SPECIAL_HI_COMMAND", "FIGHTER_STATUS_TRANSITION_TERM_ID_CONT_SPECIAL_LW_COMMAND",
                "FIGHTER_DOLLY_STATUS_KIND_SPECIAL_LW_COMMAND", True)],
+    "demon": [("cmd_dragon_uppercut", "FIGHTER_PAD_CMD_CAT4_FLAG_COMMAND_623ALONG", DEMON_623_TERMS,
+               "FIGHTER_DEMON_STATUS_KIND_ATTACK_STEP_2L", False, False),
+              ("cmd_ewgf", "FIGHTER_PAD_CMD_CAT4_FLAG_COMMAND_623STRICT", DEMON_623_TERMS,
+               "FIGHTER_DEMON_STATUS_KIND_ATTACK_STEP_2F", False, False),
+              ("cmd_wgf", "FIGHTER_PAD_CMD_CAT4_FLAG_COMMAND_623A", DEMON_623_TERMS,
+               "FIGHTER_DEMON_STATUS_KIND_ATTACK_STEP_2", False, False)],
 }
 # READ BUT NEVER WRITTEN: instance work a ported status reads that none of its fighter's statuses
 # writes is set by that fighter's own code in main (its init, its frame), which never runs on
@@ -531,8 +555,10 @@ def written_work(fighter):
     return frozenset(out)
 
 
-# A body with its own checker: ours would replace it, and its own command moves would stop.
-COMMAND_HOSTS = {"ryu", "ken", "dolly", "demon"}
+# A body with its own checker: ours would replace it, and its own command moves would stop. And
+# Kirby: modders report command inputs on Kirby crash before the match (the SSBU modding Discord,
+# mod-builder/docs/discord-research-2026-10-22.md).
+COMMAND_HOSTS = {"ryu", "ken", "dolly", "demon", "kirby"}
 
 
 def command_plan(src, slot, host, plan):
@@ -542,20 +568,27 @@ def command_plan(src, slot, host, plan):
     rows = [r for r in COMMANDS.get(src, []) if r[0] == slot]
     if not rows:
         return [], None
+    if host == "kirby":
+        return None, "modders report command inputs on Kirby crash before the match"
     if host in COMMAND_HOSTS:
         return None, "%s has command inputs of its own, which another checker would replace" % host
     c = consts()
     moved = dict(plan.get("remap", []))
     ported = {k for k, _line, _off in plan.get("lines", [])}
     out = []
-    for _slot, cat4, term, status, air in rows:
-        v = c.get(status)
-        if v is None or c.get(cat4) is None or c.get(term) is None:
-            return None, "no value for %s" % ", ".join(x for x in (cat4, term, status) if c.get(x) is None)
-        kind = moved.get(v, v)
+    for row in rows:
+        _slot, cat4, terms, status, air = row[:5]
+        disguise = row[5] if len(row) > 5 else True
+        terms = (terms,) if isinstance(terms, str) else tuple(terms)
+        names = (cat4, status) + terms
+        if any(c.get(x) is None for x in names):
+            return None, "no value for %s" % ", ".join(x for x in names if c.get(x) is None)
+        kind = c[status]
+        kind = moved.get(kind, kind)
         if kind not in ported:
             return None, "its input version, %s, is not among the statuses ported" % status.split("_STATUS_KIND_")[-1].lower()
-        out.append({"cat4": c[cat4], "term": c[term], "kind": kind, "air": air,
+        out.append({"cat4": c[cat4], "term": c[terms[0]], "term2": c[terms[1]] if len(terms) > 1 else 0, "kind": kind,
+                    "air": air, "disguise": disguise,
                     "what": "%s's %s (%s)" % (src, status.split("_STATUS_KIND_")[-1].lower(), cat4.split("_CAT4_FLAG_")[-1].lower())})
     return out, None
 

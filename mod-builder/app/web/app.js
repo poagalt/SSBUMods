@@ -592,7 +592,7 @@ function fitsFor(slotId, host = S.cur.host) {
 // What a slot will do in the finished mod, in words: {kind: host|ok|new|no|wait, text, why}.
 function slotState(slotId, c = S.cur) {
   const src = (c.moves || {})[slotId];
-  if (!src || src === c.host) return isCommandSlot(slotId) ? { kind: "host", text: "none yet" } : { kind: "host", text: fname(c.host) + "'s own" };
+  if (!src || src === c.host) return isCommandSlot(slotId) ? { kind: "host", none: true, text: "none yet" } : { kind: "host", text: fname(c.host) + "'s own" };
   return moveVerdict(src, slotId, c);
 }
 // What fighter `src`'s move in a slot would do on this character.
@@ -640,7 +640,7 @@ function troubleOf(fid, slotId) {
   return { short: sys ? sys.name.replace(/^.*?'s /, "") : "partly", text: parts.join(" "), lost: Math.max(0, lost), boxes };
 }
 function stateChip(st) {
-  const label = { host: "own", ok: "✓", new: "✓ new", part: "◐ partly", no: "✕", wait: "…" }[st.kind];
+  const label = st.none ? "—" : { host: "own", ok: "✓", new: "✓ new", part: "◐ partly", no: "✕", wait: "…" }[st.kind];
   return h("span", { class: "state " + st.kind, title: st.why || st.text || "" }, label);
 }
 function tabMoves() {

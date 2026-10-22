@@ -198,8 +198,10 @@ SYSTEMS = {
     "demon": {"name": "Kazuya's command attacks and Rage",
               "what": "Kazuya has dozens of fighting-game command attacks (Electric Wind God Fist, Spinning Demon...) and Rage at high damage, "
                       "which powers his Rage Drive.",
-              "porting": "Command attacks live in his own statuses and input reading, which no other body has: they don't come over. No Rage.",
-              "fix": "Carry his command list and the statuses behind each, one by one."},
+              "porting": "Electric Wind God Fist, Wind God Fist and Dragon Uppercut have slots of their own now (Command attacks), with "
+                         "his inputs copied from his own checker, but they don't come over yet: the three share a status that can go "
+                         "to his crouch dash, and that to his command grab, which isn't supported. No Rage.",
+              "fix": "Send the crouch-dash exit to a plain status instead (it changes the move), or carry grabs over."},
     "cloud": {"name": "Cloud's Limit gauge", "what": "Cloud's gauge fills as he fights; full, his next special is a stronger Limit Break.",
               "porting": "No gauge on another body: specials play their normal versions only.", "fix": "Carry the gauge over."},
     "shulk": {"name": "Shulk's Monado Arts", "what": "Shulk's neutral special switches his stats between five Arts (speed, jump, shield, buster, smash).",
@@ -289,8 +291,12 @@ DECISIONS = [
      "copied branch for branch from the source's own (needs.COMMANDS), for the specials it ports. Not on a body with its own "
      "inputs (Terry, Ryu, Ken, Kazuya). Command Test (c24) is the console test.",
      ["Keep it off by default until Command Test passes.", "Turn it on by default now.", "Leave it out of the app."]),
-    ("Kazuya's command attacks (Electric Wind God Fist and dozens more)", "They have no move slot: each is an input sequence into its own status.",
-     ["Skip them.", "Add an 'extra inputs' kind of slot that carries a command and its statuses (large)."]),
+    ("Kazuya's command attacks (Electric Wind God Fist and dozens more)", "Built on 10-22: a Command attacks group with Electric "
+     "Wind God Fist, Wind God Fist and Dragon Uppercut, entered by his own checker's branches (623 strict, 623, 623 held). All "
+     "three are refused for now: their shared status can go to his crouch dash, which leads into his command grab. Nobody on the "
+     "modding Discord has tried his flags on another fighter; one console test would settle whether they fire.",
+     ["Leave them refused until grabs come over.", "Send the crouch-dash exit to Wait (the move loses its crouch-dash cancel).",
+      "Drop the command attacks group."]),
     ("Cloud's Limit, Shulk's Arts, Wario's Waft, R.O.B.'s fuel, Banjo's feathers",
      "Each is a gauge or count only its fighter keeps.",
      ["Normal versions only (today).", "Carry each one over, one at a time (say which matter most)."]),
