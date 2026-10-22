@@ -2127,21 +2127,22 @@ def generate(spec, db=None, progress=None):
                 shutil.copyfile(os.path.join(VANILLA, *path.split("/")), dst)
         rep.say("article %s: %d file(s) in %d costume folder(s)" % (cl["name"], len(cl["files"]), len(host_costume_dirs) + len(costumes)))
 
-    # THE DONOR PARAM FILES of the weapons cloned in setup mode, as copies under new paths that load
-    # with every fighter of the host kind (gen-config --cmn-extra; never the donor's own path).
+    # THE DONOR PARAM FILES of every weapon cloned with donor params, as copies under new paths that
+    # load with every fighter of the host kind (gen-config --cmn-extra; never the donor's own path).
     cmn_extra = []
     for cl in clones:
         dp = cl.get("donor_params")
-        if not dp or not dp.get("setup"):
+        if not dp:
             continue
         for src_path in dp["param_files"]:
             dst = donor_copy_path(host, name_id, dp["donor"], src_path)
             if dst in cmn_extra:
                 continue
             os.makedirs(os.path.join(mod, *dst.split("/")[:-1]), exist_ok=True)
-            shutil.copyfile(os.path.join(VANILLA, *src_path.split("/")), os.path.join(mod, *dst.split("/")))
+            shutil.copyfile(game_file(src_path), os.path.join(mod, *dst.split("/")))
             cmn_extra.append(dst)
-        rep.say("donor params for %s's %s: made at fighter setup from %s" % (dp["donor"], cl["art"], ", ".join(
+        rep.say("donor params for %s's %s: made %s from %s" % (dp["donor"], cl["art"],
+            "at fighter initialisation" if dp.get("setup") else "at its first spawn", ", ".join(
             donor_copy_path(host, name_id, dp["donor"], x) for x in dp["param_files"])))
 
     # config.json, from the files actually generated.
@@ -2246,6 +2247,17 @@ def generate(spec, db=None, progress=None):
 # The game's own files, pulled from the running game's data.arc (tools/arc-fetch.sh: arc-pull through
 # libarc_network, which reads rom:/data.arc, so they are vanilla whatever mods the card has).
 VANILLA = os.path.join(ROOT, "work", "builder", "vanilla")
+EXTRACTED = os.path.join(ROOT, "extracted")
+
+
+def game_file(path):
+    """A game file on disk: the copy pulled from the running game (VANILLA), else the extracted
+    archive, which is the same game: all 503 files the two share were identical (2026-10-22)."""
+    for root in (VANILLA, EXTRACTED):
+        q = os.path.join(root, *path.split("/"))
+        if os.path.isfile(q):
+            return q
+    return None
 ARC_PATHS = os.path.join(ROOT, "work", "acquire", "arc-paths.txt")
 _ARC_LIST = None
 
@@ -2278,8 +2290,8 @@ def vanilla_needed(spec, db=None):
             for a in (m or {}).get("articles") or []:
                 plan = article_plan(src, a, spec["host"])
                 if plan.get("ok_but_files"):
-                    need += [p for p in plan["files"] + (plan.get("donor_params") or {}).get("param_files", [])
-                             if not os.path.isfile(os.path.join(VANILLA, *p.split("/")))]
+                    need += [p for p in plan["files"] if not os.path.isfile(os.path.join(VANILLA, *p.split("/")))]
+                    need += [p for p in (plan.get("donor_params") or {}).get("param_files", []) if not game_file(p)]
     return sorted(set(need))
 
 
@@ -2394,7 +2406,11 @@ def article_plan(src, const, host=None):
                                    "expr": h40(expr) if expr in arc else 0,
                                    "guards": sorted(int(c.split()[1], 16) for c in callbacks),
                                    "setup": bool(v.get("dirty_slots")),
-                                   "param_files": ([vl] + ([expr] if expr in arc else [])) if v.get("dirty_slots") else []}
+                                   # THE COPIES, IN EITHER MODE: the donor's own file is never loaded mid-
+                                   # match for a fighter that isn't in it. Article Test's guard declined
+                                   # every bullet ("vl.prc not resident", 10-22); the copy loads with the
+                                   # body, so the object can be made from it.
+                                   "param_files": [vl] + ([expr] if expr in arc else [])}
         else:
             out["why"] = "%s's own code reads %s's param entry unguarded (%d function(s)%s): it would crash without %s in the match" % (
                 art, src, v["unguarded_fns"], ", in its class" if v.get("dirty_slots") else "", src)
@@ -2405,8 +2421,8 @@ def article_plan(src, const, host=None):
         out["why"] = "the archive has no files for %s" % art
         return out
     out["ok_but_files"] = True
-    missing = [x for x in out["files"] + (out.get("donor_params") or {}).get("param_files", [])
-               if not os.path.isfile(os.path.join(VANILLA, *x.split("/")))]
+    missing = [x for x in out["files"] if not os.path.isfile(os.path.join(VANILLA, *x.split("/")))] + [
+        x for x in (out.get("donor_params") or {}).get("param_files", []) if not game_file(x)]
     if missing:
         out["why"] = "%d of %s's %d files are not on disk: fetch them (Build tab, Smash running)" % (
             len(missing), art, len(out["files"]) + len((out.get("donor_params") or {}).get("param_files", [])))

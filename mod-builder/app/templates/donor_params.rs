@@ -183,9 +183,26 @@ fn log(line: String) {
     }
 }
 
-/// Fighter vtable +0x18 (main 0x60b6b0), as Rat of Doom's stats hook it: the fighter's setup, during
-/// which pooled weapons are given their kind. Before it runs, any fighter of the host kind gets the
-/// setup-mode donors' objects.
+/// fighter_initialize_object_data (main 0x6079d0), in the shape smashline hooks it. This is where a
+/// fighter's pooled weapons are given their class, and the class reads the donor's entry. Weapon
+/// Test's PK Fire pillar read Ness's (FighterParamAccessor2 + 0x2a0 = entry 10's object) here, as
+/// every Fox loaded into Training, which is before fighter setup (crash report 01792685848,
+/// 2026-10-22). So any fighter of the host kind gets the setup-mode donors' objects before the
+/// original runs.
+#[skyline::hook(offset = 0x6079d0)]
+unsafe fn fb_fighter_init(fighter: *mut u8, id: u32, kind: i32, entry_id: i32, hash: u64) {
+    if kind == HOST_KIND {
+        for i in 0..DONORS.len() {
+            if DONORS[i].setup && !ensure(i) {
+                log(format!("{}'s param object could not be made at fighter init (no file in memory)", DONORS[i].name));
+            }
+        }
+    }
+    call_original!(fighter, id, kind, entry_id, hash)
+}
+
+/// Fighter vtable +0x18 (main 0x60b6b0), as Rat of Doom's stats hook it: the fighter's setup. Kept
+/// as a second chance after fb_fighter_init: ensure() only adds what is missing.
 #[skyline::hook(offset = 0x60b6b0)]
 unsafe fn fb_fighter_setup(fighter: *mut u8, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64) -> u64 {
     if !fighter.is_null() && *(fighter.add(0xc) as *const i32) == HOST_KIND {
@@ -204,7 +221,7 @@ pub fn install() {
     }
     install_guards();
     if DONORS.iter().any(|d| d.setup) {
-        skyline::install_hook!(fb_fighter_setup);
+        skyline::install_hooks!(fb_fighter_init, fb_fighter_setup);
     }
     smashline::Agent::new(crate::articles::HOST)
         .set_costume(crate::COSTUMES.to_vec())
