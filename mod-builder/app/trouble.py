@@ -160,7 +160,7 @@ SYSTEMS = {
                "fix": "Pick one tier and port that branch (for example always diamond, or always wood), or carry the material system over."},
     "inkling": {"name": "Inkling's ink",
                 "what": "Inkling has an ink tank. Her specials and smash attacks spend ink, and her hits ink opponents, who then take extra damage.",
-                "porting": "Her moves play their out-of-ink versions (her smash attacks a little weaker); every hitbox of those comes over. Nothing is spent and nothing refills.",
+                "porting": "Moves that check her ink play their out-of-ink versions, except where the dump nests that version inside the ink check: her forward smash, down smash and rapid jab lose their hits for now (her up smash and forward throw come over). Nothing is spent and nothing refills.",
                 "fix": "Treat the tank as always full, or carry the tank (and its refill on shield) over."},
     "reflet": {"name": "Robin's tomes and Levin Sword",
                "what": "Robin's specials draw on tomes with limited uses, and the smash attacks and aerials use the Levin Sword until "
@@ -332,7 +332,10 @@ def lost_slots(moves, system_off=True):
     turns them on); else against every hitbox in the game's script."""
     out = {}
     for slot, rows in moves.items():
-        boxes = sum((r.get("boxes_off", r["boxes"]) if system_off else r["boxes"]) or 0 for r in rows)
+        # A system-off version with no hitboxes at all, where the script has some, is the dump's
+        # nesting, not a move: Inkling's forward smash prints its out-of-ink branch inside the ink
+        # check, so folding the check kills both. Counted against the whole script then.
+        boxes = sum((r.get("boxes_off") or r["boxes"] if system_off else r["boxes"]) or 0 for r in rows)
         kept = sum(r["kept"] or 0 for r in rows)
         gone = any(r["script"] is None for r in rows)
         if boxes - kept > 0 or gone:

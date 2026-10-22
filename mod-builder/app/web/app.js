@@ -615,7 +615,9 @@ function troubleOf(fid, slotId) {
   const t = (S.trouble || {})[fid];
   if (!t) return null;
   const rows = (t.moves || {})[slotId] || [];
-  const boxes = rows.reduce((a, r) => a + (r.boxes || 0), 0), kept = rows.reduce((a, r) => a + (r.kept || 0), 0);
+  // Against the move as its fighter plays it with the system off (trouble.lost_slots): an Arsene or
+  // ink version can't fire on another body, and isn't counted as lost.
+  const boxes = rows.reduce((a, r) => a + ((r.boxes_off || r.boxes) || 0), 0), kept = rows.reduce((a, r) => a + (r.kept || 0), 0);
   const gone = rows.some((r) => r.script === null);
   const lost = gone ? boxes || 1 : boxes - kept;
   const sys = t.system;
