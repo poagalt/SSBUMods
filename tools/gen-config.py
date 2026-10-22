@@ -68,6 +68,13 @@ ap.add_argument("--out", help="where to write config.json (default: ship/config.
 ap.add_argument("--cmn-extra", default="",
                 help="shipped files, comma-separated, to declare under fighter/<fighter>/cmn so they load with "
                      "every fighter of the kind (mod-builder/app's copies of a donor's vl.prc)")
+ap.add_argument("--costume-extra", default="",
+                help="shipped files, comma-separated, to declare under each of the row's own costume directories "
+                     "(fighter/<fighter>/cNN), which load whenever that costume is in the match: mod-builder/app's "
+                     "copies of a donor's vl.prc for a weapon that reads it when it spawns")
+ap.add_argument("--host-extra", default="",
+                help="the same, under the host's own eight costumes too: for a weapon every fighter of the kind "
+                     "carries, whose class reads the copy while the match loads")
 ap.add_argument("--costume-list", help="the row's costumes as a comma list (mod-builder/app's characters, "
                 "whose rows are data rather than consts in charaslot/mod.rs)")
 args = ap.parse_args()
@@ -425,6 +432,22 @@ for p in [x for x in args.cmn_extra.split(",") if x]:
     new_dir_files.setdefault("fighter/%s/cmn" % FIGHTER, [])
     if p not in new_dir_files["fighter/%s/cmn" % FIGHTER]:
         new_dir_files["fighter/%s/cmn" % FIGHTER].append(p)
+
+# ---- files a costume loads (--costume-extra, --host-extra) -----------------------------------------
+#
+# fighter/<fighter>/cmn is NOT loaded with a fighter in a match: Article Test's copy of Mii Gunner's
+# vl.prc was declared there, the game found its file id, and it was never resident, so no param
+# object could be made from it (2026-10-22). A costume's own directory is loaded with that costume,
+# as every model and motion file here proves. Real shipped files only, as for --cmn-extra.
+for p, dirs in ([(x, [rat] + others) for x in args.costume_extra.split(",") if x] +
+                [(x, host_costumes + [rat] + others) for x in args.host_extra.split(",") if x]):
+    if p not in shipped:
+        die("--costume-extra/--host-extra %s is not a shipped file" % p)
+    for c in dirs:
+        key = "fighter/%s/%s" % (FIGHTER, c)
+        new_dir_files.setdefault(key, [])
+        if p not in new_dir_files[key]:
+            new_dir_files[key].append(p)
 
 for v in share_to_added.values():
     v.sort()

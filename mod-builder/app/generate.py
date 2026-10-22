@@ -2127,20 +2127,24 @@ def generate(spec, db=None, progress=None):
                 shutil.copyfile(os.path.join(VANILLA, *path.split("/")), dst)
         rep.say("article %s: %d file(s) in %d costume folder(s)" % (cl["name"], len(cl["files"]), len(host_costume_dirs) + len(costumes)))
 
-    # THE DONOR PARAM FILES of every weapon cloned with donor params, as copies under new paths that
-    # load with every fighter of the host kind (gen-config --cmn-extra; never the donor's own path).
-    cmn_extra = []
+    # THE DONOR PARAM FILES of every weapon cloned with donor params, as copies under new paths (never
+    # the donor's own), declared under directories a match loads: this character's own costumes for
+    # a weapon that reads them when it spawns (gen-config --costume-extra), and the host's own eight
+    # too for one whose class reads them as every fighter of the kind loads (--host-extra). Not
+    # fighter/<host>/cmn: a match never loads it (Article Test's copy was found and never resident,
+    # 2026-10-22).
+    costume_extra, host_extra = [], []
     for cl in clones:
         dp = cl.get("donor_params")
         if not dp:
             continue
         for src_path in dp["param_files"]:
             dst = donor_copy_path(host, name_id, dp["donor"], src_path)
-            if dst in cmn_extra:
+            if dst in costume_extra or dst in host_extra:
                 continue
             os.makedirs(os.path.join(mod, *dst.split("/")[:-1]), exist_ok=True)
             shutil.copyfile(game_file(src_path), os.path.join(mod, *dst.split("/")))
-            cmn_extra.append(dst)
+            (host_extra if dp.get("setup") else costume_extra).append(dst)
         rep.say("donor params for %s's %s: made %s from %s" % (dp["donor"], cl["art"],
             "at fighter initialisation" if dp.get("setup") else "at its first spawn", ", ".join(
             donor_copy_path(host, name_id, dp["donor"], x) for x in dp["param_files"])))
@@ -2155,7 +2159,8 @@ def generate(spec, db=None, progress=None):
         fh.write("".join(p + "\n" for p in sorted(files)))
     r = subprocess.run([sys.executable, "-I", GEN_CONFIG, "--fighter", host, "--costume-list", ",".join(map(str, costumes)),
                         "--name", name_id, "--listing", listing, "--out", os.path.join(mod, "config.json")] +
-                       (["--cmn-extra", ",".join(cmn_extra)] if cmn_extra else []),
+                       (["--costume-extra", ",".join(costume_extra)] if costume_extra else []) +
+                       (["--host-extra", ",".join(host_extra)] if host_extra else []),
                        capture_output=True, text=True)
     if r.returncode != 0:
         return {"ok": False, "errors": ["gen-config failed: %s" % (r.stderr or r.stdout).strip()], "warnings": warnings}
