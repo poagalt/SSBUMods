@@ -473,25 +473,25 @@ unsafe fn restore(fighter: &mut L2CFighterCommon, (saved, shown): ([i32; 2], [i3
 }
 
 #[skyline::hook(replace = StatusModule::status_kind)]
-unsafe fn status_kind(boma: *mut BattleObjectModuleAccessor) -> i32 {
+unsafe fn fb_status_kind(boma: *mut BattleObjectModuleAccessor) -> i32 {
     let k = original!()(boma);
     match context(boma) { Some(src) => to_source(src, k), None => k }
 }
 
 #[skyline::hook(replace = StatusModule::prev_status_kind)]
-unsafe fn prev_status_kind(boma: *mut BattleObjectModuleAccessor, n: u32) -> i32 {
+unsafe fn fb_prev_status_kind(boma: *mut BattleObjectModuleAccessor, n: u32) -> i32 {
     let k = original!()(boma, n);
     match context(boma) { Some(src) => to_source(src, k), None => k }
 }
 
 #[skyline::hook(replace = StatusModule::status_kind_next)]
-unsafe fn status_kind_next(boma: *mut BattleObjectModuleAccessor) -> i32 {
+unsafe fn fb_status_kind_next(boma: *mut BattleObjectModuleAccessor) -> i32 {
     let k = original!()(boma);
     match context(boma) { Some(src) => to_source(src, k), None => k }
 }
 
 #[skyline::hook(replace = StatusModule::status_kind_interrupt)]
-unsafe fn status_kind_interrupt(boma: *mut BattleObjectModuleAccessor) -> u64 {
+unsafe fn fb_status_kind_interrupt(boma: *mut BattleObjectModuleAccessor) -> u64 {
     let k = original!()(boma);
     match context(boma) { Some(src) => to_source(src, k as i32) as u64, None => k }
 }
@@ -515,25 +515,25 @@ unsafe fn request_here(boma: *mut BattleObjectModuleAccessor, kind: i32, via: &s
 }
 
 #[skyline::hook(replace = StatusModule::change_status_request_from_script)]
-unsafe fn change_status_request_from_script(boma: *mut BattleObjectModuleAccessor, kind: i32, arg: bool) -> u64 {
+unsafe fn fb_change_status_request_from_script(boma: *mut BattleObjectModuleAccessor, kind: i32, arg: bool) -> u64 {
     let k = request_here(boma, kind, "change_status_request_from_script");
     original!()(boma, k, arg)
 }
 
 #[skyline::hook(replace = StatusModule::change_status_request)]
-unsafe fn change_status_request(boma: *mut BattleObjectModuleAccessor, kind: i32, arg: bool) -> u64 {
+unsafe fn fb_change_status_request(boma: *mut BattleObjectModuleAccessor, kind: i32, arg: bool) -> u64 {
     let k = request_here(boma, kind, "change_status_request");
     original!()(boma, k, arg)
 }
 
 #[skyline::hook(replace = StatusModule::change_status_force)]
-unsafe fn change_status_force(boma: *mut BattleObjectModuleAccessor, kind: i32, arg: bool) -> u64 {
+unsafe fn fb_change_status_force(boma: *mut BattleObjectModuleAccessor, kind: i32, arg: bool) -> u64 {
     let k = request_here(boma, kind, "change_status_force");
     original!()(boma, k, arg)
 }
 
 #[skyline::hook(replace = StatusModule::set_status_kind_interrupt)]
-unsafe fn set_status_kind_interrupt(boma: *mut BattleObjectModuleAccessor, kind: i32) {
+unsafe fn fb_set_status_kind_interrupt(boma: *mut BattleObjectModuleAccessor, kind: i32) {
     let k = request_here(boma, kind, "set_status_kind_interrupt");
     original!()(boma, k)
 }
@@ -571,7 +571,7 @@ fn param(object: u64, key: u64) -> Option<f64> {
 }
 
 #[skyline::hook(replace = WorkModule::get_param_int)]
-unsafe fn get_param_int(boma: *mut BattleObjectModuleAccessor, object: u64, key: u64) -> i32 {
+unsafe fn fb_get_param_int(boma: *mut BattleObjectModuleAccessor, object: u64, key: u64) -> i32 {
     if let Some(v) = param(object, key) {
         if ours(boma) {
             return v as i32;
@@ -581,7 +581,7 @@ unsafe fn get_param_int(boma: *mut BattleObjectModuleAccessor, object: u64, key:
 }
 
 #[skyline::hook(replace = WorkModule::get_param_float)]
-unsafe fn get_param_float(boma: *mut BattleObjectModuleAccessor, object: u64, key: u64) -> f32 {
+unsafe fn fb_get_param_float(boma: *mut BattleObjectModuleAccessor, object: u64, key: u64) -> f32 {
     if let Some(v) = param(object, key) {
         if ours(boma) {
             return v as f32;
@@ -679,7 +679,7 @@ macro_rules! int_op {
 }
 
 #[skyline::hook(replace = WorkModule::get_int)]
-unsafe fn get_int(boma: *mut BattleObjectModuleAccessor, id: i32) -> i32 {
+unsafe fn fb_get_int(boma: *mut BattleObjectModuleAccessor, id: i32) -> i32 {
     if let Some((e, i)) = side(boma, SHIM_INT, id) {
         return SIDE_INT[e][i] as i32;
     }
@@ -687,7 +687,7 @@ unsafe fn get_int(boma: *mut BattleObjectModuleAccessor, id: i32) -> i32 {
 }
 
 #[skyline::hook(replace = WorkModule::get_int64)]
-unsafe fn get_int64(boma: *mut BattleObjectModuleAccessor, id: i32) -> u64 {
+unsafe fn fb_get_int64(boma: *mut BattleObjectModuleAccessor, id: i32) -> u64 {
     if let Some((e, i)) = side(boma, SHIM_INT, id) {
         return SIDE_INT[e][i] as u64;
     }
@@ -695,7 +695,7 @@ unsafe fn get_int64(boma: *mut BattleObjectModuleAccessor, id: i32) -> u64 {
 }
 
 #[skyline::hook(replace = WorkModule::count_down_int)]
-unsafe fn count_down_int(boma: *mut BattleObjectModuleAccessor, floor: i32, id: i32) -> bool {
+unsafe fn fb_count_down_int(boma: *mut BattleObjectModuleAccessor, floor: i32, id: i32) -> bool {
     if let Some((e, i)) = side(boma, SHIM_INT, id) {
         let s = &mut SIDE_INT[e][i];
         if *s > floor as i64 {
@@ -706,14 +706,14 @@ unsafe fn count_down_int(boma: *mut BattleObjectModuleAccessor, floor: i32, id: 
     original!()(boma, floor, id)
 }
 
-int_op!(set_int, WorkModule::set_int, (v: i32), |s| *s = v as i64);
-int_op!(set_int64, WorkModule::set_int64, (v: u64), |s| *s = v as i64);
-int_op!(add_int, WorkModule::add_int, (v: i32), |s| *s += v as i64);
-int_op!(sub_int, WorkModule::sub_int, (v: i32), |s| *s -= v as i64);
-int_op!(mul_int, WorkModule::mul_int, (v: i32), |s| *s *= v as i64);
-int_op!(div_int, WorkModule::div_int, (v: i32), |s| if v != 0 { *s /= v as i64 });
-int_op!(inc_int, WorkModule::inc_int, (), |s| *s += 1);
-int_op!(dec_int, WorkModule::dec_int, (), |s| *s -= 1);
+int_op!(fb_set_int, WorkModule::set_int, (v: i32), |s| *s = v as i64);
+int_op!(fb_set_int64, WorkModule::set_int64, (v: u64), |s| *s = v as i64);
+int_op!(fb_add_int, WorkModule::add_int, (v: i32), |s| *s += v as i64);
+int_op!(fb_sub_int, WorkModule::sub_int, (v: i32), |s| *s -= v as i64);
+int_op!(fb_mul_int, WorkModule::mul_int, (v: i32), |s| *s *= v as i64);
+int_op!(fb_div_int, WorkModule::div_int, (v: i32), |s| if v != 0 { *s /= v as i64 });
+int_op!(fb_inc_int, WorkModule::inc_int, (), |s| *s += 1);
+int_op!(fb_dec_int, WorkModule::dec_int, (), |s| *s -= 1);
 
 macro_rules! float_op {
     ($name:ident, $f:path, ($($arg:ident: $ty:ty),*), |$slot:ident| $body:expr) => {
@@ -730,21 +730,21 @@ macro_rules! float_op {
 }
 
 #[skyline::hook(replace = WorkModule::get_float)]
-unsafe fn get_float(boma: *mut BattleObjectModuleAccessor, id: i32) -> f32 {
+unsafe fn fb_get_float(boma: *mut BattleObjectModuleAccessor, id: i32) -> f32 {
     if let Some((e, i)) = side(boma, SHIM_FLOAT, id) {
         return SIDE_FLOAT[e][i];
     }
     original!()(boma, id)
 }
 
-float_op!(set_float, WorkModule::set_float, (v: f32), |s| *s = v);
-float_op!(add_float, WorkModule::add_float, (v: f32), |s| *s += v);
-float_op!(sub_float, WorkModule::sub_float, (v: f32), |s| *s -= v);
-float_op!(mul_float, WorkModule::mul_float, (v: f32), |s| *s *= v);
-float_op!(div_float, WorkModule::div_float, (v: f32), |s| if v != 0.0 { *s /= v });
+float_op!(fb_set_float, WorkModule::set_float, (v: f32), |s| *s = v);
+float_op!(fb_add_float, WorkModule::add_float, (v: f32), |s| *s += v);
+float_op!(fb_sub_float, WorkModule::sub_float, (v: f32), |s| *s -= v);
+float_op!(fb_mul_float, WorkModule::mul_float, (v: f32), |s| *s *= v);
+float_op!(fb_div_float, WorkModule::div_float, (v: f32), |s| if v != 0.0 { *s /= v });
 
 #[skyline::hook(replace = WorkModule::is_flag)]
-unsafe fn is_flag(boma: *mut BattleObjectModuleAccessor, id: i32) -> bool {
+unsafe fn fb_is_flag(boma: *mut BattleObjectModuleAccessor, id: i32) -> bool {
     if let Some((e, i)) = side(boma, SHIM_FLAG, id) {
         return SIDE_FLAG[e][i];
     }
@@ -765,28 +765,28 @@ macro_rules! flag_op {
     };
 }
 
-flag_op!(on_flag, WorkModule::on_flag, (), |s| *s = true);
-flag_op!(off_flag, WorkModule::off_flag, (), |s| *s = false);
-flag_op!(turn_off_flag, WorkModule::turn_off_flag, (), |s| *s = false);
-flag_op!(set_flag, WorkModule::set_flag, (v: bool), |s| *s = v);
+flag_op!(fb_on_flag, WorkModule::on_flag, (), |s| *s = true);
+flag_op!(fb_off_flag, WorkModule::off_flag, (), |s| *s = false);
+flag_op!(fb_turn_off_flag, WorkModule::turn_off_flag, (), |s| *s = false);
+flag_op!(fb_set_flag, WorkModule::set_flag, (v: bool), |s| *s = v);
 
 pub fn install() {
     if !REMAP.is_empty() {
-        skyline::install_hooks!(status_kind, prev_status_kind, status_kind_next, status_kind_interrupt,
-                                change_status_request_from_script, change_status_request, change_status_force,
-                                set_status_kind_interrupt);
+        skyline::install_hooks!(fb_status_kind, fb_prev_status_kind, fb_status_kind_next, fb_status_kind_interrupt,
+                                fb_change_status_request_from_script, fb_change_status_request, fb_change_status_force,
+                                fb_set_status_kind_interrupt);
     }
     if !PARAMS.is_empty() {
-        skyline::install_hooks!(get_param_int, get_param_float);
+        skyline::install_hooks!(fb_get_param_int, fb_get_param_float);
     }
     articles_guard::install();
     if !SHIM_INT.is_empty() {
-        skyline::install_hooks!(get_int, get_int64, count_down_int, set_int, set_int64, add_int, sub_int, mul_int, div_int, inc_int, dec_int);
+        skyline::install_hooks!(fb_get_int, fb_get_int64, fb_count_down_int, fb_set_int, fb_set_int64, fb_add_int, fb_sub_int, fb_mul_int, fb_div_int, fb_inc_int, fb_dec_int);
     }
     if !SHIM_FLOAT.is_empty() {
-        skyline::install_hooks!(get_float, set_float, add_float, sub_float, mul_float, div_float);
+        skyline::install_hooks!(fb_get_float, fb_set_float, fb_add_float, fb_sub_float, fb_mul_float, fb_div_float);
     }
     if !SHIM_FLAG.is_empty() {
-        skyline::install_hooks!(is_flag, on_flag, off_flag, turn_off_flag, set_flag);
+        skyline::install_hooks!(fb_is_flag, fb_on_flag, fb_off_flag, fb_turn_off_flag, fb_set_flag);
     }
 }

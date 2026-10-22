@@ -187,7 +187,7 @@ fn log(line: String) {
 /// which pooled weapons are given their kind. Before it runs, any fighter of the host kind gets the
 /// setup-mode donors' objects.
 #[skyline::hook(offset = 0x60b6b0)]
-unsafe fn fighter_setup(fighter: *mut u8, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64) -> u64 {
+unsafe fn fb_fighter_setup(fighter: *mut u8, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64) -> u64 {
     if !fighter.is_null() && *(fighter.add(0xc) as *const i32) == HOST_KIND {
         for i in 0..DONORS.len() {
             if DONORS[i].setup && !ensure(i) {
@@ -204,7 +204,7 @@ pub fn install() {
     }
     install_guards();
     if DONORS.iter().any(|d| d.setup) {
-        skyline::install_hook!(fighter_setup);
+        skyline::install_hook!(fb_fighter_setup);
     }
     smashline::Agent::new(crate::articles::HOST)
         .set_costume(crate::COSTUMES.to_vec())

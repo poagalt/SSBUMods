@@ -188,9 +188,15 @@ unsafe fn note(slot: usize, line: String) {
 // THE HOOKS PASS EIGHT INTEGER REGISTERS THROUGH because only the arguments CSK reads are known.
 // Passing x0-x7 unchanged is exact on AArch64 whatever the real count is, and none of these five
 // reads x8 or a SIMD register before writing it (read off their 13.0.5 prologues).
+//
+// THE `rat_` NAMES ARE NOT STYLE. `#[skyline::hook]` exports each hook under its own name, and a
+// plugin that is not linked -Bsymbolic takes its hooks' addresses through that name, from whichever
+// module loaded first. These five were named after CSK's, so with CSK on the card (2026-10-21) its
+// hooks became these -- never installed on the CSK route, original unset -- and the CSS panicked at
+// `call_original!` the moment Training opened. tools/check-plugin-binding.py --clash finds the next one.
 
 #[skyline::hook(offset = RECORD_PLAYER_CHARA)]
-unsafe fn record_player_chara(object: *const u8, index: u32, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64) -> u64 {
+unsafe fn rat_record_player_chara(object: *const u8, index: u32, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64) -> u64 {
     if (index as usize) < 8 && !object.is_null() {
         PLAYER_CHARA[index as usize] = *(object.add(0x88) as *const u64) & HASH_MASK;
     }
@@ -198,7 +204,7 @@ unsafe fn record_player_chara(object: *const u8, index: u32, a2: u64, a3: u64, a
 }
 
 #[skyline::hook(offset = PRE_PROCESS_PLAYER_INFO)]
-unsafe fn pre_process_player_info(info: *mut u8, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64) -> u64 {
+unsafe fn rat_pre_process_player_info(info: *mut u8, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64) -> u64 {
     let index = *info.add(0xa7) as usize;
     if let Some(row) = if index < 8 { row_of(PLAYER_CHARA[index]) } else { None } {
         let at = info.add(0x19);
@@ -215,7 +221,7 @@ unsafe fn pre_process_player_info(info: *mut u8, a1: u64, a2: u64, a3: u64, a4: 
 /// own colour, (ui_chara_ratofdoom, 0), so the HUD draws Rat of Doom and not a Pikachu portrait
 /// that has no 120th file. The tag byte above the 40-bit hash is the game's and is kept.
 #[skyline::hook(offset = SET_CHARA_COLOR_UI)]
-unsafe fn set_chara_color_ui(ui_chara: u64, colour: i32, mode: i32, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64) -> u64 {
+unsafe fn rat_set_chara_color_ui(ui_chara: u64, colour: i32, mode: i32, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64) -> u64 {
     let mut ui_chara = ui_chara;
     let mut colour = colour;
     if let Some(row) = if colour >= 0 { row_of(ui_chara) } else { None } {
@@ -234,13 +240,13 @@ unsafe fn set_chara_color_ui(ui_chara: u64, colour: i32, mode: i32, a3: u64, a4:
 }
 
 #[skyline::hook(offset = CHARA_NXX_INDEX)]
-unsafe fn chara_nxx_index(db: *mut u8, ui_chara: u64, colour: u32, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64) -> u64 {
+unsafe fn rat_chara_nxx_index(db: *mut u8, ui_chara: u64, colour: u32, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64) -> u64 {
     let colour = row_of(ui_chara).map_or(colour, |row| ui_colour(row, colour));
     call_original!(db, ui_chara, colour, a3, a4, a5, a6, a7)
 }
 
 #[skyline::hook(offset = CHARA_CXX_INDEX)]
-unsafe fn chara_cxx_index(db: *mut u8, ui_chara: u64, colour: u32, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64) -> u64 {
+unsafe fn rat_chara_cxx_index(db: *mut u8, ui_chara: u64, colour: u32, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64) -> u64 {
     let colour = row_of(ui_chara).map_or(colour, |row| ui_colour(row, colour));
     call_original!(db, ui_chara, colour, a3, a4, a5, a6, a7)
 }
@@ -477,7 +483,7 @@ pub fn install() {
                 Err(_) => crate::telemetry::sink::diag(format!("[rat] CHARASLOT native: PATCH FAILED {}", p.what)),
             }
         }
-        skyline::install_hooks!(record_player_chara, pre_process_player_info, set_chara_color_ui, chara_nxx_index, chara_cxx_index);
+        skyline::install_hooks!(rat_record_player_chara, rat_pre_process_player_info, rat_set_chara_color_ui, rat_chara_nxx_index, rat_chara_cxx_index);
         arcrop_register_callback(UI_CHARA_DB, UI_CHARA_DB_MAX, chara_db_callback);
         arcrop_register_callback(UI_LAYOUT_DB, UI_LAYOUT_DB_MAX, layout_db_callback);
         // The labels above name the calls; the sound label table is what makes them playable.

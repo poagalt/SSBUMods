@@ -296,3 +296,10 @@ if [ -n "$newest" ]; then
     exit 1
 fi
 echo "  ok  $(stat -c%s "$NRO") byte .nro, newer than every source file"
+# The plugin must reach its own hooks itself (build.rs, -Bsymbolic): through an exported name, the
+# first loaded plugin defining that name wins, which is how CSK came to run charaslot/native.rs's
+# never-installed hook and panic as the CSS opened (2026-10-21).
+if ! python -I "$ROOT/tools/check-plugin-binding.py" "$NRO" | sed 's/^/  /'; then
+    echo "  BINDING FAILED -- the plugin reaches its own functions by name; is build.rs's -Bsymbolic in?" >&2
+    exit 1
+fi
