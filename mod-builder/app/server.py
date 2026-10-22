@@ -151,6 +151,10 @@ def plain_problem(p, src):
         if "not been audited" in why:
             return "Its %s hasn't been checked yet" % art
         return "Its %s can't be carried over yet" % art
+    if p.startswith("unmapped"):
+        # work/rea/<fighter>-statusmap.txt has no address for its statuses: Sora's code file was never
+        # extracted, and Olimar's map stops before his own statuses.
+        return "%s's code hasn't been indexed yet, so the builder can't check this move" % src
     if p.startswith("grab") and "leads into a grab" in p:
         return "It can lead into one of %s's grabs, which aren't supported yet" % src
     if p.startswith("grab"):

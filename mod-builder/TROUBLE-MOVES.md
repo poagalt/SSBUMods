@@ -226,8 +226,8 @@ Fighters with no fighter-wide system, whose moves still branch on their own stat
 From the move browser's verdicts for Fox's body.
 
 - **It grabs the opponent, which isn't supported yet** (30): Bowser's side special, Byleth's up special, Captain Falcon's up special, Chrom's up special, Cloud's down special, Dark Samus's up special, Ganondorf's side special, Ganondorf's up special, Ike's up special, Incineroar's side special, Isabelle's side special, Joker's up special, Kazuya's down special, King K. Rool's neutral special, Lucario's side special, Lucario's up special, Mewtwo's side special, Mii Brawler's down special, Mii Brawler's side special, Min Min's neutral special, Min Min's up special, Pichu's up special, Pikachu's up special, Ridley's down special, Ridley's side special, Robin's down special, Roy's up special, Samus's up special, Steve's side special, Wario's side special.
-- **It changes into another form or fighter, which isn't supported** (9): Charizard's down special, Ice Climbers (Popo)'s up special, Ivysaur's down special, Ken's up special, Kirby's neutral special, Mythra's down special, Pyra's down special, Sora's neutral special, Squirtle's down special.
-- **Not supported yet** (6): Olimar's down special, Olimar's side special, Olimar's up special, Sora's down special, Sora's side special, Sora's up special.
+- **It changes into another form or fighter, which isn't supported** (7): Charizard's down special, Ice Climbers (Popo)'s up special, Ivysaur's down special, Ken's up special, Mythra's down special, Pyra's down special, Squirtle's down special.
+- **Sora's code hasn't been indexed yet, so the builder can't check this move** (4): Sora's down special, Sora's neutral special, Sora's side special, Sora's up special.
 - **Uses an item (holywater), which can't be carried over yet** (4): Richter's down special, Richter's up special, Simon's down special, Simon's up special.
 - **It shares a setting with Bayonetta's other moves, which can't be carried over yet** (3): Bayonetta's down special, Bayonetta's neutral special, Bayonetta's side special.
 - **Its esword is from a fighter whose projectiles modders report crash when carried over** (3): Pyra's neutral special, Pyra's side special, Pyra's up special.
@@ -235,6 +235,7 @@ From the move browser's verdicts for Fox's body.
 - **It relies on something only Steve has (a meter, a form, or a gimmick)** (3): Steve's down special, Steve's neutral special, Steve's up special.
 - **It relies on something only Robin has (a meter, a form, or a gimmick)** (3): Robin's neutral special, Robin's side special, Robin's up special.
 - **Needs its boomerang's files from your copy of the game first: Fetch article files, with Smash running** (3): Link's side special, Toon Link's side special, Young Link's side special.
+- **Olimar's code hasn't been indexed yet, so the builder can't check this move** (3): Olimar's down special, Olimar's side special, Olimar's up special.
 - **Uses an item (linkbomb), which can't be carried over yet** (3): Link's down special, Toon Link's down special, Young Link's down special.
 - **Its fire is from a fighter whose projectiles modders report crash when carried over** (2): Joker's side special, Sephiroth's neutral special.
 - **It relies on something only Pac-Man has (a meter, a form, or a gimmick)** (2): Pac-Man's down special, Pac-Man's neutral special.
@@ -249,6 +250,7 @@ From the move browser's verdicts for Fox's body.
 - **Its blaster is from a fighter whose projectiles modders report crash when carried over** (1): Kazuya's neutral special.
 - **Uses an item (item peanuts), which can't be carried over yet** (1): Diddy Kong's neutral special.
 - **Its wave is from a fighter whose projectiles modders report crash when carried over** (1): Terry's neutral special.
+- **Kirby's code hasn't been indexed yet, so the builder can't check this move** (1): Kirby's neutral special.
 - **It reads a value only Bowser's own code keeps (a meter's limit, a size, a position), which would be 0 on this body** (1): Bowser's neutral special.
 - **It reads a value only Link's own code keeps (a meter's limit, a size, a position), which would be 0 on this body** (1): Link's neutral special.
 - **It reads a value only Little Mac's own code keeps (a meter's limit, a size, a position), which would be 0 on this body** (1): Little Mac's neutral special.
