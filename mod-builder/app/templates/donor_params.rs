@@ -99,26 +99,36 @@ pub unsafe fn object(i: usize) -> usize {
 }
 
 /// Make donor `i`'s entry if it is missing. True when it exists afterwards.
+/// TAKE THE FILES' REFERENCES (main 0x353da30 for each), which also queues their loads. While the
+/// match loads, the loader serves that queue; once the match runs, it does not: references taken at
+/// match start (on_start) left the files queued and the parse failing all match (Article Test, three
+/// rounds on 10-22). So fb_fighter_init takes them as every fighter of the host kind initialises,
+/// during the loading screen; ensure() takes them only if that did not run.
+unsafe fn take_references(i: usize) {
+    let d = &DONORS[i];
+    let lookup: unsafe extern "C" fn(*mut u32, u64) = std::mem::transmute(text() + LOOKUP);
+    lookup(&mut FILE_IDS[i], d.vl);
+    if d.expr != 0 {
+        lookup(&mut EXPR_IDS[i], d.expr);
+    }
+    if d.copy_vl != 0 {
+        lookup(&mut COPY_IDS[i], d.copy_vl);
+    }
+    if d.copy_expr != 0 {
+        lookup(&mut COPY_EXPR_IDS[i], d.copy_expr);
+    }
+    log(format!("{}'s vl.prc: file {:#x}, expression_vl.prc: file {:#x}; this character's copies: {:#x}, {:#x}",
+                d.name, FILE_IDS[i], EXPR_IDS[i], COPY_IDS[i], COPY_EXPR_IDS[i]));
+}
+
 pub unsafe fn ensure(i: usize) -> bool {
     let d = &DONORS[i];
     let inst = accessor();
     if inst == 0 || d.kind < 0 {
         return false;
     }
-    if FILE_IDS[i] == NO_FILE {
-        let lookup: unsafe extern "C" fn(*mut u32, u64) = std::mem::transmute(text() + LOOKUP);
-        lookup(&mut FILE_IDS[i], d.vl);
-        if d.expr != 0 {
-            lookup(&mut EXPR_IDS[i], d.expr);
-        }
-        if d.copy_vl != 0 {
-            lookup(&mut COPY_IDS[i], d.copy_vl);
-        }
-        if d.copy_expr != 0 {
-            lookup(&mut COPY_EXPR_IDS[i], d.copy_expr);
-        }
-        log(format!("{}'s vl.prc: file {:#x}, expression_vl.prc: file {:#x}; this character's copies: {:#x}, {:#x}",
-                    d.name, FILE_IDS[i], EXPR_IDS[i], COPY_IDS[i], COPY_EXPR_IDS[i]));
+    if FILE_IDS[i] == NO_FILE && COPY_IDS[i] == NO_FILE {
+        take_references(i);
         if FILE_IDS[i] == NO_FILE && COPY_IDS[i] == NO_FILE {
             return false;
         }
@@ -172,6 +182,33 @@ pub unsafe fn ready(i: usize) -> bool {
     false
 }
 
+/// The resource service (main 0x5332f20): per file id at +0x8, a u32 loaded index and a flag at +4
+/// (count at +0x18); per loaded index at +0x10, 0x18 bytes: the data at +0, in use at +0xc, the
+/// state at +0xd (count at +0x1c). The parse (main 0x3720c30) needs in use, state 3 and data.
+const RESOURCE_SERVICE: usize = 0x5332f20;
+
+unsafe fn residency(id: u32) -> String {
+    if id == NO_FILE {
+        return "no id".into();
+    }
+    let res = *((text() + RESOURCE_SERVICE) as *const usize);
+    if res == 0 {
+        return "no resource service".into();
+    }
+    if id >= *((res + 0x18) as *const u32) {
+        return format!("id {:#x} past the table", id);
+    }
+    let e = *((res + 0x8) as *const usize) + id as usize * 8;
+    let index = *(e as *const u32);
+    let flag = *((e + 4) as *const u8);
+    if flag == 0 || index == NO_FILE || index >= *((res + 0x1c) as *const u32) {
+        return format!("id {:#x}: flag {}, loaded index {:#x} (none)", id, flag, index);
+    }
+    let l = *((res + 0x10) as *const usize) + index as usize * 0x18;
+    format!("id {:#x}: loaded index {:#x}, in use {}, state {}, data {:#x}", id, index,
+            *((l + 0xc) as *const u8), *((l + 0xd) as *const u8), *(l as *const usize))
+}
+
 /// THE PROBE (2026-10-22): the object could not be made through three fixes, each from a guess
 /// about residency. This prints the real state at the first decline: which files ARCropolis says
 /// are loaded (arcrop_is_file_loaded), including a file this character's own costume loads, as the
@@ -191,6 +228,7 @@ unsafe fn probe(i: usize) {
          file ids: its {:#x}, the copy {:#x}; creator answered: its {}, the copy {}; refcount {}, object {:#x}",
         q(d.vl), q(d.expr), q(d.copy_vl), q(d.copy_expr), q(PROBE_FILE), FILE_IDS[i], COPY_IDS[i],
         CREATED[i][0], CREATED[i][1], refcount(i), object(i)));
+    log(format!("probe: resource service: its vl.prc {}; the copy {}", residency(FILE_IDS[i]), residency(COPY_IDS[i])));
 }
 
 unsafe fn refcount(i: usize) -> i32 {
@@ -227,6 +265,7 @@ fn log(line: String) {
 unsafe fn fb_fighter_init(fighter: *mut u8, id: u32, kind: i32, entry_id: i32, hash: u64) {
     if kind == HOST_KIND {
         for i in 0..DONORS.len() {
+            take_references(i);
             if DONORS[i].setup && !ensure(i) {
                 log(format!("{}'s param object could not be made at fighter init (no file in memory)", DONORS[i].name));
             }
@@ -254,8 +293,11 @@ pub fn install() {
         return;
     }
     install_guards();
+    // Every donor's references are taken at fighter initialisation (take_references); setup-mode
+    // donors' objects are made there too.
+    skyline::install_hook!(fb_fighter_init);
     if DONORS.iter().any(|d| d.setup) {
-        skyline::install_hooks!(fb_fighter_init, fb_fighter_setup);
+        skyline::install_hook!(fb_fighter_setup);
     }
     smashline::Agent::new(crate::articles::HOST)
         .set_costume(crate::COSTUMES.to_vec())
