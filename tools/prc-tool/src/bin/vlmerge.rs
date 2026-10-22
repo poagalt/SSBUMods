@@ -15,7 +15,12 @@
 //
 // --replace makes the difference explicit rather than guessing from whether the key is there.
 //
-// usage: vlmerge [--replace] <host vl.prc> <donor vl.prc> <object name> <out vl.prc>
+// --as <name> writes the donor's object into the host under ANOTHER name. smashline 1.6 looks a
+// clone's params up as `param_<clone name>`, not the donor's `param_<article>`: mod-builder's Article
+// Test clones Mii Gunner's param_attackairf_bullet as param_articletest_attackairf_bullet, and
+// without it the bullet's life read 0 and it expired on its first frame (2026-10-22).
+//
+// usage: vlmerge [--replace] [--as <host name>] <host vl.prc> <donor vl.prc> <object name> <out vl.prc>
 use prc::{ParamKind, ParamStruct};
 use prc::hash40::hash40;
 
@@ -23,6 +28,11 @@ fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let replace = args.iter().any(|a| a == "--replace");
     args.retain(|a| a != "--replace");
+    let rename = args.iter().position(|a| a == "--as").map(|i| {
+        let n = args.get(i + 1).cloned().expect("--as needs a name");
+        args.drain(i..i + 2);
+        n
+    });
     let mut a = args.into_iter();
     let host_p = a.next().expect("host vl.prc");
     let donor_p = a.next().expect("donor vl.prc");
@@ -32,10 +42,12 @@ fn main() {
     let mut host: ParamStruct = prc::open(&host_p).expect("parse host");
     let donor: ParamStruct = prc::open(&donor_p).expect("parse donor");
     let key = hash40(&name);
+    let host_name = rename.clone().unwrap_or_else(|| name.clone());
+    let host_key = hash40(&host_name);
 
-    let existing = host.0.iter().position(|(h, _)| *h == key);
+    let existing = host.0.iter().position(|(h, _)| *h == host_key);
     if existing.is_some() && !replace {
-        println!("host already has {name}; nothing to do (pass --replace to overwrite)");
+        println!("host already has {host_name}; nothing to do (pass --replace to overwrite)");
         return;
     }
     let Some((_, val)) = donor.0.iter().find(|(h, _)| *h == key) else {
@@ -54,14 +66,14 @@ fn main() {
         // top-level entries is not documented as significant, and not disturbing it is free.
         Some(i) => {
             println!(
-                "replacing {name} ({:#014x}) {} -> {}",
-                key.0, describe(&host.0[i].1), describe(val)
+                "replacing {host_name} ({:#014x}) {} -> {}",
+                host_key.0, describe(&host.0[i].1), describe(val)
             );
             host.0[i].1 = val.clone();
         }
         None => {
-            println!("copying {name} ({:#014x}) {}", key.0, describe(val));
-            host.0.push((key, val.clone()));
+            println!("copying {name} as {host_name} ({:#014x}) {}", host_key.0, describe(val));
+            host.0.push((host_key, val.clone()));
         }
     }
     println!("host now has {} top-level entries", host.0.len());

@@ -54,6 +54,7 @@ RAT_PLUGIN = os.path.join(ROOT, "pikachu-moveset", "plugin")
 GEN_CONFIG = os.path.join(ROOT, "tools", "gen-config.py")
 SSBU_PY = os.path.join(ROOT, "tools", "ssbu.py")
 BINDING_CHECK = os.path.join(ROOT, "tools", "check-plugin-binding.py")
+VLMERGE = os.path.join(ROOT, "tools", "prc-tool", "target", "release", "vlmerge.exe")
 
 # Rows that already exist on the card, which a new character must not collide with.
 FIXED_ROWS = [
@@ -2185,6 +2186,38 @@ def generate(spec, db=None, progress=None):
         rep.say("donor params for %s's %s: made %s from %s" % (dp["donor"], cl["art"],
             "at fighter initialisation" if dp.get("setup") else "at its first spawn", ", ".join(
             donor_copy_path(host, name_id, dp["donor"], x) for x in dp["param_files"])))
+
+    # THE CLONES' OWN PARAMS, IN THE HOST'S vl.prc UNDER THE CLONE'S NAME. smashline 1.6 answers a
+    # clone weapon's param reads from the host's param object, keeping only `param_<clone name>`
+    # (its params.rs, init_fighter_p_object) and mapping the donor's `param_<article>` onto it. With
+    # none there, Article Test's Mii Gunner bullet read its life as 0 and expired on its first frame,
+    # every shot (2026-10-22) -- Rat of Doom's Ptooie ball did the same on 10-18, and Rat ships
+    # param_spikeball in Pikachu's vl.prc for it. The donor's own object is copied under the clone's
+    # name (tools/prc-tool vlmerge --as). Ships the host's whole vl.prc, so two characters on one
+    # host that both clone conflict there: one's clones would read nothing.
+    vl_adds = []
+    for cl in clones:
+        donor_vl = game_file("fighter/%s/param/vl.prc" % cl["src"])
+        if donor_vl:
+            vl_adds.append((donor_vl, "param_%s" % cl["art"], "param_%s" % cl["name"]))
+    host_vl = game_file("fighter/%s/param/vl.prc" % host)
+    if vl_adds and host_vl and os.path.isfile(VLMERGE):
+        out_vl = os.path.join(mod, "fighter", host, "param", "vl.prc")
+        os.makedirs(os.path.dirname(out_vl), exist_ok=True)
+        shutil.copyfile(host_vl, out_vl)
+        added = []
+        for donor_vl, obj, as_name in vl_adds:
+            r = subprocess.run([VLMERGE, "--as", as_name, out_vl, donor_vl, obj, out_vl], capture_output=True, text=True)
+            if r.returncode == 0:
+                added.append(as_name)
+            else:
+                rep.warn("articles", "%s has no %s to give its clone (%s)" % (donor_vl.split(os.sep)[-3], obj, (r.stderr or r.stdout).strip()[-120:]))
+        if added:
+            rep.say("the clones' params, in %s's vl.prc: %s" % (host, ", ".join(added)))
+        else:
+            os.remove(out_vl)
+    elif vl_adds:
+        rep.warn("articles", "no %s vl.prc or vlmerge here: the clones' params are missing, so their lives read 0" % host)
 
     # config.json, from the files actually generated.
     listing = os.path.join(work, "listing.txt")
