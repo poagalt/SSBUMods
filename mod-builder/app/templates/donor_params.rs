@@ -245,6 +245,11 @@ unsafe extern "C" fn on_start(_fighter: &mut L2CFighterCommon) {
     }
 }
 
+/// A line from articles.rs (the clone and spawn probe), to the same log.
+pub fn note(line: String) {
+    log(line);
+}
+
 /// One line per event, to LOG_PATH on the card (donor_params_table.rs), as native.rs logs. Events
 /// are rare -- a file reference taken, an object made, a first decline -- never per frame.
 fn log(line: String) {

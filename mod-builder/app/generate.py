@@ -433,7 +433,7 @@ ITEM_ROUTE = {
 }
 
 
-def article_hooks(enabled, used=(), router="crate::native::article(boma, a0)", prefix="art_", item_route=False):
+def article_hooks(enabled, used=(), router="crate::native::article(boma, a0)", prefix="art_", item_route=False, probe=False):
     """native_articles.rs: one hook per ArticleModule call that takes an article id, translating
     the id inside a native status (the source's number -> its clone, or nothing for one not
     cloned) and passing everything else through. Generated from the bindings' own signatures, so
@@ -471,9 +471,13 @@ def article_hooks(enabled, used=(), router="crate::native::article(boma, a0)", p
                 # The item an article id makes instead (needs.native_plan, the item route).
                 lines += ["    if let %s = crate::native::item(boma, a0) {" % ITEM_ROUTE[fn][0],
                           "        return %s;" % ITEM_ROUTE[fn][1], "    }"]
+            # THE PROBE (2026-10-22): no bullet came out of Article Test once its param object was
+            # made; what each clone generate became, and what the engine answered, are logged.
+            spawn_probe = probe and fn.startswith("generate") and rt == "u64"
             lines += ["    match %s {" % router,
                       "        None => original!()(boma, %s)," % passthru,
-                      "        Some(Some(id)) => original!()(boma, %s)," % call,
+                      ("        Some(Some(id)) => { let r = original!()(boma, %s); crate::articles::spawned(\"%s\", boma, a0, id, r); r }" % (call, fn))
+                      if spawn_probe else "        Some(Some(id)) => original!()(boma, %s)," % call,
                       "        Some(None) => %s," % default,
                       "    }", "}", ""]
     lines += ["pub fn install() {"]
@@ -1673,7 +1677,7 @@ def generate(spec, db=None, progress=None):
                 if key not in clone_index:
                     clone_index[key] = len(clones)
                     clones.append({"src": src, "weapon": plan["weapon"], "art": plan["art"], "files": plan["files"],
-                                   "name": "%s_%s" % (name_id, plan["art"]), "donor_params": plan.get("donor_params")})
+                                   "name": clone_name(name_id, src, plan["art"]), "donor_params": plan.get("donor_params")})
                 art_map[a] = clone_index[key]
                 rep.warn(slot_id, "article %s cloned from %s (%s); %s" % (
                     plan["art"], fighters[src]["name"],
@@ -1728,10 +1732,19 @@ def generate(spec, db=None, progress=None):
                 if cat not in ("game", "effect", "sound", "expression"):
                     continue
                 f_row = sq.execute("select motion_file from acmd where fighter=? and agent=? and script=?", (src, src, nm)).fetchone()
+                fn_name = "%s_%s_%s" % (slot_id, src, nm)
                 if not f_row:
+                    # A NAME THE SOURCE'S ENTRY CARRIES AND THE SOURCE HAS NO SCRIPT FOR: Mii Gunner's
+                    # forward-air landing has no game script. On the source it runs nothing, so it
+                    # runs nothing here: left out, the HOST's own script of that name played instead
+                    # (Fox's landing hit under Article Test's forward air, 2026-10-22).
+                    if fn_name not in emitted:
+                        emitted.add(fn_name)
+                        fns.append("// ---- %s: %s has no %s, so nothing runs (not %s's own) ----\n"
+                                   "unsafe extern \"C\" fn %s(_agent: &mut L2CAgentBase) {}\n" % (label, src, nm, host, fn_name))
+                        installs.append('        .%s_acmd("%s", %s, Default)' % (cat, nm, fn_name))
                     continue
                 text = open(os.path.join(ROOT, f_row[0]), encoding="utf-8", errors="replace").read()
-                fn_name = "%s_%s_%s" % (slot_id, src, nm)
                 # Motions of one slot can share a script (Pichu's three ftilt angles all play
                 # game_attacks3): it is written and installed once.
                 if fn_name in emitted:
@@ -1768,6 +1781,30 @@ def generate(spec, db=None, progress=None):
                     and alias not in smove["motions"] and hx(alias) in entries:
                 entries[hx(alias)] = json.loads(json.dumps(entries[hx(straight)]))
                 motions_done.append("%s (plays %s)" % (alias, straight))
+        # NOTHING OF THE HOST'S MOVE RUNS UNDER THE REPLACED ONE. A motion of the slot that the source
+        # has no shippable version of (an animation not extracted, a hold or landing it lacks) keeps
+        # the host's entry, scripts and all, and the host's hitboxes would come out of the new move:
+        # Article Test's Mii Gunner forward air landed with Fox's own landing hit (2026-10-22). Such a
+        # motion keeps the host's animation, and its game script, by the host's own name, is
+        # registered empty: no hitbox of the host's version is left.
+        done_kinds = {m.split(" ")[0] for m in motions_done}
+        installed_names = {re.search(r'_acmd\("([a-z0-9_]+)"', x).group(1) for x in installs if '_acmd("' in x}
+        for k in catalog.SLOT_BY_ID[slot_id][3]:
+            if k in done_kinds or not motions_done:
+                continue
+            hrow = sq.execute("select game_script from motions where fighter=? and agent='body' and kind=?", (host, k)).fetchone()
+            hgs = hrow[0] if hrow and hrow[0] else None
+            if not hgs or hgs in installed_names:
+                continue
+            fn_name = "%s_%s_without_%s" % (slot_id, host, hgs)
+            if fn_name not in emitted:
+                emitted.add(fn_name)
+                fns.append("// ---- %s: %s's %s plays without its hitboxes (%s has none to ship) ----\n"
+                           "unsafe extern \"C\" fn %s(_agent: &mut L2CAgentBase) {}\n" % (label, host, k, src, fn_name))
+                installs.append('        .game_acmd("%s", %s, Default)' % (hgs, fn_name))
+                installed_names.add(hgs)
+            rep.warn(slot_id, "%s has no %s that could be shipped: %s's own animation plays there, without its hitboxes" % (
+                fighters[src]["name"], k, hf["name"]))
         if not motions_done:
             # Nothing shipped (no motion whose animation could be carried): the slot is the host's.
             rep.slot(slot_id, status="kept-host", label=label, source=src,
@@ -2063,7 +2100,7 @@ def generate(spec, db=None, progress=None):
         # The ArticleModule calls the ported scripts make with a clone's virtual id (templates/articles.rs).
         with open(os.path.join(plugin, "src", "articles_hooks.rs"), "w", encoding="utf-8", newline="\n") as fh:
             used = set(re.findall(r"ArticleModule::([a-z0-9_]+)\(", "\n".join(fns)))
-            fh.write(article_hooks(True, used, router="crate::articles::route(boma, a0)", prefix="clone_"))
+            fh.write(article_hooks(True, used, router="crate::articles::route(boma, a0)", prefix="clone_", probe=True))
         sigs = binding_sigs("ArticleModule")
         unrouted = sorted(f for f in used if f in sigs and any("Vector3f" in t and not t.startswith("*") for t in sigs[f][0] + [sigs[f][1]]))
         if unrouted:

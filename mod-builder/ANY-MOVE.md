@@ -278,6 +278,19 @@ Each stage is proven on hardware before the next widens the set.
    never-installed ones. Every generated crate links `-Bsymbolic` (`generate.BUILD_RS`) and names its
    hooks `fb_*`. `tools/check-plugin-binding.py` gates every build.
 
+## Nothing of the host's move runs under a replaced one
+
+Found on the console on 2026-10-22: Article Test's Mii Gunner forward air landed with Fox's own
+landing hit. Two rules in `generate.py` now keep the host's version out:
+
+* **A script the source's entry names and the source does not have runs nothing.** Mii Gunner's
+  forward-air landing has no game script. The ported entry still names `game_landingairf`, and
+  left unregistered, that name found Fox's own. An empty script is registered under it.
+* **A motion of the slot that the source has no shippable version of plays the host's animation
+  without its hitboxes.** Examples are a landing or hold it lacks, or an animation that isn't
+  extracted. The host's game script for it, by the host's own name, is registered empty, and the
+  report names the motion. An angle the source lacks still plays its straight version.
+
 ## Moves that depend on their own fighter (normals too)
 
 A ported move's scripts read their fighter's own state: Joker's jab whether Arsene is out, Fox's

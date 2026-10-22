@@ -42,6 +42,8 @@ pub fn install() {
         // against: its shape changed in HDR-Development/smashline#87 (generate.smashline_api).
         let i = clone_one(c);
         c.index.store(i, Ordering::Release);
+        donor_params::note(format!("clone {} ({}'s weapon {:#x}): index {}, article id {}", c.name, c.donor, c.weapon, i,
+                                   if i < 0 { "none".to_string() } else { format!("{:#x}", HOST_ARTICLES + i) }));
     }
     donor_params::install();
     hooks::install();
@@ -80,5 +82,44 @@ pub unsafe fn route(_boma: *mut smash::app::BattleObjectModuleAccessor, id: i32)
     if id < VIRTUAL || id >= VIRTUAL + CLONES.len() as i32 {
         return None;
     }
-    Some(real((id - VIRTUAL) as usize))
+    let r = real((id - VIRTUAL) as usize);
+    if r.is_none() && PROBES < 8 {
+        PROBES += 1;
+        donor_params::note(format!("route: clone {} has no real id (index {}): the call does nothing",
+                                   id - VIRTUAL, CLONES[(id - VIRTUAL) as usize].index.load(Ordering::Acquire)));
+    }
+    Some(r)
+}
+
+static mut PROBES: u32 = 0;
+
+/// THE PROBE, from the generated generate hooks (articles_hooks.rs): what a clone's generate became
+/// and what the engine answered (an object id; BATTLE_OBJECT_ID_INVALID, 0x50000000, is none).
+pub unsafe fn spawned(what: &str, boma: *mut smash::app::BattleObjectModuleAccessor, virtual_id: i32, real: i32, object: u64) {
+    if PROBES < 8 {
+        PROBES += 1;
+        donor_params::note(format!("{}({:#x} -> article {:#x}) = object {:#x}; {}; {}", what, virtual_id, real, object,
+                                   exists(boma, real), aftermath(real)));
+    }
+}
+
+/// THE SECOND PROBE (2026-10-22): the donor's generate callback (Mii Gunner's bullet, main 0xd75440)
+/// creates the weapon itself and returns 0 even on its own fighter, so the engine's answer says
+/// nothing. What does: whether the article exists afterwards, and whether the donor's module -- the
+/// clone's own code, its statuses and scripts -- is loaded (a symbol only lua2cpp_<donor>.nro defines;
+/// main only imports it).
+unsafe fn aftermath(real: i32) -> String {
+    let n = CLONES.iter().position(|c| HOST_ARTICLES + c.index.load(Ordering::Acquire) == real);
+    let donor = n.map(|n| CLONES[n].donor).unwrap_or("?");
+    let sym = format!("_ZN7lua2cpp{}create_agent_fighter_status_script_{}EN3phx6Hash40EPN3app12BattleObjectEPNS2_26BattleObjectModuleAccessorEP9lua_State\0",
+                      "create_agent_fighter_status_script_".len() + donor.len(), donor);
+    let mut out: usize = 0;
+    let loaded = skyline::nn::ro::LookupSymbol(&mut out as *mut usize, sym.as_ptr()) == 0 && out != 0;
+    format!("lua2cpp_{} loaded: {} ({:#x})", donor, loaded, out)
+}
+
+/// The article's existence after a generate, read on the same call (the hook's caller is the owner).
+pub unsafe fn exists(boma: *mut smash::app::BattleObjectModuleAccessor, real: i32) -> String {
+    use smash::app::lua_bind::ArticleModule;
+    format!("exists {}, active {}", ArticleModule::is_exist(boma, real), ArticleModule::get_active_num(boma, real))
 }
