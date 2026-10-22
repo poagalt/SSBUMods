@@ -87,15 +87,19 @@ call to the binding's own type, read from skyline-smash's `cpp.rs` at the pinned
 hardware-measured port (31 of 31 match as of 2026-10-21). `selftest.py` puts a random move in every
 slot of twelve hosts, so the generator meets script shapes no hand-picked character would; a script
 the build has to quarantine is counted and named, and a character that does not compile even then
-fails the run. With `--build` it also builds three fixed characters that use the options together:
-native specials with a cloned article and donor params, status remapping, and a source's override
-of a shared status. Those options' code is generated only when a move needs it, so a random draw
-rarely meets them together. `--native` builds characters whose four specials all run natively,
+fails the run. With `--build` it also builds seven fixed characters that use the options together:
+native specials with a cloned article and donor params, status remapping, a source's override of a
+shared status, instance work kept apart in the source's context, a class-dirty weapon, a source's
+resets on common status lines, and the item route. Those options' code is generated only when a
+move needs it, so a random draw rarely meets them together. `--native` builds characters whose four specials all run natively,
 each chosen at random among those that fit the host: the native path generates code per move (each
 line's own signature, the dumped scripts kept as fallbacks), so its moves need a draw of their own.
 Its first run found three generator gaps (2026-10-21): lines with arguments (`CheckAttack` takes two
 L2CValues), a macro printed bare (`AREA_WIND_2ND_RAD(...)`), and a misprinted hash
-(`Hash40::new("virtualguardianb)"`).
+(`Hash40::new("virtualguardianb)"`). Later runs found four more: a hash cast to i64 where
+`set_int64` takes u64 (Mythra), a lua const where `ATTACK`'s id is u64 (Sonic: a native port keeps
+the source's constants), and Rosalina's `use_item` printed in lua order and `wait(false, 1)` with its
+lua state printed as a bool.
 
 ## Seeing a move before you pick it
 

@@ -343,6 +343,31 @@ pub unsafe fn run_with(fighter: &mut L2CFighterCommon, source: usize, call: impl
     r
 }
 
+/// The resets a source's override of a COMMON status makes to its own instance work, which the
+/// host's line of that status does not make: Wolf's Landing main clears his reflector-landing flag
+/// and then runs common's Landing, and Fox's Landing knows nothing of Wolf's flag. Made on this
+/// character before the host's own line runs (the generator registers the line), inside the
+/// source's context, so a slot kept in the side table is the one reset. (source, op, id, value):
+/// op 0 off_flag, 1 on_flag, 2 set_int, 3 set_float (mod-builder/app/needs.py, reset_ops).
+pub unsafe fn resets(fighter: &mut L2CFighterCommon, ops: &[(usize, u8, i32, f32)]) {
+    let boma = fighter.module_accessor;
+    if !ours(boma) {
+        return;
+    }
+    let outer = (INSIDE, SOURCE);
+    INSIDE = boma as usize;
+    for (source, op, id, value) in ops {
+        SOURCE = *source;
+        match op {
+            0 => WorkModule::off_flag(boma, *id),
+            1 => WorkModule::on_flag(boma, *id),
+            2 => WorkModule::set_int(boma, *value as i32, *id),
+            _ => WorkModule::set_float(boma, *value, *id),
+        }
+    }
+    (INSIDE, SOURCE) = outer;
+}
+
 // ---- status numbering: the source's own, while its code runs (REMAP) ---------------------------
 //
 // STATUS KINDS ARE NUMBERED PER FIGHTER FROM THE SAME BASE, so a source's own status can land on one
@@ -577,6 +602,20 @@ unsafe fn in_native(boma: *mut BattleObjectModuleAccessor) -> bool {
     let k = StatusModule::status_kind(boma);
     RAW = false;
     NATIVE_KINDS.contains(&k)
+}
+
+/// The item an article id makes instead, inside a native status (NATIVE_ITEMS: Link's bomb is an
+/// item, ITEM_KIND_LINKBOMB), or None. The guard then makes and holds it through ItemModule.
+pub unsafe fn item(boma: *mut BattleObjectModuleAccessor, article: i32) -> Option<i32> {
+    if NATIVE_ITEMS.is_empty() || !in_native(boma) {
+        return None;
+    }
+    // Per source, as articles are numbered: whose status this is.
+    RAW = true;
+    let k = StatusModule::status_kind(boma);
+    RAW = false;
+    let source = NATIVE_SOURCE.iter().find(|(h, _)| *h == k).map(|(_, s)| *s)?;
+    NATIVE_ITEMS.iter().find(|(s, a, _)| *s == source && *a == article).map(|(_, _, kind)| *kind)
 }
 
 /// An article call made with `article`: None outside a native status (the call is the host's own and

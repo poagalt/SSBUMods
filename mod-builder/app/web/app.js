@@ -1870,6 +1870,7 @@ function reportPanel(rep) {
   if ((f.overrides || []).length) parts.push("a source's own " + f.overrides.join(", ") + " status code");
   if (f.remapped) parts.push(f.remapped + " status(es) remapped to free numbers");
   if (f.context_shims) parts.push(f.context_shims + " instance-work id(s) kept apart in the source's context");
+  if (f.resets) parts.push("a source's resets made on " + f.resets + " common status line(s)");
   if ((f.clones || []).length) parts.push("cloned: " + f.clones.join(", "));
   if ((f.donor_params || []).length) parts.push("donor param objects made for " + f.donor_params.map(fname).join(", "));
   return h("div", { class: "panel" }, h("h3", {}, "Last generation"),

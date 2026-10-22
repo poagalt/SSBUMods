@@ -88,12 +88,17 @@ def fits(host, slot):
             continue
         need = needs.analyse(src, slot, m)
         plan = needs.native_plan(src, slot, host, need, clone_articles=True)
+        # The experimental paths a fit leans on, each with its own hardware test (mod-builder/TESTS.md).
+        via = (["objects cloned"] if plan.get("clone") else []) + (
+            ["its item made through ItemModule"] if plan.get("items") else []) + (
+            ["its resets made on %d common status line(s)" % len({(r["kind"], r["line"]) for r in plan["resets"]})] if plan.get("resets") else []) + (
+            ["helpers in main that touch only what every fighter has"] if need.get("specializer") else [])
         if plan["problems"]:
             out[src] = {"fit": "blocked", "why": plan["problems"][0]}
         elif needs.collisions(host, {slot: (src, need)}):
-            out[src] = {"fit": "remap", "why": "its statuses land on the host's own: needs remapping"}
+            out[src] = {"fit": "remap", "why": "its statuses land on the host's own: needs remapping" + "".join("; " + v for v in via)}
         else:
-            out[src] = {"fit": "native", "why": "its own code runs here" + (", objects cloned" if plan.get("clone") else "")}
+            out[src] = {"fit": "native", "why": "its own code runs here" + "".join(", " + v for v in via)}
     with FITS_LOCK:
         FITS[key] = out
     return out

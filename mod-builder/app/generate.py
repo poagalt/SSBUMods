@@ -366,7 +366,16 @@ def binding_sigs(module):
 GUARD_CORE = {"generate_article", "generate_article_enable", "is_exist", "remove_exist"}
 
 
-def article_hooks(enabled, used=(), router="crate::native::article(boma, a0)", prefix="art_"):
+# What each call the item route covers (needs.ITEM_ROUTE_CALLS) does for an item instead: it can be
+# made while the fighter holds nothing; making it is having it (the ItemModule call Training
+# Modpack and the community use to give a fighter an item).
+ITEM_ROUTE = {
+    "is_generatable": ("Some(_)", "!ItemModule::is_have_item(boma, 0)"),
+    "generate_article_have_item": ("Some(kind)", "ItemModule::have_item(boma, smash::app::ItemKind(kind), 0, 0, false, false)"),
+}
+
+
+def article_hooks(enabled, used=(), router="crate::native::article(boma, a0)", prefix="art_", item_route=False):
     """native_articles.rs: one hook per ArticleModule call that takes an article id, translating
     the id inside a native status (the source's number -> its clone, or nothing for one not
     cloned) and passing everything else through. Generated from the bindings' own signatures, so
@@ -399,8 +408,12 @@ def article_hooks(enabled, used=(), router="crate::native::article(boma, a0)", p
                 continue
             names.append(prefix + fn)
             lines += ["#[skyline::hook(replace = ArticleModule::%s)]" % fn,
-                      "unsafe fn %s%s(boma: *mut BattleObjectModuleAccessor, %s)%s {" % (prefix, fn, args, "" if rt == "()" else " -> %s" % rt),
-                      "    match %s {" % router,
+                      "unsafe fn %s%s(boma: *mut BattleObjectModuleAccessor, %s)%s {" % (prefix, fn, args, "" if rt == "()" else " -> %s" % rt)]
+            if item_route and fn in ITEM_ROUTE:
+                # The item an article id makes instead (needs.native_plan, the item route).
+                lines += ["    if let %s = crate::native::item(boma, a0) {" % ITEM_ROUTE[fn][0],
+                          "        return %s;" % ITEM_ROUTE[fn][1], "    }"]
+            lines += ["    match %s {" % router,
                       "        None => original!()(boma, %s)," % passthru,
                       "        Some(Some(id)) => original!()(boma, %s)," % call,
                       "        Some(None) => %s," % default,
@@ -694,6 +707,13 @@ API_FIXES = [
     # VisibilityModule::set_int64 takes the two hashes as u64.
     (re.compile(r"(VisibilityModule::set_int64\(agent\.module_accessor, hash40\(\"[a-z0-9_]+\"\)) as i64, (hash40\(\"[a-z0-9_]+\"\)) as i64\)"),
      r"\1 as u64, \2 as u64)"),
+    # ItemModule::use_item printed in lua order, (use, have-item work): the binding takes the work
+    # first (Rosalina's down special).
+    (re.compile(r"ItemModule::use_item\(agent\.module_accessor, (true|false), (\*[A-Z][A-Z0-9_]*)\)"),
+     r"ItemModule::use_item(agent.module_accessor, \2, \1)"),
+    # A wait whose lua state the dump printed as a bool: the same script's unrolled loop of
+    # one-frame waits (Rosalina's down special, 56 of them).
+    (re.compile(r"^(\s*)wait\((?:true|false), (\d+)(?:\.0)?\);"), r"\1wait(agent.lua_state_agent, \2.0);"),
 ]
 
 
@@ -1101,6 +1121,10 @@ def fit_types(line):
             elif t in WIDE and re.fullmatch(r"\*[A-Z][A-Z0-9_]*", a):
                 # A lua const reads as i32; a binding wanting another integer type gets a cast.
                 a = "%s as %s" % (a, WIDE[t])
+            elif t in ("u64", "c_ulong", "i64", "c_long") and re.fullmatch(r'hash40\("[^"]*"\) as [iu]64', a):
+                # A hash stored as a 64-bit int: the dumps cast it to i64, where WorkModule's
+                # set_int64 takes u64 (Mythra's neutral special stores its motion kind so).
+                a = a[:-3] + ("u64" if t in ("u64", "c_ulong") else "i64")
             fixed.append(a)
         out.append(line[pos:m.end()] + ", ".join(fixed) + ")")
         pos = i
@@ -1134,6 +1158,11 @@ def fit_macro_types(line):
         elif t.endswith("Hash40") and re.fullmatch(r"0x[0-9a-f]{6,12}", a):
             # Any Hash40 parameter given a raw hash (STOP_SE as well as the PLAY_* macros).
             a = raw_hash40(a)
+        elif t in WIDE and re.fullmatch(r"\*[A-Z][A-Z0-9_]*", a):
+            # A lua const (i32) where the macro takes another integer: a native port keeps the
+            # source's constants, and ATTACK's id is u64 (Sonic's side special,
+            # *FIGHTER_SONIC_STATUS_SPECIAL_S_DASH_ATTACK_ID_DEFAULT).
+            a = "%s as %s" % (a, WIDE[t])
         fixed.append(a)
     if fixed == args:
         return line
@@ -1715,7 +1744,7 @@ def generate(spec, db=None, progress=None):
             # when nothing is cloned (Mario's Cappy is Fox's Arwing shot).
             used = {x for _slot, (_src, need) in native_needs.items() for x in need.get("article_calls", [])}
             used |= {x for x in native_article_calls}
-            fh.write(article_hooks(True, used))
+            fh.write(article_hooks(True, used, item_route=any(p.get("items") for p in native_ports)))
         sources = sorted({p["source"] for p in native_ports})
         host_kind = enum_int("FIGHTER_KIND_" + host.upper())
         table = ["// @generated by mod-builder/app/generate.py: the native specials' sources and params.",
@@ -1734,6 +1763,10 @@ def generate(spec, db=None, progress=None):
                  "/// Inside a native status, the source's article number -> its clone (crate::articles).",
                  "pub static NATIVE_ARTICLES: &[(i32, usize)] = &[%s];" % ", ".join(
                      "(%d, %d)" % (v, n) for v, n, _s, _a in native_article_map),
+                 "/// Inside a native status, the source's article number -> the item it makes instead: %s" % (", ".join(
+                     sorted({"%s's %s" % (p["source"], name) for p in native_ports for _v, _k, name in p.get("items", [])})) or "none"),
+                 "pub static NATIVE_ITEMS: &[(usize, i32, i32)] = &[%s];" % ", ".join(
+                     sorted({"(%d, %d, %d)" % (sources.index(p["source"]), v, k) for p in native_ports for v, k, _n in p.get("items", [])})),
                  ("pub unsafe fn clone_id(n: usize) -> Option<i32> { crate::articles::real(n) }" if clones
                   else "pub unsafe fn clone_id(_n: usize) -> Option<i32> { None }"),
                  "/// The status kinds that run a source's code here: the article guard acts inside them.",
@@ -1762,6 +1795,25 @@ def generate(spec, db=None, progress=None):
                 "    if !crate::native::script(%d, 0x%x, agent) {\n"
                 "        %s(agent);\n"
                 "    }\n}\n" % (src_name, nm, offset, src_name, fallback, si, offset, fallback))
+        # The resets the sources' overrides of common statuses make to their own instance work
+        # (needs.reset_ops), per (status, line): made before whatever runs on that line here.
+        reset_at = {}
+        for p in native_ports:
+            for r in p.get("resets", []):
+                op = (sources.index(p["source"]), RESET_OPS[r["op"]], r["id"], float(r["value"]))
+                entry = reset_at.setdefault((r["kind"], r["line"]), {"ops": [], "why": [], "host_line": False})
+                entry["host_line"] = entry["host_line"] or r.get("host_line", False)
+                if op not in entry["ops"]:
+                    entry["ops"].append(op)
+                    entry["why"].append("%s's %s %s(%s)" % (p["source"], r["status"], r["op"], r["work"].split("_INSTANCE_WORK_ID_")[-1].lower()))
+
+        def reset_call(kind, line):
+            e = reset_at.pop((kind, line), None)
+            if not e:
+                return ""
+            return "    // %s\n    crate::native::resets(fighter, &[%s]);\n" % (", ".join(e["why"]), ", ".join(
+                "(%d, %d, 0x%x, %s)" % (s, o, i, rust_f32(v)) for s, o, i, v in e["ops"]))
+
         for p in native_ports:
             si = sources.index(p["source"])
             for kind, line, offset in p["lines"]:
@@ -1775,10 +1827,11 @@ def generate(spec, db=None, progress=None):
                 native_fns.append(
                     "// %s's own %s line of status 0x%x, at +0x%x in lua2cpp_%s.nro\n"
                     "unsafe extern \"C\" fn %s(fighter: &mut L2CFighterCommon%s) -> L2CValue {\n"
+                    "%s"
                     "    match crate::native::function%s(%d, 0x%x) {\n"
                     "        Some(f) => crate::native::run_with(fighter, %d, |fighter| f(fighter%s)),\n"
                     "        None => %s,\n"
-                    "    }\n}\n" % (p["source"], line, kind, offset, p["source"], name, params, suffix, si, offset, si, args,
+                    "    }\n}\n" % (p["source"], line, kind, offset, p["source"], name, params, reset_call(kind, line), suffix, si, offset, si, args,
                                    # A remapped status exists only here: with no module there is no
                                    # host line to fall back on (and nothing enters it but the source).
                                    "crate::native::blank%s(fighter%s)" % (suffix, args) if kind in {b for _a, b in p.get("remap", [])}
@@ -1786,8 +1839,32 @@ def generate(spec, db=None, progress=None):
                 native_regs.append("        .status(%s, 0x%x, %s)" % (marker, kind, name))
             for kind, line in p["blank"]:
                 n_args = needs.LINE_ARGS.get(line, 0)
+                suffix = str(n_args) if n_args else ""
+                call = reset_call(kind, line)
+                if call:
+                    name = "reset_%x_%s" % (kind, line)
+                    native_fns.append("// not a line of %s's status, but resets are made there\n"
+                                      "unsafe extern \"C\" fn %s(fighter: &mut L2CFighterCommon%s) -> L2CValue {\n%s"
+                                      "    crate::native::blank%s(fighter%s)\n}\n" % (
+                                          p["source"], name, "".join(", a%d: &L2CValue" % i for i in range(n_args)), call,
+                                          suffix, "".join(", a%d" % i for i in range(n_args))))
+                    native_regs.append("        .status(%s, 0x%x, %s)" % (needs.LINE_RUST[line], kind, name))
+                    continue
                 native_regs.append("        .status(%s, 0x%x, crate::native::blank%s) // not a line of %s's status" % (
-                    needs.LINE_RUST[line], kind, str(n_args) if n_args else "", p["source"]))
+                    needs.LINE_RUST[line], kind, suffix, p["source"]))
+        # The rest run the host's own line after them, or return 0 where the host has none.
+        for (kind, line) in sorted(reset_at):
+            marker = needs.LINE_RUST[line]
+            n_args = needs.LINE_ARGS.get(line, 0)
+            args = "".join(", a%d" % i for i in range(n_args))
+            name = "reset_%x_%s" % (kind, line)
+            after = ("smashline::original_status(%s, fighter, 0x%x)(fighter%s)" % (marker, kind, args) if reset_at[(kind, line)]["host_line"]
+                     else "crate::native::blank%s(fighter%s)" % (str(n_args) if n_args else "", args))
+            native_fns.append("// the host's own %s line of status 0x%x, after the sources' resets\n"
+                              "unsafe extern \"C\" fn %s(fighter: &mut L2CFighterCommon%s) -> L2CValue {\n%s"
+                              "    %s\n}\n" % (line, kind, name, "".join(", a%d: &L2CValue" % i for i in range(n_args)),
+                                              reset_call(kind, line), after))
+            native_regs.append("        .status(%s, 0x%x, %s)" % (marker, kind, name))
         native_regs.append("        .on_start(crate::native::on_start)")
     with open(os.path.join(plugin, "src", "lib.rs"), "w", encoding="utf-8", newline="\n") as fh:
         header = PLUGIN_HEADER % {"costumes": ", ".join(map(str, costumes)), "crate": crate}
@@ -1980,6 +2057,8 @@ def generate(spec, db=None, progress=None):
             "overrides": sorted({p["slot"][3:] for p in native_ports if p["slot"].startswith("ov_")}),
             "remapped": sum(len(p.get("remap", [])) for p in native_ports),
             "context_shims": sum(len(p.get("shim_ctx", [])) for p in native_ports),
+            # (status, line) pairs where a source's reset of its own instance work is made here
+            "resets": len({(r["kind"], r["line"]) for p in native_ports for r in p.get("resets", [])}),
             "clones": [c["art"] for c in clones],
             "donor_params": sorted({c["donor_params"]["donor"] for c in clones if c.get("donor_params")}),
         },
@@ -2078,10 +2157,20 @@ def article_plan(src, const):
         return out
     art = article_dir(src, m.group(2).lower())
     out["art"] = art
-    wk = "WEAPON_KIND_%s_%s" % (m.group(1), m.group(2))
+    # An echo's code names its base's constants (Toon Link's arrow is FIGHTER_LINK_GENERATE_ARTICLE_
+    # BOWARROW), but the id is an index into the SOURCE's own article table, whose weapon is its own:
+    # WEAPON_KIND_TOONLINK_BOWARROW, not Link's. The constant's prefix only when the source has none.
+    wk = "WEAPON_KIND_%s_%s" % (src.upper(), m.group(2))
+    if wk not in needs.consts():
+        wk = "WEAPON_KIND_%s_%s" % (m.group(1), m.group(2))
     wv = needs.consts().get(wk)
+    item = needs.article_item(src, const)
+    if item:
+        out["item"] = item
+        out["why"] = "%s is %s (%s), and only weapons are cloned" % (art, "an item" if wv is None else "an item's carrier", item)
+        return out
     if wv is None:
-        out["why"] = "%s is not a weapon (an item, or no WEAPON_KIND of that name)" % art
+        out["why"] = "%s is not a weapon (no WEAPON_KIND of that name)" % art
         return out
     out["weapon"] = wv
     v = article_verdicts().get("%s:%s" % (src, wk))
@@ -2175,6 +2264,16 @@ def remap_statuses(host, slot_id, need, plan, native_ports, native_needs):
     out["blank"] = [(k, line) for k, line in plan["blank"] if k not in moved]
     out["kinds"] = sorted({moved.get(k, k) for k in plan["kinds"]})
     return out
+
+
+# needs.reset_ops's ops as templates/native.rs `resets` numbers them.
+RESET_OPS = {"off_flag": 0, "on_flag": 1, "set_int": 2, "set_float": 3}
+
+
+def rust_f32(v):
+    """A float as a Rust literal the compiler takes for an f32: 0.0, -1.5, 1e-05."""
+    s = repr(float(v))
+    return s if any(c in s for c in ".en") else s + ".0"
 
 
 def donor_copy_path(host, name_id, donor, src_path):

@@ -29,11 +29,36 @@ map (`work/rea/<f>-statusmap.txt`, `vendor/main/` first) and the constants 13.0.
 
 | Tier | Moves | Meaning |
 |---|---|---|
-| self-contained | 177 | its own statuses only (cosmetic articles, with no hitbox in any script, allowed) |
-| articles | 82 | spawns an object with hitboxes: the object is the move |
-| fighter-system | 37 | calls its fighter's own code in main (`FighterSpecializer_<X>::`), a meter, ink |
-| grab | 33 | holds a victim, whose half is kind-keyed engine code (handbook/grabs-and-victims.md) |
+| self-contained | 156 | its own statuses only (cosmetic articles allowed: see below) |
+| articles | 110 | spawns an object that is the move |
+| fighter-system | 26 | calls its fighter's own code in main (`FighterSpecializer_<X>::`), a meter, ink |
+| grab | 30 | holds a victim, whose half is kind-keyed engine code (handbook/grabs-and-victims.md) |
 | unmapped | 7 | the status map has no functions for it (Olimar's Pikmin agents, Sora) |
+
+(The 329 specials of the 85 fighters other than Fox, 2026-10-21.) An article is cosmetic, and left
+unspawned, only when nothing hits through it (`needs.is_object`):
+
+* it has no hitbox in any of its own scripts;
+* it is not an item. An article id can make an item, whose scripts are the item's: Link's bomb,
+  Diddy's banana, Simon's holy water. A weapon with no hitboxes that carries an item of its
+  fighter's own name counts too: R.O.B.'s gyro, Snake's grenade;
+* its own status code spawns nothing. Pikachu's thunder cloud spawns the bolt;
+* no hitting agent is named after it that the move does not spawn itself. Din's Fire's flame
+  (`zelda_dein`) makes the blast (`zelda_dein_s`). A blaster's bullet or a bow's arrow, which the
+  fighter's status code spawns itself, leaves the blaster and the bow cosmetic.
+
+Until 2026-10-21 only the first test applied, and 19 specials passed on Fox with their object
+suppressed: every Link's bomb, R.O.B.'s gyro, Mario's F.L.U.D.D. water, Pikachu's and Pichu's
+thunder, Din's Fire and others. Articles that make articles are refused for now. So are items,
+except through the **item route** (since 2026-10-21, awaiting "Item Test"). The three Links' down
+specials make their bomb with two calls in their status code: `is_generatable`, then
+`generate_article_have_item`. Inside the native status the guard answers those two with
+`ItemModule::is_have_item` and `ItemModule::have_item` for the source's own item
+(`ITEM_KIND_LINKBOMB`). The code picks its bomb by fighter kind and falls back to Link's on any
+other kind, so every bomb id it names maps to the source's own. A move whose items come from its
+scripts or from main (Diddy's banana, R.O.B.'s gyro), or that does anything else to the item (the
+holy water's `shoot_exist`), stays refused. The open question is whether the game has an item's
+files loaded when no fighter who owns it is in the match.
 
 Of the self-contained specials, **78** also use no fighter-specific instance work and change to no
 status outside the move: the ones native ports take today. 27 of those run **only common
@@ -109,10 +134,22 @@ Each stage is proven on hardware before the next widens the set.
      common, non-special status it overrides (Landing, Fall, CliffCatch, Dead). That status runs
      here with the host's code, so the source's reset would be missing. Its own statuses, other
      specials and Final Smash never run here unless ported from it, and then they share the table.
+   * Unless all that override does with the slot is reset it (since 2026-10-21, awaiting "Reset
+     Test"). Wolf's Landing main is `off_flag(ILLUSION_LANDING)`, `off_flag(REFLECTOR_LANDING)`,
+     then common's own Landing. `needs.reset_ops` accepts a slot when every use of it in such a
+     status is an off_flag/on_flag/set_int/set_float of a literal, in a line with no branch. The
+     character then registers that line and makes the same resets before the host's own line
+     runs, inside the source's context so the side table's slot is the one reset
+     (`templates/native.rs`, `resets`). Six specials pass on Fox that way: Wolf's and Wii Fit
+     Trainer's down specials, Kazuya's side and up specials, and Mega Man's and Mr. Game &
+     Watch's up specials.
    * A move also takes the source's own statuses it changes to (`needs.closure_dirs`).
-   * On Fox all of that plus remapping takes the native ports from 60 to 150 of the 329 specials
-     (46%). The next blockers are fighter-system calls (36), grabs (30), instance work shared with
-     a common status override (15), and changes to statuses outside the move (13).
+   * On Fox all of that plus remapping takes the native ports from 60 to 143 of the 329 specials
+     (43%, 2026-10-21, after the stricter cosmetic test above, the resets below and the item
+     route). The next blockers, by the first problem each meets: article files not yet fetched
+     from the game (85; `app/fetch_articles.py` lists all 1,272 for one pull), grabs (30),
+     fighter-system calls (24), changes to statuses outside the move (12), items (12), instance
+     work a common status override reads (8), and articles that make articles (8).
 3. **Status-kind remapping** (built 2026-10-21, the `remap_statuses` option; awaiting its hardware
    test, "Remap Test": Fox with Captain Falcon's side special, Marth's down special and Meta
    Knight's up special, all three collision-blocked before). A colliding status is installed at a
@@ -169,19 +206,36 @@ Each stage is proven on hardware before the next widens the set.
    unmapped (10), spawn objects, or share instance work.
 5. **Fighter systems and grabs.** Per fighter: specializer functions answered or emulated, meters
    carried. Grabs need the victim's side (handbook/grabs-and-victims.md) and stay last.
-   Measured 2026-10-21, the 37 fighter-system specials split in two:
-   * Calls that look cosmetic or module-level: Hero's `alloc_log_group`, Kazuya's
-     `set_jostle_area_offset`, Sephiroth's `clear_special_hi_jostle_area`, Incineroar's
-     `revenge_off`, Lucario's `effect_suspend`/`_resume`, Byleth's motion-rate pair, R.O.B.'s
-     burner effects, Ridley's wall effect.
-   * Calls that need the source's own fighter data: Inkling's ink, Steve's materials, Robin's
-     grimoires, Joker's gauge, Piranha Plant's spikeball.
-   The specializers live in main and skyline-smash binds them, so a generated hook per call can
-   answer each one for this character only, as the article guard does. The first group could pass
-   through or be skipped. The second needs emulation per fighter.
+   Measured 2026-10-21, the fighter-system specials split three ways:
+   * **Generic, allowlisted** (`needs.GENERIC_SPECIALIZER`, 15 functions, each decompile read).
+     They touch only what every fighter has: common modules, status work, instance work below the
+     common terms, the item and battle-object managers. Twelve specials left the tier:
+     Meta Knight's, Byleth's and R.O.B.'s down specials, Sephiroth's and Ridley's up specials,
+     Kazuya's side special, Link's, Young Link's and Toon Link's down specials (now refused for
+     their bombs, which are items), Dedede's and both Aegis' neutral specials.
+   * **Fighter state reached past the hooks.** Main calls WorkModule and ArticleModule through their
+     vtables, not the lua_bind functions native.rs hooks. So a specializer reading a param gets the
+     host's table, one reading instance work past the common term gets the host's array (or runs
+     off its end), and one passing an article id gets the host's numbering. That rules out
+     Lucario's `effect_suspend`/`_resume`, Hero's `alloc_log_group` (passed int 0x100000C5),
+     R.O.B.'s `close_burner`, Mega Man's `set_leafshield`, Mr. Game & Watch's `init_panel`,
+     Incineroar's `revenge_off`, Pac-Man's `check_have_fruit_target` (instance work), Jigglypuff's
+     `special_n_set_power` and Peach's `special_lw_check_num_of_item` (params), and Snake's
+     `is_constraint_article` (an article id). The fix that frees all of them at once is answering
+     at the vtable's implementations instead of lua_bind, a hot path for every object in the
+     match: it wants its own hardware test.
+   * **Systems of their own:** Inkling's ink, Steve's materials, Robin's grimoires, Joker's gauge,
+     Hero's command menu, Piranha Plant's spikeball. Each needs emulation per fighter.
 6. **Mii sources.** Their normals are allowed (fixed sets). The move database has no Mii specials:
    their motions are per variant (special_n1/n2/n3...), so a source there is a (fighter, variant)
-   pair throughout the builder.
+   pair throughout the builder. What is known of the engine side (2026-10-21):
+   * each Mii registers one PRE line per variant under `FIGHTER_WAZA_CUSTOMIZE_TO_SPECIAL_<N|S|HI|LW>_<1-3>`
+     (Brawler's `_N_2` pre is lua2cpp_miifighter +0x3cb0: init_settings and status data, nothing more);
+   * every other line of SPECIAL_N is registered once (Brawler's main, +0x3a40, shifts to one loop);
+   * the choice is stored by main's `WazaCustomize` (0x6dd2a0) in common instance work 0x1000004D-50
+     and WorkModule's customize number.
+   Open: how the main and loop lines follow the variant. That answers whether a host can run a
+   variant by registering that variant's PRE on its own special and answering the customize number.
 
 ## Version
 

@@ -8,7 +8,8 @@ For a status-machine move (class 3) it reads the source fighter's own decompiled
   transitions     the source's own status kinds the code changes to, which must all be ported
   instance_work   the source's instance-work ids it reads or writes (fighter-wide state)
   articles        the articles it generates
-  specializer     FighterSpecializer_<Source>:: calls (code in main that assumes the source's layout)
+  specializer     FighterSpecializer_<Source>::<fn> calls (code in main), as Source::fn; the ones not in
+                  GENERIC_SPECIALIZER (read, and found to touch only what every fighter has) are own_code
   victim          whether it holds another fighter (a grab or a carry: kind-keyed engine code)
   params          the param labels it names
 
@@ -51,6 +52,36 @@ SLOT_OF_KIND = (("SPECIAL_N", "neutralb"), ("SPECIAL_S", "sideb"), ("SPECIAL_HI"
 # FIGHTER_STATUS_KIND_*, which has no fighter name in it.
 OWN_KIND = re.compile(r"^FIGHTER_[A-Z0-9]+_STATUS_KIND_")
 VICTIM = re.compile(r"CaptureModule::|LINK_NO_CAPTURE|CATCHED|_CATCH_|capture_|FIGHTER_STATUS_KIND_CAPTURE|THROWN", re.I)
+
+# Specializers (code in main, called straight from the status code) whose decompiles were READ and
+# touch nothing of their fighter's own: common modules, status work (the same array on every fighter),
+# instance work below the common terms, the item and battle-object managers. What disqualifies one is
+# what a host cannot answer through it, because main calls WorkModule and ArticleModule through their
+# vtables and so past the lua_bind hooks native.rs answers through: a param read (the host's table),
+# instance work past the common term (the host's array, or past its end), an article id (the host's
+# numbering). Out, for those: Lucario effect_suspend/resume, Brave alloc_log_group (the id it is
+# passed is 0x100000c5), Robot close_burner, Rockman set_leafshield, GameWatch init_panel, Gaogaen
+# revenge_off, Pacman check_have_fruit_target (instance work past the term); Purin special_n_set_power,
+# Peach special_lw_check_num_of_item (params); Snake is_constraint_article (an article id);
+# PFushigisou update_vine_angle (rotates a joint by name, and what a missing joint does was not read).
+# Checked 2026-10-21 with scratchpad spec_work.py's vtable-offset classifier and by eye.
+GENERIC_SPECIALIZER = {
+    "Metaknight::check_edge_special_lw": "ground and posture, status-work floats",
+    "Edge::clear_special_hi_jostle_area": "the area module's jostle area",
+    "Ridley::request_special_hi_wall_effect": "the ground's touch info and an effect",
+    "Master::stop_special_lw_hit_motion_rate": "the motion module's rate",
+    "Master::restart_special_lw_hit_motion_rate": "the motion module's rate",
+    "Demon::set_jostle_area_offset": "the fighter's common jostle area",
+    "Robot::create_burner_effect": "an effect",
+    "Robot::is_ownered_item": "the item manager, by object id",
+    "Purin::special_n_clear_copy_attack_data": "a per-player table in main, by entry id",
+    "Purin::special_n_remove_effect_flushing": "a status-work flag and an effect",
+    "Purin::special_n_req_effect_dash_smoke": "posture, ground and an effect",
+    "Link::set_item_hold_anim_for_script": "the item held and the fighter's common item-hold motion",
+    "Dedede::end_special_n_shot_object_hit": "status work and the battle object it names",
+    "EFlame::kirby_esword_update_lr": "a link event to linked objects",
+    "ELight::kirby_esword_update_lr": "a link event to linked objects",
+}
 
 
 @functools.lru_cache(maxsize=1)
@@ -195,13 +226,20 @@ def analyse(fighter, slot, smove):
                 if re.search(r"(?<![A-Za-z0-9])%s\b" % w, t):
                     work_outside.setdefault(w, []).append(other)
     # The status code's articles and the game scripts' (Duck Hunt's can is spawned by its ACMD).
-    articles = sorted(set(re.findall(r"(?<![A-Za-z0-9])(FIGHTER_[A-Z0-9]+_GENERATE_ARTICLE_[A-Z0-9_]+)", c)) | set(smove.get("articles") or []))
+    status_articles = sorted(set(re.findall(r"(?<![A-Za-z0-9])(FIGHTER_[A-Z0-9]+_GENERATE_ARTICLE_[A-Z0-9_]+)", c)))
+    articles = sorted(set(status_articles) | set(smove.get("articles") or []))
     # A COSMETIC article -- one whose agent has no hitbox in any script (Mario's Cappy has no scripts
-    # at all) -- can be left unspawned without changing the move; one with hitboxes is the move.
+    # at all), that is no item and makes nothing that hits (is_object) -- can be left unspawned
+    # without changing the move; any other is the move.
     detail = [article_detail(fighter, a) for a in articles]
-    cosmetic = [d for d in detail if d["hitboxes"] == 0]
-    articles_real = [d["const"] for d in detail if d["hitboxes"]]
-    specializer = sorted(set(re.findall(r"FighterSpecializer_[A-Za-z]+::([a-z0-9_]+)", c)))
+    move_agents = {d["agent"] for d in detail}
+    for d in detail:
+        if not d["hitboxes"]:
+            d["feeds"] = article_feeds(fighter, d, move_agents)
+    cosmetic = [d for d in detail if not is_object(d)]
+    articles_real = [d["const"] for d in detail if is_object(d)]
+    specializer = sorted(set(re.findall(r"FighterSpecializer_([A-Za-z]+::[a-z0-9_]+)", c)))
+    own_code = [s for s in specializer if s not in GENERIC_SPECIALIZER]
     # The ArticleModule calls the status code makes (lua_bind ..._impl), for the guard's scope.
     article_calls = sorted(set(re.findall(r"ArticleModule__([a-z0-9_]+?)_impl", c)))
     victim = bool(VICTIM.search(c))
@@ -218,9 +256,9 @@ def analyse(fighter, slot, smove):
     elif victim:
         tier = "grab"
         reasons.append("holds a victim: the victim's half is kind-keyed engine code")
-    elif specializer:
+    elif own_code:
         tier = "fighter-system"
-        reasons.append("calls %s's own code in main (%s)" % (fighter, ", ".join(specializer[:4])))
+        reasons.append("calls %s's own code in main (%s)" % (fighter, ", ".join(s.split("::")[1] for s in own_code[:4])))
     elif articles_real:
         tier = "articles"
         reasons.append("spawns %s" % ", ".join(a.split("_ARTICLE_")[-1].lower() for a in articles_real[:4]))
@@ -228,12 +266,14 @@ def analyse(fighter, slot, smove):
         tier = "self-contained"
         if cosmetic:
             reasons.append("its cosmetic article(s) are not spawned: %s" % ", ".join(d["name"] for d in cosmetic))
+    if specializer and not own_code:
+        reasons.append("its code in main (%s) touches only what every fighter has" % ", ".join(s.split("::")[1] for s in specializer[:4]))
     if missing_targets:
         reasons.append("changes to statuses outside this move (%s)" % ", ".join(t.split("_STATUS_KIND_")[-1].lower() for t in missing_targets[:4]))
     return {"tier": tier, "reasons": reasons, "statuses": statuses, "transitions": transitions,
             "missing_targets": missing_targets, "instance_work": work, "work_outside": work_outside,
-            "articles": articles, "article_detail": detail, "article_calls": article_calls,
-            "specializer": specializer, "victim": victim, "params": params[:60]}
+            "articles": articles, "status_articles": status_articles, "article_detail": detail, "article_calls": article_calls,
+            "specializer": specializer, "own_code": own_code, "victim": victim, "params": params[:60]}
 
 
 def host_work(host, kind):
@@ -259,8 +299,15 @@ def article_detail(fighter, const):
     (FIGHTER_NESS_GENERATE_ARTICLE_PK_FIRE) and the scripts, so the database, without them
     (ness_pkfire): read as `ness_pk_fire`, PK Fire had no hitboxes, passed as cosmetic, and a native
     Ness side special would have run with its pillar suppressed (2026-10-21)."""
-    import sqlite3
     name = const.split("_GENERATE_ARTICLE_")[-1].lower()
+    agent, n = agent_boxes(fighter, name)
+    return {"const": const, "name": name, "value": consts().get(const), "agent": agent, "hitboxes": n,
+            "item": article_item(fighter, const), "spawns": article_spawns(fighter, name)}
+
+
+def agent_boxes(fighter, name):
+    """(the agent an article's scripts are under, its hitbox count), matched without underscores."""
+    import sqlite3
     if fighter not in _AGENT_BOXES:
         sq = sqlite3.connect(gamedb.SQLITE)
         _AGENT_BOXES[fighter] = dict(sq.execute("select agent, count(*) from hitboxes where fighter=? group by agent", (fighter,)))
@@ -268,7 +315,76 @@ def article_detail(fighter, const):
     agent = "%s_%s" % (fighter, name)
     if agent not in boxes:
         agent = next((a for a in sorted(boxes) if a.replace("_", "") == agent.replace("_", "")), agent)
-    return {"const": const, "name": name, "value": consts().get(const), "agent": agent, "hitboxes": boxes.get(agent, 0)}
+    return agent, boxes.get(agent, 0)
+
+
+def article_item(fighter, const):
+    """The ITEM_KIND an article is, or None: an article id can make an item instead of a weapon
+    (Link's bomb, Diddy's banana, Simon's holy water), whose scripts are the item's and not the
+    fighter's, so it has no hitboxes in the fighter's agents and only looked cosmetic: Link's down
+    special passed as self-contained with its bomb suppressed (2026-10-21). An item is the move.
+
+    A weapon with no hitboxes of its own and an item of the fighter's own name is the item's carrier
+    (Robot's gyro, ITEM_KIND_ROBOTGYRO; Snake's grenade): the move too. Only the fighter's own name
+    there, because a bare one is a stage item's (Kirby's hammer flip is not ITEM_KIND_HAMMER)."""
+    c = consts()
+    prefix, name = const[len("FIGHTER_"):].split("_GENERATE_ARTICLE_")
+    bare = name[len("ITEM_"):] if name.startswith("ITEM_") else name
+    names = (bare, fighter.upper() + bare, prefix + bare)
+    if "WEAPON_KIND_%s_%s" % (fighter.upper(), name) in c or "WEAPON_KIND_%s_%s" % (prefix, name) in c:
+        if agent_boxes(fighter, name.lower())[1]:
+            return None
+        names = (fighter.upper() + bare, prefix + bare)
+    for cand in names:
+        k = "ITEM_KIND_" + cand
+        if k in c:
+            return k
+    flat = {n[len("ITEM_KIND_"):].replace("_", ""): n for n in c if n.startswith("ITEM_KIND_")}
+    for cand in names:
+        if cand.replace("_", "") in flat:
+            return flat[cand.replace("_", "")]
+    return None
+
+
+_SPAWN = re.compile(r"(?<![A-Za-z0-9])(WEAPON_[A-Z0-9_]+?_GENERATE_ARTICLE_[A-Z0-9_]+)|ArticleModule__generate_article[a-z_]*_impl|ItemModule__have_item_impl")
+
+
+def article_spawns(fighter, name):
+    """What an article's own status code spawns: the constants it names, or ["something"] for a
+    spawn call whose argument the dump does not name. Pikachu's thunder cloud has no hitboxes and
+    spawns the bolt (WEAPON_PIKACHU_CLOUD_GENERATE_ARTICLE_KAMINARI), so suppressing it as cosmetic
+    would have left Pikachu's down special with no thunder."""
+    root = os.path.join(STATUS_ROOT, "lua2cpp_%s.nro" % fighter, fighter)
+    if not os.path.isdir(root):
+        return []
+    d = next((x for x in sorted(os.listdir(root)) if x != fighter and x.replace("_", "") == name.replace("_", "")), None)
+    if d is None:
+        return []
+    found = set()
+    for dp, _dn, fn in os.walk(os.path.join(root, d)):
+        for x in fn:
+            if x.endswith(".c"):
+                for m in _SPAWN.finditer(open(os.path.join(dp, x), encoding="utf-8", errors="replace").read()):
+                    found.add(m.group(1) or "something")
+    if len(found) > 1:
+        found.discard("something")
+    return sorted(found)
+
+
+def article_feeds(fighter, detail, move_agents):
+    """The hitting agents named after an article (<agent>_*) that the move does not spawn itself:
+    Din's Fire's flame (zelda_dein) has no hitboxes and its blast (zelda_dein_s) does, and nothing
+    in Zelda's status code makes the blast, so the flame makes it. A blaster's bullet or a bow's
+    arrow the status code spawns itself, so those stay cosmetic."""
+    flat = detail["agent"].replace("_", "")
+    return sorted(a for a, n in _AGENT_BOXES.get(fighter, {}).items()
+                  if n and a != detail["agent"] and a.replace("_", "").startswith(flat) and a not in move_agents)
+
+
+def is_object(detail):
+    """Whether an article is the move rather than cosmetic: it hits, it is an item, its own code
+    spawns something, or it makes a hitting agent the move does not spawn itself."""
+    return bool(detail["hitboxes"] or detail.get("item") or detail.get("spawns") or detail.get("feeds"))
 
 
 def collisions(host, ports):
@@ -326,6 +442,63 @@ def common_nonspecial(fighter, status_dir):
     return not rest.startswith(("SPECIAL_", "FINAL"))
 
 
+# The ArticleModule calls an item made by the item route (native_plan) may get.
+ITEM_ROUTE_CALLS = {"is_generatable", "generate_article_have_item"}
+
+_RESET_CALL = re.compile(r"WorkModule__(off_flag|on_flag|set_int|set_float|[a-z_]+)_impl\(this->moduleAccessor,([^;]*)\);")
+_CONTROL = re.compile(r"\b(if|while|for|switch|goto)\b")
+
+
+def reset_ops(src, status_dir, const):
+    """[(line, op, value)] when every use of instance-work `const` in the source's override of a
+    common status is a reset to a literal in a line with no control flow -- Wolf's Landing main is
+    off_flag(ILLUSION_LANDING); off_flag(REFLECTOR_LANDING); then common's own Landing -- and None
+    when any use is anything else (a read, a value computed, a branch). Ghidra's shape: each
+    argument is an L2CValue built from the literal or the constant, then as_integer / as_number
+    into the variable the call takes."""
+    sdir = os.path.join(STATUS_ROOT, "lua2cpp_%s.nro" % src, src, src, "status", status_dir)
+    out = []
+    for fn in sorted(os.listdir(sdir)):
+        if not fn.endswith(".c"):
+            continue
+        text = open(os.path.join(sdir, fn), encoding="utf-8", errors="replace").read()
+        if not re.search(r"(?<![A-Za-z0-9])_?%s\b" % const, text):
+            continue
+        # A status line, which the character can register: not main_loop, the function a main
+        # line hands the engine, which runs every frame where no line wrapper is.
+        if fn[:-2] not in LINE_RUST:
+            return None
+        body = text[text.find("{") + 1:text.rfind("}")]
+        if _CONTROL.search(body):
+            return None
+        # And one that wraps common's own function for the line (Wolf's Landing main ends in
+        # L2CFighterCommon::status_Landing): then the host has the line too, through common, to run
+        # after the resets. (work/rea/common-statusmap.txt is empty, so the map cannot say.)
+        if not re.search(r"lua2cpp::L2CFighterCommon::(?:sub_)?status_", body):
+            return None
+        stack_of = dict(re.findall(r"(\w+) = (?:\(\w+\))?lib::L2CValue::as_(?:integer|number|bool)\((\w+)\);", body))
+        built = {}
+        for m in re.finditer(r"lib::L2CValue::L2CValue\s*\((\w+),([^;]*)\);|" + _RESET_CALL.pattern, body):
+            if m.group(1):
+                built[m.group(1)] = m.group(2).strip()
+                continue
+            op, args = m.group(3), [a.strip() for a in m.group(4).split(",")]
+            ids = [built.get(stack_of.get(a, ""), a) for a in args]
+            if not any(re.fullmatch(r"_?%s" % const, x) for x in ids):
+                continue
+            if op in ("off_flag", "on_flag") and len(ids) == 1:
+                out.append((fn[:-2], op, None))
+                continue
+            if op in ("set_int", "set_float") and len(ids) == 2 and re.fullmatch(r"-?\d+(?:\.\d+)?(?:e-?\d+)?", ids[0]):
+                out.append((fn[:-2], op, float(ids[0])))
+                continue
+            return None
+        # every mention of the constant must have been one of those calls
+        if len(re.findall(r"(?<![A-Za-z0-9])_?%s\b" % const, body)) != sum(1 for o in out if o[0] == fn[:-2]):
+            return None
+    return out
+
+
 def native_plan(src, slot, host, need, clone_articles=False):
     """What running the source's own status code for one move on the host takes, or why it cannot.
 
@@ -340,12 +513,39 @@ def native_plan(src, slot, host, need, clone_articles=False):
     import generate
     plan = {"source": src, "slot": slot, "lines": [], "blank": [], "params": [], "problems": [],
             "kinds": sorted({st["value"] for st in need.get("statuses", []) if st.get("value") is not None}),
-            "suppressed": [d["name"] for d in need.get("article_detail", []) if not d["hitboxes"]], "clone": []}
+            "suppressed": [d["name"] for d in need.get("article_detail", []) if not is_object(d)], "clone": []}
     # A move whose articles are the move (a projectile) runs natively when every one of them can be
     # cloned (generate.article_plan): the guard then hands the source's code its clone.
     tier = need.get("tier")
+    # AN ITEM, made and held by the two calls Link's down special makes (is_generatable, then
+    # generate_article_have_item): inside the native status those become ItemModule calls for the
+    # source's OWN item (templates/native.rs, `item`). The code picks its bomb by fighter kind and
+    # falls back to Link's on any other, so every item id the move names maps to the source's own:
+    # Toon Link's down special on Fox holds Toon Link's bomb. Anything else done to an item refuses.
+    items = [d for d in need.get("article_detail", []) if d.get("item")]
+    # Made BY THAT CALL in the status code: Diddy's banana and R.O.B.'s gyro come out of their
+    # scripts or main, where the route never sees them, and would be missing again.
+    calls = set(need.get("article_calls", []))
+    if (tier == "articles" and clone_articles and items and "generate_article_have_item" in calls and calls <= ITEM_ROUTE_CALLS
+            and all(d["const"] in need.get("status_articles", []) for d in items)):
+        own = next((d["item"] for d in items if d["const"].startswith("FIGHTER_%s_" % src.upper())), None)
+        kind = consts().get(own) if own else None
+        if kind is not None:
+            plan["items"] = [(d["value"], kind, own) for d in items]
+            need = dict(need, article_detail=[d for d in need["article_detail"] if not d.get("item")])
+            if not any(is_object(d) for d in need["article_detail"]):
+                tier = "self-contained"
     if tier == "articles" and clone_articles:
-        real = [d for d in need.get("article_detail", []) if d["hitboxes"]]
+        real = [d for d in need.get("article_detail", []) if is_object(d)]
+        # An article that makes another (the thunder cloud its bolt, Din's flame its blast) does it
+        # through its own article table, and a clone carries neither the child's files nor a clone of
+        # it: refused until children are cloned with their parent.
+        parents = [d for d in real if d.get("spawns") or d.get("feeds")]
+        if parents:
+            plan["problems"] += ["article %s: makes %s itself, and a clone's own articles are not cloned yet" % (
+                d["name"], ", ".join(x.split("_ARTICLE_")[-1].lower() if "_ARTICLE_" in x else x for x in (d.get("spawns") or d.get("feeds"))[:3]))
+                for d in parents]
+            return plan
         plans = [(d, generate.article_plan(src, d["const"])) for d in real]
         bad = [(d, p) for d, p in plans if not p.get("ok")]
         if bad:
@@ -375,10 +575,20 @@ def native_plan(src, slot, host, need, clone_articles=False):
         # other specials and its Final Smash never run here unless they are ported natively from it,
         # and then they share the same side table, as on the source.
         harmful = [d for d in need.get("work_outside", {}).get(w, []) if common_nonspecial(src, d)]
-        if harmful:
+        # ONLY RESET THERE: the source's override of that common status sets the slot to a literal
+        # and nothing more (Wolf's Landing clears his reflector-landing flag, then runs common's
+        # Landing). The character makes the same resets on that line itself, before the host's own
+        # line runs (templates/native.rs, `resets`), and the slot is shared like any other.
+        ops = {d: reset_ops(src, d, w) for d in harmful}
+        bad = [d for d in harmful if ops[d] is None or kind_const(src, d)[1] is None]
+        if bad:
             plan["problems"].append("its %s is also used by %s's %s" % (
-                w.split("_INSTANCE_WORK_ID_")[-1].lower(), src, ", ".join(harmful[:3])))
+                w.split("_INSTANCE_WORK_ID_")[-1].lower(), src, ", ".join(bad[:3])))
             continue
+        for d in harmful:
+            for line, op, value in ops[d]:
+                plan.setdefault("resets", []).append({"kind": kind_const(src, d)[1], "status": d, "line": line, "op": op,
+                                                      "id": v, "value": value or 0.0, "work": w})
         hostmine = host_work(host, kind)
         if v in hostmine:
             # The host's own slot, with the host's own meaning: kept in the side table too, but only
@@ -393,6 +603,10 @@ def native_plan(src, slot, host, need, clone_articles=False):
         plan["problems"].append("changes to statuses outside this move (%s)" % ", ".join(
             t.split("_STATUS_KIND_")[-1].lower() for t in need["missing_targets"][:4]))
     src_lines, host_lines, common_lines = lines_by_value(src), lines_by_value(host), lines_by_value("common")
+    # The host has a line there to run after the resets: its own, or common's, which the source's
+    # line wraps (reset_ops).
+    for r in plan.get("resets", []):
+        r["host_line"] = True
     for st in need.get("statuses", []):
         v = st.get("value")
         if v is None:

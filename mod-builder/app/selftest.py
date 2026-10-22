@@ -46,6 +46,11 @@ COMBOS = [
     # Needs Ness's pkfire motion list and param files in work/builder/vanilla (fetched once).
     ("a class-dirty weapon, its donor's object made at fighter setup", "fox", {"sideb": "ness"},
      {"native_specials": True, "clone_articles": True, "effects": "source"}),
+    # Wolf's down special: its resets on Landing and five more common lines, wrapping Fox's own.
+    ("a source's resets on common status lines", "fox", {"downb": "wolf", "upb": "rockman"},
+     {"native_specials": True, "remap_statuses": True}),
+    ("an item made through ItemModule (the item route)", "fox", {"downb": "link"},
+     {"native_specials": True, "clone_articles": True}),
 ]
 
 
@@ -104,7 +109,7 @@ def main():
         for n, (what, host, moves, opts) in enumerate(COMBOS):
             cid = "combo%d" % n
             # Below the library's own Fox characters (c80 and up), inside the 8-127 a slot may use.
-            spec = {"id": cid, "name": "Combo %d" % n, "name_id": cid, "host": host, "base": 60 + n, "colours": 1,
+            spec = {"id": cid, "name": "Combo %d" % n, "name_id": cid, "host": host, "base": 30 + n, "colours": 1,
                     "moves": moves, "stats": {}, "options": opts}
             qpath = os.path.join(generate.OUT_ROOT, cid, "quarantine.json")
             if os.path.isfile(qpath):
