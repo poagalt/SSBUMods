@@ -154,7 +154,9 @@ def host_kinds(host):
     return out
 
 
-TRANSITION = re.compile(r"(?<![A-Za-z0-9])(FIGHTER_[A-Z0-9]+_STATUS_KIND_[A-Z0-9_]+)")
+# A status kind the code names -- not one followed by a field access, which is Ghidra mislabelling a
+# global (Zelda's Final pre reads `FIGHTER_LITTLEMAC_STATUS_KIND_SPECIAL_N_MAX_DASH_TURN._4_4_`).
+TRANSITION = re.compile(r"(?<![A-Za-z0-9])(FIGHTER_[A-Z0-9]+_STATUS_KIND_[A-Z0-9_]+)(?![A-Za-z0-9_.])")
 
 
 def closure_dirs(fighter, dirs, cap=24):
@@ -210,7 +212,11 @@ def analyse(fighter, slot, smove):
     # Ghidra writes the constants with a leading underscore (_FIGHTER_MARIO_GENERATE_ARTICLE_CAPPY),
     # and \b does not fall between "_" and "F": a word boundary missed every one of them, which is how
     # Mario's up-B passed as article-free and spawned Fox's Arwing shot on hardware (2026-10-21).
-    transitions = sorted(t for t in set(re.findall(r"(?<![A-Za-z0-9])(FIGHTER_[A-Z0-9]+_STATUS_KIND_[A-Z0-9_]+)", c)) if not t.endswith("_NUM"))
+    # Kirby's copy-ability kinds in another fighter's code are its branch for being Kirby (Jigglypuff's
+    # Rollout goes to FIGHTER_KIRBY_STATUS_KIND_PURIN_SPECIAL_N_ROLL when the fighter is Kirby), taken
+    # on no other host, and on a Kirby host they are its own statuses.
+    transitions = sorted(t for t in set(TRANSITION.findall(c)) if not t.endswith("_NUM")
+                         and not (fighter != "kirby" and t.startswith("FIGHTER_KIRBY_STATUS_KIND_")))
     missing_targets = [t for t in transitions if t not in own_kinds]
     work = sorted(set(re.findall(r"(?<![A-Za-z0-9])(FIGHTER_[A-Z0-9]+_INSTANCE_WORK_ID_[A-Z0-9_]+)", c)))
     # Which of those the fighter's OTHER statuses also touch: a flag the move sets and its landing

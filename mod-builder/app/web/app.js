@@ -152,6 +152,19 @@ async function rebuildDb() {
     if (j.state === "done") { await loadDb(); toast("Game Database rebuilt", "good"); render(); }
   });
 }
+// Every article file the native specials wait on, in one pull from the running game
+// (fetch_articles.py): the move browser judges every special again when it is in.
+async function fetchArticles() {
+  let job;
+  try { job = await api("/api/fetch-articles", { method: "POST" }); } catch (e) { toast(e.message, "bad"); return; }
+  toast("Pulling every article file the native specials wait on. Smash must be running.", "info", 5000);
+  followJob(job.id, async (j) => {
+    if (j.state === "running") return;
+    toast("Article files " + (j.state === "done" ? "fetched" : "not all fetched: see Jobs"), j.state === "done" ? "good" : "bad", 5000);
+    S.ui.fits = {};
+    if (S.ui.drawerMode === "browser") drawBrowser();
+  });
+}
 function hostStats(host) { return (S.db.stats.rows[host] || {}); }
 function moveOf(fighter, slot) { return ((S.db.moves[fighter] || {})[slot]) || null; }
 
@@ -746,6 +759,12 @@ function drawBrowser() {
     special ? h("label", { class: "row", title: "Class-3 moves whose own code can run on " + fname(S.cur.host) + " (with remapping where it says so)" },
       h("input", { type: "checkbox", checked: b.nativeOnly, onchange: (e) => { b.nativeOnly = e.target.checked; drawBrowser(); } }), "runs natively") : null,
     special && S.ui.fits[fitKey] === null ? h("span", { class: "muted" }, h("span", { class: "spinner" }), " judging each move's fit…") : null,
+    (() => {
+      const waiting = special ? Object.values(S.ui.fits[fitKey] || {}).filter((x) => /not on disk/.test(x.why || "")).length : 0;
+      return waiting ? h("button", { class: "small", onclick: fetchArticles,
+        title: "Pull every article file the native specials wait on (all slots, all hosts) from the running game, in one go" },
+        "Fetch article files (" + waiting + " here wait on them)") : null;
+    })(),
     h("span", { class: "muted", title: "Startup and FAF are game frames, as frame data lists them. * marks a move that changes its own speed (FT_MOTION_RATE)." }, list.length + " fighters · ↑↓ to move, Enter to use"),
     h("span", { class: "spacer" }),
     h("button", { onclick: () => { edit((x) => { delete x.moves[slotId]; }); closeDrawer(); } }, "Use the host's"),

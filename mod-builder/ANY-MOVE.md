@@ -144,12 +144,17 @@ Each stage is proven on hardware before the next widens the set.
      Trainer's down specials, Kazuya's side and up specials, and Mega Man's and Mr. Game &
      Watch's up specials.
    * A move also takes the source's own statuses it changes to (`needs.closure_dirs`).
-   * On Fox all of that plus remapping takes the native ports from 60 to 143 of the 329 specials
-     (43%, 2026-10-21, after the stricter cosmetic test above, the resets below and the item
+   * On Fox all of that plus remapping takes the native ports from 60 to 145 of the 329 specials
+     (44%, 2026-10-21, after the stricter cosmetic test above, the resets below and the item
      route). The next blockers, by the first problem each meets: article files not yet fetched
      from the game (85; `app/fetch_articles.py` lists all 1,272 for one pull), grabs (30),
-     fighter-system calls (24), changes to statuses outside the move (12), items (12), instance
-     work a common status override reads (8), and articles that make articles (8).
+     fighter-system calls (26), items (12), instance work a common status override reads (8),
+     articles that make articles (8), and changes to statuses outside the move (8: the Pokemon
+     Trainer and Pyra/Mythra swaps, Kirby's copy, Ken's landing, which his map registers and the
+     dump lacks, and Popo's jump).
+   * A status name followed by a field access is not a change of status: Ghidra mislabels a global
+     in Zelda's specials as `FIGHTER_LITTLEMAC_STATUS_KIND_SPECIAL_N_MAX_DASH_TURN._4_4_`. Nor are
+     Kirby's copy-ability kinds in another fighter's code, its branch for being Kirby.
 3. **Status-kind remapping** (built 2026-10-21, the `remap_statuses` option; awaiting its hardware
    test, "Remap Test": Fox with Captain Falcon's side special, Marth's down special and Meta
    Knight's up special, all three collision-blocked before). A colliding status is installed at a

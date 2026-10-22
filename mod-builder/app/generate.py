@@ -692,7 +692,10 @@ RESIDUE = re.compile(r"_Unwind_Resume|\bloc\.imp\b|method[a-z0-9_]*::|operator[=
                      r"|^\s*[a-z_][a-z0-9_]*\(\);\s*$"
                      # A frame or wait whose first argument is a number, not the lua state: the
                      # dump's reading of a jump table (Robin's nair: `frame(272, 608, 34);`).
-                     r"|^\s*(?:frame|wait)\(\s*-?\d")
+                     r"|^\s*(?:frame|wait)\(\s*-?\d"
+                     # An enum path printed with one colon, from a condition the dump lost its `if`
+                     # around (Corrin's down-air landing: `FighterCategory:*METAMON`).
+                     r"|[A-Za-z]:\*[A-Z]")
 
 
 # Where the dump's call shape and skyline-smash's binding disagree, the binding's, each one read

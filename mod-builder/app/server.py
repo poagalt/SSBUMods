@@ -209,6 +209,39 @@ def fetch_vanilla(job, spec):
     return {"ok": True, "fetched": len(need)}
 
 
+def fetch_articles(job):
+    """Every file the native specials' clonable articles wait on, in one pull from the running game
+    (app/fetch_articles.py's list): one console session instead of one per character."""
+    import fetch_articles as fa
+    want = fa.missing_files(db())
+    if not want:
+        job.log("every article file is on disk already")
+        return {"ok": True, "fetched": 0}
+    with open(fa.OUT, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write("".join(p + "\n" for p in sorted(want)))
+    bash = shutil.which("bash") or next((b for b in ("C:/Program Files/Git/bin/bash.exe", "C:/Program Files (x86)/Git/bin/bash.exe")
+                                         if os.path.isfile(b)), None)
+    if not bash:
+        return {"ok": False, "errors": ["bash (Git for Windows) is needed to run tools/arc-fetch.sh"]}
+    job.log("pulling %d file(s) for %d special(s) from the running game into %s" % (
+        len(want), len({u for us in want.values() for u in us}), os.path.relpath(generate.VANILLA, ROOT)))
+    p = subprocess.Popen([bash, "tools/arc-fetch.sh", os.path.relpath(fa.OUT, ROOT).replace(os.sep, "/"),
+                          os.path.relpath(generate.VANILLA, ROOT).replace(os.sep, "/")],
+                         cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", errors="replace",
+                         env=dict(os.environ, MSYS_NO_PATHCONV="1"))
+    for line in p.stdout:
+        job.log(line.rstrip("\n"))
+    rc = p.wait()
+    with FITS_LOCK:
+        FITS.clear()
+    left = fa.missing_files(db())
+    if left:
+        return {"ok": False, "errors": ["%d file(s) still missing (rc %d): is Smash running, with libarc_network in the "
+                                        "skyline plugins?" % (len(left), rc)]}
+    job.log("all %d file(s) on disk: the move browser judges the specials again" % len(want))
+    return {"ok": True, "fetched": len(want)}
+
+
 def build_plugin(job, char_id):
     """The character's plugin, built with quarantine (generate.build)."""
     spec = json.load(open(os.path.join(CHARS, char_id + ".json"), encoding="utf-8"))
@@ -636,6 +669,9 @@ class Handler(BaseHTTPRequestHandler):
                 if hasattr(os, "startfile"):
                     os.startfile(d)  # the server is local, and this opens the folder on this machine
                 return self.send(200, {"ok": True, "path": d})
+            if path == "/api/fetch-articles":
+                job = start_job("fetch-articles", "_articles", fetch_articles)
+                return self.send(200, job.view())
             m = re.match(r"^/api/fetch-vanilla/([^/]+)$", path)
             if m and SAFE_ID.match(m.group(1)):
                 spec = json.load(open(os.path.join(CHARS, m.group(1) + ".json"), encoding="utf-8"))

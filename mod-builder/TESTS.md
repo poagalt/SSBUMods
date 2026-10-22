@@ -37,5 +37,6 @@ Restart Smash, then test in the table's order, Item Test last. The logs to read 
 `sd:/ultimate/mod-builder/`. If CSK stops the game booting, `python -I tools/install-plugin.py csk --remove --go`
 moves it to `/ultimate/disabled/` and Rat of Doom falls back to its own rows.
 
-Optional, with Smash running: `python -I mod-builder/app/fetch_articles.py`, then the `tools/arc-fetch.sh`
-line it prints, pulls the 1,272 article files that 85 more native specials wait on.
+Optional, with Smash running: the move browser's "Fetch article files" button (on any special whose
+list has a move waiting on them), or `python -I mod-builder/app/fetch_articles.py` and the
+`tools/arc-fetch.sh` line it prints, pulls the 1,272 article files that 85 more native specials wait on.
