@@ -249,14 +249,26 @@ def work_term(host, kind):
     return c.get("FIGHTER_%s_INSTANCE_WORK_ID_%s_TERM" % (host.upper(), k), c.get("FIGHTER_INSTANCE_WORK_ID_%s_TERM" % k, 0))
 
 
+_AGENT_BOXES = {}
+
+
 def article_detail(fighter, const):
-    """{const, name, value, agent, hitboxes} for one of a fighter's article constants."""
+    """{const, name, value, agent, hitboxes} for one of a fighter's article constants.
+
+    THE AGENT IS MATCHED WITHOUT UNDERSCORES. The constant spells the article with them
+    (FIGHTER_NESS_GENERATE_ARTICLE_PK_FIRE) and the scripts, so the database, without them
+    (ness_pkfire): read as `ness_pk_fire`, PK Fire had no hitboxes, passed as cosmetic, and a native
+    Ness side special would have run with its pillar suppressed (2026-10-21)."""
     import sqlite3
     name = const.split("_GENERATE_ARTICLE_")[-1].lower()
+    if fighter not in _AGENT_BOXES:
+        sq = sqlite3.connect(gamedb.SQLITE)
+        _AGENT_BOXES[fighter] = dict(sq.execute("select agent, count(*) from hitboxes where fighter=? group by agent", (fighter,)))
+    boxes = _AGENT_BOXES[fighter]
     agent = "%s_%s" % (fighter, name)
-    sq = sqlite3.connect(gamedb.SQLITE)
-    n = sq.execute("select count(*) from hitboxes where fighter=? and agent=?", (fighter, agent)).fetchone()[0]
-    return {"const": const, "name": name, "value": consts().get(const), "agent": agent, "hitboxes": n}
+    if agent not in boxes:
+        agent = next((a for a in sorted(boxes) if a.replace("_", "") == agent.replace("_", "")), agent)
+    return {"const": const, "name": name, "value": consts().get(const), "agent": agent, "hitboxes": boxes.get(agent, 0)}
 
 
 def collisions(host, ports):

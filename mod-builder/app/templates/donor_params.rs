@@ -37,6 +37,13 @@ pub struct Donor {
     /// both objects when the refcount is 0 and NEITHER when it is not, so a real donor that joins
     /// after this character made the entry relies on this one being made too.
     pub expr: u64,
+    /// The character's own copies of those two (fighter/<host>/param/<id>_<donor>_*.prc), which load
+    /// with every fighter of the host kind; 0 when the weapon needs no object before the match starts.
+    pub copy_vl: u64,
+    pub copy_expr: u64,
+    /// Made at fighter setup: the weapon's class reads the entry, and pooled weapons get their kind
+    /// while the match loads.
+    pub setup: bool,
 }
 
 include!("donor_params_table.rs");
@@ -56,6 +63,8 @@ const NO_FILE: u32 = 0xff_ffff;
 
 static mut FILE_IDS: [u32; 16] = [NO_FILE; 16];
 static mut EXPR_IDS: [u32; 16] = [NO_FILE; 16];
+static mut COPY_IDS: [u32; 16] = [NO_FILE; 16];
+static mut COPY_EXPR_IDS: [u32; 16] = [NO_FILE; 16];
 static mut MADE: [bool; 16] = [false; 16];
 static mut DECLINED: [bool; 16] = [false; 16];
 static mut INSTANCE: usize = 0;
@@ -99,8 +108,15 @@ pub unsafe fn ensure(i: usize) -> bool {
         if d.expr != 0 {
             lookup(&mut EXPR_IDS[i], d.expr);
         }
-        log(format!("{}'s vl.prc: file {:#x}, expression_vl.prc: file {:#x}", d.name, FILE_IDS[i], EXPR_IDS[i]));
-        if FILE_IDS[i] == NO_FILE {
+        if d.copy_vl != 0 {
+            lookup(&mut COPY_IDS[i], d.copy_vl);
+        }
+        if d.copy_expr != 0 {
+            lookup(&mut COPY_EXPR_IDS[i], d.copy_expr);
+        }
+        log(format!("{}'s vl.prc: file {:#x}, expression_vl.prc: file {:#x}; this character's copies: {:#x}, {:#x}",
+                    d.name, FILE_IDS[i], EXPR_IDS[i], COPY_IDS[i], COPY_EXPR_IDS[i]));
+        if FILE_IDS[i] == NO_FILE && COPY_IDS[i] == NO_FILE {
             return false;
         }
     }
@@ -112,18 +128,25 @@ pub unsafe fn ensure(i: usize) -> bool {
     lock(inst + MUTEX);
     let refcount = (inst + REFCOUNT + d.kind as usize * STRIDE) as *mut i32;
     if *refcount == 0 {
-        let parsed = create(inst, d.kind, &FILE_IDS[i]);
-        if EXPR_IDS[i] != NO_FILE {
-            create_expression(inst, d.kind, &EXPR_IDS[i]);
-        }
-        *refcount = 1;
-        if parsed {
-            if !MADE[i] {
-                MADE[i] = true;
-                log(format!("{}'s param object made from its vl.prc (kind {})", d.name, d.kind));
+        // The donor's own file first, so a donor with modded params keeps them when it is loaded
+        // anyway; then this character's copy, which is in memory whenever the host kind is.
+        for (vl, ex, which) in [(FILE_IDS[i], EXPR_IDS[i], "its vl.prc"), (COPY_IDS[i], COPY_EXPR_IDS[i], "this character's copy")] {
+            if vl == NO_FILE {
+                continue;
             }
-        } else {
-            // Not resident yet: the object is empty, so it must not stay.
+            let parsed = create(inst, d.kind, &vl);
+            if ex != NO_FILE {
+                create_expression(inst, d.kind, &ex);
+            }
+            *refcount = 1;
+            if parsed {
+                if !MADE[i] {
+                    MADE[i] = true;
+                    log(format!("{}'s param object made from {} (kind {})", d.name, which, d.kind));
+                }
+                break;
+            }
+            // Not resident: the object is empty, so it must not stay.
             release(inst, d.kind);
         }
     }
@@ -160,11 +183,29 @@ fn log(line: String) {
     }
 }
 
+/// Fighter vtable +0x18 (main 0x60b6b0), as Rat of Doom's stats hook it: the fighter's setup, during
+/// which pooled weapons are given their kind. Before it runs, any fighter of the host kind gets the
+/// setup-mode donors' objects.
+#[skyline::hook(offset = 0x60b6b0)]
+unsafe fn fighter_setup(fighter: *mut u8, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64) -> u64 {
+    if !fighter.is_null() && *(fighter.add(0xc) as *const i32) == HOST_KIND {
+        for i in 0..DONORS.len() {
+            if DONORS[i].setup && !ensure(i) {
+                log(format!("{}'s param object could not be made at setup (no file in memory)", DONORS[i].name));
+            }
+        }
+    }
+    call_original!(fighter, a1, a2, a3, a4, a5, a6, a7)
+}
+
 pub fn install() {
     if DONORS.is_empty() {
         return;
     }
     install_guards();
+    if DONORS.iter().any(|d| d.setup) {
+        skyline::install_hook!(fighter_setup);
+    }
     smashline::Agent::new(crate::articles::HOST)
         .set_costume(crate::COSTUMES.to_vec())
         .on_start(on_start)

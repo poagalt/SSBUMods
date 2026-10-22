@@ -65,6 +65,9 @@ ap.add_argument("--costumes", default="RAT_COSTUMES", help="the costume list's c
 ap.add_argument("--name", default="ratofdoom", help="the row's name_id, which names its portraits")
 ap.add_argument("--listing", help="the mod's files, one relative path per line, instead of walking ship/")
 ap.add_argument("--out", help="where to write config.json (default: ship/config.json)")
+ap.add_argument("--cmn-extra", default="",
+                help="shipped files, comma-separated, to declare under fighter/<fighter>/cmn so they load with "
+                     "every fighter of the kind (mod-builder/app's copies of a donor's vl.prc)")
 ap.add_argument("--costume-list", help="the row's costumes as a comma list (mod-builder/app's characters, "
                 "whose rows are data rather than consts in charaslot/mod.rs)")
 args = ap.parse_args()
@@ -408,7 +411,20 @@ for p in sorted(arc):
 TRANSPLANT = "effect/fighter/%s/transplant/" % FIGHTER
 transplant = sorted(p for p in shipped if p.startswith(TRANSPLANT))
 if transplant:
-    new_dir_files["fighter/%s/cmn" % FIGHTER] = transplant
+    new_dir_files.setdefault("fighter/%s/cmn" % FIGHTER, []).extend(transplant)
+
+# ---- files every fighter of the kind loads (--cmn-extra) ------------------------------------------
+#
+# mod-builder/app ships a COPY of a cloned weapon's donor's vl.prc under a new path, so the donor's
+# param object can be made while the match loads (templates/donor_params.rs). Only shipped files:
+# a vanilla path listed here without the mod shipping it would be rewritten by ARCropolis as an SD
+# file and break for every fighter (add_files_to_directory).
+for p in [x for x in args.cmn_extra.split(",") if x]:
+    if p not in shipped:
+        die("--cmn-extra %s is not a shipped file" % p)
+    new_dir_files.setdefault("fighter/%s/cmn" % FIGHTER, [])
+    if p not in new_dir_files["fighter/%s/cmn" % FIGHTER]:
+        new_dir_files["fighter/%s/cmn" % FIGHTER].append(p)
 
 for v in share_to_added.values():
     v.sort()

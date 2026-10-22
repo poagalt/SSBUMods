@@ -818,6 +818,8 @@ def bad_binding_call(line):
         args = split_args(line[m.end():i - 1])
         if args and args[0] == "agent.module_accessor" and len(args) - 1 != len(params):
             return True
+        if "%s::%s" % (ns, fn) in OPAQUE_FNS:
+            return True
     return False
 BARE_ARGN = re.compile(r"^\s*[A-Z][A-Z0-9_]*_arg\d+\(")
 
@@ -1012,6 +1014,14 @@ _BINDINGS = None
 MODULE_FNS = {}   # binding namespace -> every function it has (binding_params fills it)
 
 
+# Binding parameter types the crate cannot build a value of: bindgen's placeholders for the game's
+# enum classes (`pub struct SpecialPaintKind { pub _address: u8 }`). A 1-byte struct passed where the
+# game reads a 32-bit enum leaves the upper bits undefined, so no cast stands for the dump's constant.
+OPAQUE = set()
+# "Module::fn" for the bindings that take one BY VALUE (a pointer to one passes fine).
+OPAQUE_FNS = set()
+
+
 def binding_params():
     """{"ControlModule::set_rumble": ["Hash40", "c_int", ...]}: each lua_bind module function's
     parameter types after the accessor, read from skyline-smash's own cpp.rs at the revision Rat of
@@ -1033,6 +1043,7 @@ def binding_params():
         return _BINDINGS
     stack, depth = [], 0
     text = open(src, encoding="utf-8", errors="replace").read()
+    OPAQUE.update(re.findall(r"pub struct ([A-Za-z0-9_]+) \{\s*pub _address: u8,\s*\}", text))
     # Modules by brace depth: `pub mod X {` opens one, its matching `}` closes it. The braces in
     # link_name strings ("\u{1}...") come in pairs and leave the depth as they found it.
     for fm in re.finditer(r"pub mod ([A-Za-z0-9_]+) \{|pub fn ([a-z0-9_]+)\(\s*([^)]*)\)|\{|\}", text):
@@ -1045,6 +1056,8 @@ def binding_params():
                 MODULE_FNS.setdefault(stack[-1][0], set()).add(fm.group(2))
             if stack and stack[-1][0].endswith("Module") and params and "BattleObjectModuleAccessor" in params[0]:
                 _BINDINGS.setdefault("%s::%s" % (stack[-1][0], fm.group(2)), [t.split("::")[-1] for t in params[1:]])
+                if any(not t.startswith("*") and t.split("::")[-1] in OPAQUE for t in params[1:]):
+                    OPAQUE_FNS.add("%s::%s" % (stack[-1][0], fm.group(2)))
         elif fm.group(0) == "{":
             depth += 1
         else:
@@ -1081,6 +1094,10 @@ def fit_types(line):
                 a = raw_hash40(a)
             elif t == "f32" and re.fullmatch(r"-?\d+", a):
                 a += ".0"
+            elif t in ("c_int", "i32", "c_uint", "u32", "u64", "c_ulong", "i64") and re.fullmatch(r"-?\d+\.0+", a):
+                # A whole number the dump printed as a float, where the binding takes an integer
+                # (Banjo's set_captured_same_time_attack_damage_mul(0.0, 0.25): its first is an id).
+                a = a.split(".")[0]
             elif t in WIDE and re.fullmatch(r"\*[A-Z][A-Z0-9_]*", a):
                 # A lua const reads as i32; a binding wanting another integer type gets a cast.
                 a = "%s as %s" % (a, WIDE[t])
@@ -1689,7 +1706,7 @@ def generate(spec, db=None, progress=None):
             fh.write("];\n")
         shutil.copyfile(os.path.join(HERE, "templates", "donor_params.rs"), os.path.join(plugin, "src", "donor_params.rs"))
         with open(os.path.join(plugin, "src", "donor_params_table.rs"), "w", encoding="utf-8", newline="\n") as fh:
-            fh.write(donor_params_table(clones, spec["id"]))
+            fh.write(donor_params_table(clones, spec["id"], enum_int("FIGHTER_KIND_" + host.upper()), host, name_id))
     native_fns, native_regs = [], []
     if native_ports:
         shutil.copyfile(os.path.join(HERE, "templates", "native.rs"), os.path.join(plugin, "src", "native.rs"))
@@ -1862,6 +1879,23 @@ def generate(spec, db=None, progress=None):
                 shutil.copyfile(os.path.join(VANILLA, *path.split("/")), dst)
         rep.say("article %s: %d file(s) in %d costume folder(s)" % (cl["name"], len(cl["files"]), len(host_costume_dirs) + len(costumes)))
 
+    # THE DONOR PARAM FILES of the weapons cloned in setup mode, as copies under new paths that load
+    # with every fighter of the host kind (gen-config --cmn-extra; never the donor's own path).
+    cmn_extra = []
+    for cl in clones:
+        dp = cl.get("donor_params")
+        if not dp or not dp.get("setup"):
+            continue
+        for src_path in dp["param_files"]:
+            dst = donor_copy_path(host, name_id, dp["donor"], src_path)
+            if dst in cmn_extra:
+                continue
+            os.makedirs(os.path.join(mod, *dst.split("/")[:-1]), exist_ok=True)
+            shutil.copyfile(os.path.join(VANILLA, *src_path.split("/")), os.path.join(mod, *dst.split("/")))
+            cmn_extra.append(dst)
+        rep.say("donor params for %s's %s: made at fighter setup from %s" % (dp["donor"], cl["art"], ", ".join(
+            donor_copy_path(host, name_id, dp["donor"], x) for x in dp["param_files"])))
+
     # config.json, from the files actually generated.
     listing = os.path.join(work, "listing.txt")
     files = []
@@ -1871,7 +1905,8 @@ def generate(spec, db=None, progress=None):
     with open(listing, "w", encoding="utf-8", newline="\n") as fh:
         fh.write("".join(p + "\n" for p in sorted(files)))
     r = subprocess.run([sys.executable, "-I", GEN_CONFIG, "--fighter", host, "--costume-list", ",".join(map(str, costumes)),
-                        "--name", name_id, "--listing", listing, "--out", os.path.join(mod, "config.json")],
+                        "--name", name_id, "--listing", listing, "--out", os.path.join(mod, "config.json")] +
+                       (["--cmn-extra", ",".join(cmn_extra)] if cmn_extra else []),
                        capture_output=True, text=True)
     if r.returncode != 0:
         return {"ok": False, "errors": ["gen-config failed: %s" % (r.stderr or r.stdout).strip()], "warnings": warnings}
@@ -1991,7 +2026,8 @@ def vanilla_needed(spec, db=None):
             for a in (m or {}).get("articles") or []:
                 plan = article_plan(src, a)
                 if plan.get("ok_but_files"):
-                    need += [p for p in plan["files"] if not os.path.isfile(os.path.join(VANILLA, *p.split("/")))]
+                    need += [p for p in plan["files"] + (plan.get("donor_params") or {}).get("param_files", [])
+                             if not os.path.isfile(os.path.join(VANILLA, *p.split("/")))]
     return sorted(set(need))
 
 
@@ -2040,7 +2076,7 @@ def article_plan(src, const):
     if not m:
         out["why"] = "not an article constant"
         return out
-    art = m.group(2).lower()
+    art = article_dir(src, m.group(2).lower())
     out["art"] = art
     wk = "WEAPON_KIND_%s_%s" % (m.group(1), m.group(2))
     wv = needs.consts().get(wk)
@@ -2059,13 +2095,20 @@ def article_plan(src, const):
         # slot 3 ran at match load), so those stay refused.
         callbacks = v.get("dirty_callbacks") or []
         vl = "fighter/%s/param/vl.prc" % src
+        expr = "fighter/%s/param/expression_vl.prc" % src
         kind = needs.consts().get("FIGHTER_KIND_%s" % src.upper())
-        if (not v.get("dirty_slots") and callbacks and all(c.startswith("on_init ") for c in callbacks)
-                and kind is not None and vl in set(arc_list())):
-            expr = "fighter/%s/param/expression_vl.prc" % src
+        arc = set(arc_list())
+        # DIRTY IN ITS CLASS TOO ("setup" mode): pooled weapons are given their kind while the match
+        # loads, for every fighter of the host kind, so the object must exist by then. The character
+        # ships a copy of the donor's vl.prc that loads with the kind (fighter/<host>/cmn) and makes
+        # the object in its own hook on fighter setup (templates/donor_params.rs).
+        if (kind is not None and vl in arc and all(c.startswith("on_init ") for c in callbacks)
+                and (callbacks or v.get("dirty_slots"))):
             out["donor_params"] = {"donor": src, "kind": kind, "vl": h40(vl),
-                                   "expr": h40(expr) if expr in set(arc_list()) else 0,
-                                   "guards": sorted(int(c.split()[1], 16) for c in callbacks)}
+                                   "expr": h40(expr) if expr in arc else 0,
+                                   "guards": sorted(int(c.split()[1], 16) for c in callbacks),
+                                   "setup": bool(v.get("dirty_slots")),
+                                   "param_files": ([vl] + ([expr] if expr in arc else [])) if v.get("dirty_slots") else []}
         else:
             out["why"] = "%s's own code reads %s's param entry unguarded (%d function(s)%s): it would crash without %s in the match" % (
                 art, src, v["unguarded_fns"], ", in its class" if v.get("dirty_slots") else "", src)
@@ -2076,9 +2119,11 @@ def article_plan(src, const):
         out["why"] = "the archive has no files for %s" % art
         return out
     out["ok_but_files"] = True
-    missing = [x for x in out["files"] if not os.path.isfile(os.path.join(VANILLA, *x.split("/")))]
+    missing = [x for x in out["files"] + (out.get("donor_params") or {}).get("param_files", [])
+               if not os.path.isfile(os.path.join(VANILLA, *x.split("/")))]
     if missing:
-        out["why"] = "%d of %s's %d files are not on disk: fetch them (Build tab, Smash running)" % (len(missing), art, len(out["files"]))
+        out["why"] = "%d of %s's %d files are not on disk: fetch them (Build tab, Smash running)" % (
+            len(missing), art, len(out["files"]) + len((out.get("donor_params") or {}).get("param_files", [])))
         return out
     out["ok"] = True
     return out
@@ -2132,7 +2177,12 @@ def remap_statuses(host, slot_id, need, plan, native_ports, native_needs):
     return out
 
 
-def donor_params_table(clones, char_id):
+def donor_copy_path(host, name_id, donor, src_path):
+    """Where a setup-mode donor's param file ships: a new path, loaded with the host kind (cmn)."""
+    return "fighter/%s/param/%s_%s_%s" % (host, name_id, donor, os.path.basename(src_path))
+
+
+def donor_params_table(clones, char_id, host_kind, host, name_id):
     """donor_params_table.rs: the donors whose param objects this character makes, and one guard per
     spawn callback that reads them (templates/donor_params.rs). Empty when no clone needs it."""
     donors, guards = [], []
@@ -2150,8 +2200,13 @@ def donor_params_table(clones, char_id):
         raise ValueError("more than 16 donor param objects")
     lines = ["// @generated by mod-builder/app/generate.py: whose param objects this character makes.",
              'pub const LOG_PATH: &str = "sd:/ultimate/mod-builder/custom_%s-articles.log";' % char_id,
+             "pub const HOST_KIND: i32 = %d;" % host_kind,
              "pub static DONORS: &[Donor] = &[%s];" % ", ".join(
-                 'Donor { kind: 0x%x, name: "%s", vl: 0x%x, expr: 0x%x }' % (d["kind"], d["donor"], d["vl"], d.get("expr", 0))
+                 'Donor { kind: 0x%x, name: "%s", vl: 0x%x, expr: 0x%x, copy_vl: 0x%x, copy_expr: 0x%x, setup: %s }' % (
+                     d["kind"], d["donor"], d["vl"], d.get("expr", 0),
+                     next((h40(donor_copy_path(host, name_id, d["donor"], f)) for f in d.get("param_files", []) if f.endswith("/vl.prc")), 0),
+                     next((h40(donor_copy_path(host, name_id, d["donor"], f)) for f in d.get("param_files", []) if f.endswith("/expression_vl.prc")), 0),
+                     "true" if d.get("setup") else "false")
                  for d in donors), ""]
     for n, (off, i) in enumerate(guards):
         lines += ["/// %s's spawn callback, main 0x%x: (generator, owner) -> created." % (donors[i]["donor"], off),
@@ -2167,6 +2222,18 @@ def donor_params_table(clones, char_id):
         lines.append("    skyline::install_hooks!(%s);" % ", ".join("guard_%d" % n for n in range(len(guards))))
     lines += ["}", ""]
     return "\n".join(lines)
+
+
+def article_dir(src, name):
+    """An article's own name as the game spells its folders and scripts: the constant has
+    underscores (FIGHTER_NESS_GENERATE_ARTICLE_PK_FIRE) where the archive and the dumps may not
+    (fighter/ness/motion/pkfire, lua2cpp_ness/ness_pkfire). The constant's spelling when the
+    archive has it, else the archive's own with the underscores dropped."""
+    names = {x.split("/")[3] for x in arc_list() if x.startswith("fighter/%s/" % src) and x.count("/") > 4
+             and x.split("/")[2] in ("model", "motion")}
+    if name in names:
+        return name
+    return next((n for n in sorted(names) if n.replace("_", "") == name.replace("_", "")), name)
 
 
 def host_article_count(host):

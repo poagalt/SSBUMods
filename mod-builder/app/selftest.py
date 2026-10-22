@@ -43,6 +43,9 @@ COMBOS = [
      {"native_specials": True}),
     ("instance work kept apart in the source's context", "fox", {"upb": "falco", "neutralb": "ganon"},
      {"native_specials": True, "remap_statuses": True}),
+    # Needs Ness's pkfire motion list and param files in work/builder/vanilla (fetched once).
+    ("a class-dirty weapon, its donor's object made at fighter setup", "fox", {"sideb": "ness"},
+     {"native_specials": True, "clone_articles": True, "effects": "source"}),
 ]
 
 

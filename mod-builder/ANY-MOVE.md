@@ -150,9 +150,10 @@ Each stage is proven on hardware before the next widens the set.
      per-kind creator (main 0x70c580), which parses the file into the object, and keeps a reference;
    * a guard on the spawn callback makes the object first, or declines the spawn while it cannot be
      made.
-   The 36 weapons dirty in their class code stay refused. Pooled weapons are given their kind
-   while the match loads (the spikeball died on load, ten boots of ten), for every fighter of the
-   host kind, before any match-start hook. The route to them:
+   The 36 weapons dirty in their class code clone too since 2026-10-21 ("setup" mode, awaiting its
+   hardware test on Weapon Test: Ness's PK Fire on Fox). Pooled weapons are given their kind while
+   the match loads (the spikeball died on load, ten boots of ten), for every fighter of the host
+   kind, before any match-start hook. How:
    * make the entry in the generated plugin's own hook on fighter setup (main 0x60b6b0, which Rat
      of Doom also hooks), for every fighter of the host kind;
    * have the donor's vl.prc in memory by then. Ship a copy of it under a NEW path in the
