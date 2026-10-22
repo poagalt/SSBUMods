@@ -273,11 +273,7 @@ pub unsafe extern "C" fn on_start(_fighter: &mut L2CFighterCommon) {
         let b = base(i);
         line += &format!("{}={} ({} ms) ", s.name, if b != 0 { format!("0x{:x}", b) } else { "NOT LOADED".to_string() }, t.elapsed().as_millis());
     }
-    let _ = std::fs::create_dir_all("sd:/ultimate/mod-builder");
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(LOG_PATH) {
-        use std::io::Write;
-        let _ = writeln!(f, "start: {}", line);
-    }
+    crate::cardlog::line(LOG_PATH, format!("start: {}", line));
 }
 
 /// The source's function at `offset`, or None when its module is not loaded.
@@ -570,10 +566,7 @@ unsafe fn request_here(boma: *mut BattleObjectModuleAccessor, kind: i32, via: &s
     let k = to_here(src, kind);
     if k != kind && REMAP_LOGGED < REMAP_LOG_MAX {
         REMAP_LOGGED += 1;
-        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(LOG_PATH) {
-            use std::io::Write;
-            let _ = writeln!(f, "remap: {} {} 0x{:x} -> 0x{:x}", SOURCES[src].name, via, kind, k);
-        }
+        crate::cardlog::line(LOG_PATH, format!("remap: {} {} 0x{:x} -> 0x{:x}", SOURCES[src].name, via, kind, k));
     }
     k
 }

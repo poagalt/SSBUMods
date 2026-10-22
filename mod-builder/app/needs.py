@@ -36,6 +36,8 @@ import gamedb  # noqa: E402
 ROOT = gamedb.ROOT
 STATUS_ROOT = os.path.join(ROOT, "vendor", "ssbu-status-all", "ghidra_scripts")
 CONSTS = os.path.join(ROOT, "work", "emu", "consts-1305.csv")
+CODE_INDEX = os.path.join(ROOT, "work", "code-index", "ssbu-code.sqlite")
+CONST_TABLE = os.path.join(ROOT, "vendor", "main", "lua-const-table.tsv")
 REA = os.path.join(ROOT, "work", "rea")
 NRO_BASE = 0x7100000000
 
@@ -52,8 +54,9 @@ SLOT_OF_KIND = (("SPECIAL_N", "neutralb"), ("SPECIAL_S", "sideb"), ("SPECIAL_HI"
 # FIGHTER_STATUS_KIND_*, which has no fighter name in it.
 OWN_KIND = re.compile(r"^FIGHTER_[A-Z0-9]+_STATUS_KIND_")
 # `_CATCH_` but not a boomerang's: the Links catching their own boomerang is no grab (it refused
-# their side special, 10-22).
-VICTIM = re.compile(r"CaptureModule::|LINK_NO_CAPTURE|CATCHED|(?<!BOOMERANG)_CATCH_|capture_|FIGHTER_STATUS_KIND_CAPTURE|THROWN", re.I)
+# their side special, 10-22). Nor a ledge's: Fox's up special checks for CLIFF_CATCH_MOVE in a helper
+# its status calls, and read with its helpers (`helpers`) it passed as a grab.
+VICTIM = re.compile(r"CaptureModule::|LINK_NO_CAPTURE|CATCHED|(?<!BOOMERANG)(?<!CLIFF)_CATCH_|capture_|FIGHTER_STATUS_KIND_CAPTURE|THROWN", re.I)
 
 # Specializers (code in main, called straight from the status code) whose decompiles were READ and
 # touch nothing of their fighter's own: common modules, status work (the same array on every fighter),
@@ -161,6 +164,106 @@ def host_kinds(host):
 TRANSITION = re.compile(r"(?<![A-Za-z0-9])(FIGHTER_[A-Z0-9]+_STATUS_KIND_[A-Z0-9_]+)(?![A-Za-z0-9_.])")
 
 
+# THE STATUS CODE'S OWN HELPERS. A line in the dumps is often a thunk: Ryu's SpecialN main is one
+# call, FUN_710001ccc0, and his Hadoken is generated two functions further down (FUN_710001be80).
+# Reading only the status's own files missed it, and his neutral special passed as article-free
+# (2026-10-22). The code index (work/code-index) has every function of lua2cpp_<fighter>; its
+# decompile names a constant by its const_value_table__ offset, which lua-const-table.tsv turns back
+# into the name the dumps print. Ghidra calls a function it found by a pointer LAB_ (a status's loop,
+# handed to sub_shift_status_main) and one it found by a call FUN_.
+HELPER_REF = re.compile(r"(?<![A-Za-z0-9_])(?:FUN|LAB)_(71[0-9a-f]{8})(?![0-9a-f])")
+CONST_ALIAS = re.compile(r"(\w+) = PTR_const_value_table___[0-9a-f]+;")
+CONST_READ = re.compile(r"\*\([a-z0-9 ]+\*\)\((PTR_const_value_table___[0-9a-f]+|\w+) \+ 0x([0-9a-f]+)\)")
+
+
+@functools.lru_cache(maxsize=1)
+def const_offsets():
+    """{byte offset in const_value_table__: constant name}."""
+    out = {}
+    if not os.path.isfile(CONST_TABLE):
+        return out
+    for line in open(CONST_TABLE, encoding="utf-8"):
+        if line.startswith("#"):
+            continue
+        f = line.rstrip("\n").split("\t")
+        if len(f) >= 2:
+            try:
+                out[int(f[0], 16)] = f[1]
+            except ValueError:
+                pass
+    return out
+
+
+@functools.lru_cache(maxsize=None)
+def module_functions(fighter):
+    """(decompile path, {entry: (offset, length)}) of lua2cpp_<fighter> in the code index, or None."""
+    import sqlite3
+    if not os.path.isfile(CODE_INDEX):
+        return None
+    db = sqlite3.connect(CODE_INDEX)
+    try:
+        row = db.execute("select decomp_path from modules where module=?", ("lua2cpp_" + fighter,)).fetchone()
+        if not row or not row[0]:
+            return None
+        fns = {e: (o, n) for e, o, n in db.execute(
+            "select entry, decomp_off, decomp_len from functions where module=? and decomp_off is not null",
+            ("lua2cpp_" + fighter,))}
+    finally:
+        db.close()
+    return os.path.join(ROOT, row[0]), fns
+
+
+@functools.lru_cache(maxsize=None)
+def helper_text(fighter, entry):
+    """One function of lua2cpp_<fighter>, its constants named as the dumps name them, or ""."""
+    mod = module_functions(fighter)
+    if not mod or entry not in mod[1]:
+        return ""
+    off, n = mod[1][entry]
+    with open(mod[0], "rb") as fh:
+        fh.seek(off)
+        text = fh.read(n).decode("utf-8", errors="replace")
+    aliases = set(CONST_ALIAS.findall(text))
+    names = const_offsets()
+
+    def name(m):
+        if m.group(1) not in aliases and not m.group(1).startswith("PTR_const_value_table___"):
+            return m.group(0)
+        nm = names.get(int(m.group(2), 16))
+        return "_" + nm if nm else m.group(0)
+    return CONST_READ.sub(name, text)
+
+
+def helpers(fighter, text, cap=48):
+    """The text of every function of the fighter's own module the given status code reaches through
+    calls and pointers, followed until nothing new turns up (at most `cap` functions)."""
+    mod = module_functions(fighter)
+    if not mod:
+        return ""
+    seen, out, todo = set(), [], [int(a, 16) for a in HELPER_REF.findall(text)]
+    while todo and len(seen) < cap:
+        e = todo.pop(0)
+        if e in seen or e not in mod[1]:
+            continue
+        seen.add(e)
+        t = helper_text(fighter, e)
+        out.append(t)
+        todo += [int(a, 16) for a in HELPER_REF.findall(t)]
+    return "\n".join(out)
+
+
+@functools.lru_cache(maxsize=None)
+def status_text(fighter, path):
+    """Every .c file under a status (or article) directory, and the helpers they reach."""
+    parts = []
+    for dp, _dn, fn in os.walk(path):
+        for x in sorted(fn):
+            if x.endswith(".c"):
+                parts.append(open(os.path.join(dp, x), encoding="utf-8", errors="replace").read())
+    text = "\n".join(parts)
+    return text + "\n" + helpers(fighter, text)
+
+
 def closure_dirs(fighter, dirs, cap=24):
     """The move's status directories plus every one of the fighter's OWN statuses its code changes
     to, followed until nothing new turns up: the move index lists a move's statuses by name, so
@@ -181,7 +284,7 @@ def closure_dirs(fighter, dirs, cap=24):
         i += 1
         if not os.path.isdir(dd):
             continue
-        text = "\n".join(open(os.path.join(dd, f), encoding="utf-8", errors="replace").read() for f in os.listdir(dd) if f.endswith(".c"))
+        text = status_text(fighter, dd)
         for t in TRANSITION.findall(text):
             d = by_const.get(t)
             if d and d not in out:
@@ -213,6 +316,10 @@ def analyse(fighter, slot, smove):
             t = open(os.path.join(d, ln + ".c"), encoding="utf-8", errors="replace").read()
             text.append(t)
             by_dir.setdefault(st, []).append(t)
+        h = helpers(fighter, "\n".join(by_dir.get(st, [])))
+        if h:
+            text.append(h)
+            by_dir[st].append(h)
     c = "\n".join(text)
     own_kinds = {s["kind"] for s in statuses if s["kind"]}
     # Ghidra writes the constants with a leading underscore (_FIGHTER_MARIO_GENERATE_ARTICLE_CAPPY),
@@ -280,7 +387,9 @@ def analyse(fighter, slot, smove):
         reasons.append("calls %s's own code in main (%s)" % (fighter, ", ".join(s.split("::")[1] for s in own_code[:4])))
     elif articles_real:
         tier = "articles"
-        reasons.append("spawns %s" % ", ".join(a.split("_ARTICLE_")[-1].lower() for a in articles_real[:4]))
+        # Once per name: Dark Samus's code names Samus's missiles and her own.
+        names = list(dict.fromkeys(a.split("_ARTICLE_")[-1].lower() for a in articles_real))
+        reasons.append("spawns %s" % ", ".join(names[:4]))
     else:
         tier = "self-contained"
         if cosmetic:
@@ -379,12 +488,7 @@ def article_spawns(fighter, name):
     d = next((x for x in sorted(os.listdir(root)) if x != fighter and x.replace("_", "") == name.replace("_", "")), None)
     if d is None:
         return []
-    found = set()
-    for dp, _dn, fn in os.walk(os.path.join(root, d)):
-        for x in fn:
-            if x.endswith(".c"):
-                for m in _SPAWN.finditer(open(os.path.join(dp, x), encoding="utf-8", errors="replace").read()):
-                    found.add(m.group(1) or "something")
+    found = {m.group(1) or "something" for m in _SPAWN.finditer(status_text(fighter, os.path.join(root, d)))}
     if len(found) > 1:
         found.discard("something")
     return sorted(found)
@@ -543,15 +647,14 @@ def written_work(fighter):
     pat = re.compile(r"(?<![A-Za-z0-9])_?(FIGHTER_[A-Z0-9]+_INSTANCE_WORK_ID_[A-Z0-9_]+)")
     for st in os.listdir(sdir):
         d = os.path.join(sdir, st)
-        for x in os.listdir(d) if os.path.isdir(d) else []:
-            if not x.endswith(".c"):
-                continue
-            t = open(os.path.join(d, x), encoding="utf-8", errors="replace").read()
-            for m in pat.finditer(t):
-                tail = t[m.end():m.end() + 600]
-                w, r = WORK_WRITE.search(tail), WORK_READ.search(tail)
-                if w and (not r or w.start() < r.start()):
-                    out.add(m.group(1))
+        if not os.path.isdir(d):
+            continue
+        t = status_text(fighter, d)
+        for m in pat.finditer(t):
+            tail = t[m.end():m.end() + 600]
+            w, r = WORK_WRITE.search(tail), WORK_READ.search(tail)
+            if w and (not r or w.start() < r.start()):
+                out.add(m.group(1))
     return frozenset(out)
 
 

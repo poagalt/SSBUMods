@@ -58,7 +58,7 @@ def ready(spec, db, log):
     return deploy.staleness(spec)
 
 
-def readme(specs, fighters):
+def readme(specs, fighters, shared=()):
     names = [s["name"] for s in specs]
     who = names[0] if len(names) == 1 else ", ".join(names[:-1]) + (", and " if len(names) > 2 else " and ") + names[-1]
     lines = [
@@ -98,11 +98,22 @@ def readme(specs, fighters):
         lines += ["  ultimate/mods/%s/   %s's files" % (deploy.safe_folder(s["name"]), s["name"]),
                   "  %s/libcustom_%s.nro   %s's moves" % (PLUGIN_DIR, s["name_id"], s["name"]),
                   "  ultimate/rat-roster/%s.row   %s's place on the select screen" % (s["name_id"], s["name"])]
+    for host, names in shared:
+        lines.append("  %s/   the params of %s's thrown objects, for all of them" % ((deploy.SHARED % host).strip("/"), " and ".join(names)))
     lines += ["  %s/librat_of_doom.nro   puts added fighters on the select screen (one for all of them)" % PLUGIN_DIR,
               "",
               "TO REMOVE A FIGHTER",
               "  Delete its folder in ultimate/mods, its libcustom_ file, and its .row file.",
               ""]
+    vl = [s for s in specs if os.path.isfile(os.path.join(generate.OUT_ROOT, s["id"], generate.VL_ADDS))]
+    if vl:
+        lines += ["IF A THROWN OBJECT VANISHES AT ONCE",
+                  "  %s bring%s a param file for %s (vl.prc) that other mods for that fighter may also bring." % (
+                      " and ".join(s["name"] for s in vl), "s" if len(vl) == 1 else "",
+                      " and ".join(sorted({fighters.get(s["host"], {}).get("name", s["host"]) for s in vl}))),
+                  "  The game uses only one, so with another mod's copy their projectiles vanish on their first frame.",
+                  "  Install them together from one download, which merges them, or take the other mod off.",
+                  ""]
     return "\r\n".join(lines)
 
 
@@ -141,9 +152,34 @@ def make(ids, name=None, log=print):
         shutil.copyfile(generate.nro_path(s), os.path.join(plugins, "libcustom_%s.nro" % s["name_id"]))
         shutil.copyfile(os.path.join(out, "roster", "%s.row" % s["name_id"]), os.path.join(folder, "ultimate", "rat-roster", "%s.row" % s["name_id"]))
         log("%s: added" % s["name"])
+    # TWO CHARACTERS HERE THAT CLONE ONTO ONE HOST would each bring that host's vl.prc, and the card
+    # uses one: they get one merged copy in a folder of its own instead (deploy.shared_params).
+    by_host = {}
+    for s in specs:
+        try:
+            adds = json.load(open(os.path.join(generate.OUT_ROOT, s["id"], generate.VL_ADDS), encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        by_host.setdefault(s["host"], []).append((s, adds))
+    shared = []
+    for host, chars in sorted(by_host.items()):
+        if len(chars) < 2:
+            continue
+        dest = os.path.join(folder, *(deploy.SHARED % host).strip("/").split("/"))
+        names, errs = deploy.merge_vl(host, chars, os.path.join(dest, "fighter", host, "param", "vl.prc"))
+        if errs:
+            return {"ok": False, "errors": errors + errs}
+        for s, _a in chars:
+            os.remove(os.path.join(folder, "ultimate", "mods", deploy.safe_folder(s["name"]), "fighter", host, "param", "vl.prc"))
+        with open(os.path.join(dest, "info.toml"), "w", encoding="utf-8", newline="\n") as fh:
+            fh.write('display_name = "Fighter Builder shared params (%s)"\n' % host)
+            fh.write('category = "Misc"\n')
+            fh.write(deploy.SHARED_MARK % host + "\n")
+        shared.append((host, [c["name"] for c, _a in chars]))
+        log("%s's vl.prc: one merged copy for %s (%s)" % (host, ", ".join(c["name"] for c, _a in chars), ", ".join(names)))
     shutil.copyfile(ROSTER_OWNER, os.path.join(plugins, "librat_of_doom.nro"))
     fighters = {f["id"]: f for f in db.get("fighters", [])} if isinstance(db.get("fighters"), list) else db.get("fighters", {})
-    open(os.path.join(folder, "README.txt"), "w", encoding="utf-8", newline="").write(readme(specs, fighters))
+    open(os.path.join(folder, "README.txt"), "w", encoding="utf-8", newline="").write(readme(specs, fighters, shared))
     zpath = folder + ".zip"
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
         for b, _d, files in os.walk(folder):

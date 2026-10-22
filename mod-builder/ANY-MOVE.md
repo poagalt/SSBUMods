@@ -112,6 +112,41 @@ fact with its own answer:
    spawned.
 9. **Fallback.** If the source module has not loaded, each line runs the host's own function, so a
    failure gives the host's move, not a broken one.
+10. **A clone's own params are read from the HOST's vl.prc, under the clone's name.** smashline
+   1.6 keeps only `param_<clone name>` from the host's file (its params.rs) and maps the donor's
+   `param_<article>` onto it. With none there every read is 0, so the weapon's life is 0 and it
+   vanishes on its first frame. This happened twice: Rat of Doom's Ptooie ball (10-18) and Article
+   Test's bullet, six console rounds on 10-22, fixed the same day. The generator copies the donor's
+   object in under the clone's name (`tools/prc-tool` `vlmerge --as`), reads the file back
+   (`vlkeys`), and **fails the build** if a clone's object is missing. The card holds one vl.prc
+   per fighter. So `deploy.py` merges every active builder character on a host into one file, in
+   `/ultimate/mods/Fighter Builder shared params (<host>)`, and moves older per-character copies
+   aside. An export with two such characters on one host does the same. Only active characters go
+   in, because Rat of Doom retired a vl.prc that declared a param object with no weapon behind it.
+   Another mod that ships the same host's vl.prc is refused by name, and that includes Rat of
+   Doom's own on Pikachu.
+11. **The status code reaches past its own files.** A line in the dumps is often a thunk. Ryu's
+   neutral-special main is one call, and his Hadoken is generated two functions further down. So
+   reading only the status's files called his neutral special article-free, and on Fox it would
+   have fired nothing. Since 10-22, `needs.helpers` follows every call and function pointer into the
+   fighter's own module through the code index (`work/code-index`). It names the constants from
+   `vendor/main/lua-const-table.tsv`, since the index prints them as `const_value_table__` offsets.
+   It changed 30 of 367 verdicts. Thirteen moves that had passed as self-contained are refused now:
+   * ten spawn articles: Ryu's and Ken's Hadoken, Samus's and Dark Samus's missiles and bombs,
+     R.O.B.'s beam, Bowser's and Giga Bowser's breath, and Mr. Game & Watch's Chef;
+   * two are grabs: Yoshi's Egg Lay and Diddy Kong's Monkey Flip;
+   * Meta Knight's Mach Tornado calls his own code in main.
+
+   Six up specials stopped reading as grabs: Pikachu's, Pichu's, Samus's, Dark Samus's, Roy's and
+   Chrom's. A ledge check, `CLIFF_CATCH_MOVE`, had matched the victim pattern.
+12. **The source's fighter callbacks never run here.** Each fighter kind has a table of callbacks in
+   main that the engine calls on damage, status change, hits and searches (fighter+0xf700; Rat of
+   Doom's `src/specializer.rs`). On another body the HOST's run instead. Incineroar's counter, its
+   cancel total and Piranha Plant's swallow live there, and Rat of Doom re-made each one. The
+   symptom is a status the move contains that no lua code of the source ever enters. The builder
+   warns on such a status in the report. Meta Knight's Shuttle Loop is the first case:
+   `SPECIAL_HI_LOOP` (0x1E8) is named nowhere in his lua or his scripts, so on Fox it may never be
+   reached. Remap Test will show it.
 
 ## Stages
 

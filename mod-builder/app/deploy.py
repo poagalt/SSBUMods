@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import time
 import urllib.parse
@@ -154,6 +155,148 @@ def staleness(spec):
     return None
 
 
+# THE HOST'S ONE vl.prc. A character that clones an article ships its clones' params in its host's
+# vl.prc, as `param_<clone name>` (generate.py): without them the clone's life reads 0 and it dies
+# on its first frame (Article Test's bullet, 2026-10-22; Rat of Doom's Ptooie, 10-18). The card can
+# hold one vl.prc per fighter, so two such characters on one host each shipping their own would leave
+# one of them with none. The card gets one, in a folder of its own, merged from every active builder
+# character on that host -- and only active ones: a vl.prc declaring a param object with no weapon
+# behind it was retired from Rat of Doom's card (pikachu-moveset/docs/the-weapons.md).
+SHARED = "/ultimate/mods/Fighter Builder shared params (%s)"
+SHARED_MARK = 'builder_shared = "%s"'
+
+
+def shared_params(card, spec, log):
+    """The plan for the host's merged vl.prc on this card, or None when no character needs one:
+    {"remote", "local", "chars", "aside": [(remote path, name)], "replace": bool, "errors"}."""
+    import generate
+    host = spec["host"]
+    plugins = {rel for _s, rel in card.listing(PLUGINS)}
+    chars, aside, errors = [], [], []
+    ours = set()
+    for cid in sorted(os.listdir(OUT_ROOT)) if os.path.isdir(OUT_ROOT) else []:
+        sp = os.path.join(ROOT, "work", "builder", "characters", "%s.json" % cid)
+        try:
+            other = spec if cid == spec["id"] else json.load(open(sp, encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if other.get("host") != host:
+            continue
+        rec = {}
+        try:
+            rec = json.load(open(os.path.join(OUT_ROOT, cid, "deployed.json"), encoding="utf-8"))
+        except (OSError, ValueError):
+            pass
+        if rec.get("console") == card.host and rec.get("folder"):
+            ours.add(rec["folder"])
+        try:
+            adds = json.load(open(os.path.join(OUT_ROOT, cid, generate.VL_ADDS), encoding="utf-8"))
+        except (OSError, ValueError):
+            adds = None
+        if cid == spec["id"]:
+            if adds:
+                chars.append((other, adds))
+            continue
+        if rec.get("console") != card.host or not rec.get("folder"):
+            continue
+        active = "libcustom_%s.nro" % other.get("name_id") in plugins and card.listing(rec["folder"])
+        # Deployed before the merge: its own copy moves aside, once what it added is known here.
+        if "vl.prc" in card.names(rec["folder"] + "/fighter/%s/param" % host):
+            if active and not adds:
+                errors.append("%s ships its own %s vl.prc, and this computer has no record of what it added "
+                              "(%s): generate %s again first" % (other["name"], host, generate.VL_ADDS, other["name"]))
+            aside.append((rec["folder"] + "/fighter/%s/param/vl.prc" % host, other["name"]))
+        if adds and active:
+            chars.append((other, adds))
+    shared = SHARED % host
+    on_card = "vl.prc" in card.names(shared + "/fighter/%s/param" % host)
+    if not chars and not on_card and not aside and not errors:
+        return None
+    # Anyone else's vl.prc for this host would be the one ARCropolis keeps, or not: refused, named.
+    target = "/ultimate/mods/" + safe_folder(spec["name"])
+    for m in card.names("/ultimate/mods"):
+        folder = "/ultimate/mods/" + m
+        if folder in ours or folder == shared or folder == target:
+            continue
+        if "vl.prc" in card.names(folder + "/fighter/%s/param" % host):
+            errors.append("%s also ships %s's vl.prc, and the card can use only one: the clones' params (%s) need "
+                          "theirs merged in, which this deploy will not do to another mod" % (
+                              folder, host, ", ".join(a[2] for _c, ad in chars for a in ad["adds"]) or "none"))
+    if on_card:
+        probe = os.path.join(OUT_ROOT, spec["id"], "work", "shared-info.readback")
+        os.makedirs(os.path.dirname(probe), exist_ok=True)
+        if not (card.get(shared + "/info.toml", probe) and
+                (SHARED_MARK % host) in open(probe, encoding="utf-8", errors="replace").read()):
+            errors.append("%s is on the card and is not the builder's: nothing changed" % shared)
+    plan = {"remote": shared, "chars": [c["name"] for c, _a in chars], "aside": aside, "replace": on_card,
+            "errors": errors, "local": None}
+    if not chars or errors:
+        return plan
+    local = os.path.join(OUT_ROOT, spec["id"], "work", "vl-shared-%s.prc" % host)
+    plan["objects"], errs = merge_vl(host, chars, local)
+    plan["errors"] += errs
+    plan["local"] = None if errs else local
+    return plan
+
+
+def merge_vl(host, chars, local):
+    """Writes the host's vanilla vl.prc with every character's additions (generate.VL_ADDS) to
+    `local`, and checks the file written holds them all. chars: [(spec, adds)]. (names, errors)"""
+    import generate
+    base = generate.game_file("fighter/%s/param/vl.prc" % host)
+    if not (base and os.path.isfile(generate.VLMERGE) and os.path.isfile(generate.VLKEYS)):
+        return [], ["no %s vl.prc, or tools/prc-tool is not built: the merged one cannot be made" % host]
+    os.makedirs(os.path.dirname(local), exist_ok=True)
+    shutil.copyfile(base, local)
+    names, errors = [], []
+    for c, ad in chars:
+        for donor_path, obj, as_name in ad["adds"]:
+            donor = generate.game_file(donor_path)
+            r = subprocess.run([generate.VLMERGE, "--as", as_name, local, donor, obj, local], capture_output=True, text=True) \
+                if donor else None
+            if not r or r.returncode != 0:
+                errors.append("%s's %s could not be merged in for %s" % (donor_path, obj, c["name"]))
+            names.append(as_name)
+    r = subprocess.run([generate.VLKEYS, local], capture_output=True, text=True)
+    have = {int(m.group(1), 16) for m in re.finditer(r"^\s+0x([0-9a-f]+)\s", r.stdout, re.M)}
+    lost = [n for n in names if generate.h40(n) not in have]
+    if lost:
+        errors.append("the merged %s vl.prc lacks %s" % (host, ", ".join(lost)))
+    return names, errors
+
+
+def put_shared(card, plan, host, parked, log):
+    """Uploads the merged vl.prc (the earlier one and any per-character copies moved aside first), or
+    moves the shared one aside when nothing needs it any more. An error string, or None."""
+    shared = plan["remote"]
+    remote = shared + "/fighter/%s/param/vl.prc" % host
+    for path, name in plan["aside"]:
+        if not card.rename(path, parked + "/vl.prc of %s" % safe_folder(name)):
+            return "could not move %s aside" % path
+        log("moved %s's own vl.prc aside: the shared one replaces it" % name)
+    if plan["replace"]:
+        if not card.rename(remote, parked + "/shared vl.prc"):
+            return "could not move the earlier shared vl.prc aside"
+    if not plan["local"]:
+        if plan["replace"]:
+            log("no active character on %s clones an article now: the shared vl.prc is moved aside" % host)
+        return None
+    info = os.path.join(os.path.dirname(plan["local"]), "shared-info.toml")
+    with open(info, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write('display_name = "Fighter Builder shared params (%s)"\n' % host)
+        fh.write('description = "The params of the articles the builder characters on %s clone (%s). Made by the '
+                 'Fighter Builder at deploy; do not edit."\n' % (host, ", ".join(plan["chars"])))
+        fh.write('category = "Misc"\n')
+        fh.write(SHARED_MARK % host + "\n")
+    if not card.put(info, shared + "/info.toml") or not card.put(plan["local"], remote):
+        return "the shared vl.prc did not upload"
+    sizes = dict((p, s) for s, p in card.listing(shared))
+    if sizes.get("fighter/%s/param/vl.prc" % host) != os.path.getsize(plan["local"]):
+        return "the shared vl.prc is the wrong size on the card"
+    log("shared %s vl.prc uploaded and verified: %s, for %s" % (host, ", ".join(plan["objects"]), ", ".join(plan["chars"])))
+    return None
+
+
 def deploy(spec, go, log):
     out = os.path.join(OUT_ROOT, spec["id"])
     mod = os.path.join(out, "mod")
@@ -177,6 +320,10 @@ def deploy(spec, go, log):
     for b, _d, names in os.walk(mod):
         for f in names:
             local.append(os.path.relpath(os.path.join(b, f), mod).replace(os.sep, "/"))
+    # Its clones' params go in the host's shared vl.prc on the card (shared_params), not its own.
+    own_vl = "fighter/%s/param/vl.prc" % spec["host"]
+    if os.path.isfile(os.path.join(out, generate.VL_ADDS)) and own_vl in local:
+        local.remove(own_vl)
     log("plan:")
     log("  1. if %s exists, move it to /ultimate/disabled/builder-%s-<time>/ (nothing is deleted)" % (target, spec["id"]))
     log("  2. upload %d file(s) to %s, and verify their sizes" % (len(local), target))
@@ -227,6 +374,18 @@ def deploy(spec, go, log):
         log("  an earlier libcustom_%s.nro is on the card: it will be moved aside" % spec["name_id"])
     if old_row:
         log("  an earlier %s.row is on the card: it will be moved aside" % spec["name_id"])
+    shared = shared_params(card, spec, log)
+    if shared:
+        if shared["errors"]:
+            return {"ok": False, "errors": shared["errors"]}
+        if shared["local"]:
+            log("  5. %s %s/fighter/%s/param/vl.prc, merged for %s: %s" % (
+                "replace" if shared["replace"] else "upload", shared["remote"], spec["host"], ", ".join(shared["chars"]),
+                ", ".join(shared["objects"])))
+        elif shared["replace"]:
+            log("  5. move %s's vl.prc aside: no active character on %s needs it" % (shared["remote"], spec["host"]))
+        for path, name in shared["aside"]:
+            log("     %s's own copy (%s) is moved aside first" % (name, path))
     if not go:
         log("(dry run: nothing changed; deploy for real to apply)")
         return {"ok": True, "dry": True, "files": len(local), "target": target}
@@ -256,6 +415,10 @@ def deploy(spec, go, log):
     if bad:
         return {"ok": False, "errors": ["%d file(s) wrong on the card after upload, e.g. %s" % (len(bad), bad[:3])]}
     log("verified %d file(s) by size" % len(local))
+    if shared:
+        err = put_shared(card, shared, spec["host"], parked, log)
+        if err:
+            return {"ok": False, "errors": [err]}
     if not card.put(nro, plugin_path):
         return {"ok": False, "errors": ["the plugin did not upload"]}
     back = os.path.join(out, "work", "nro.readback")

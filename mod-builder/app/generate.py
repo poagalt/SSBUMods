@@ -55,6 +55,10 @@ GEN_CONFIG = os.path.join(ROOT, "tools", "gen-config.py")
 SSBU_PY = os.path.join(ROOT, "tools", "ssbu.py")
 BINDING_CHECK = os.path.join(ROOT, "tools", "check-plugin-binding.py")
 VLMERGE = os.path.join(ROOT, "tools", "prc-tool", "target", "release", "vlmerge.exe")
+VLKEYS = os.path.join(ROOT, "tools", "prc-tool", "target", "release", "vlkeys.exe")
+# What a character added to its host's vl.prc, beside its generated tree: deploy.py merges every
+# active character's additions on one host into the one vl.prc the card can hold for it.
+VL_ADDS = "vl-adds.json"
 
 # Rows that already exist on the card, which a new character must not collide with.
 FIXED_ROWS = [
@@ -472,12 +476,12 @@ def article_hooks(enabled, used=(), router="crate::native::article(boma, a0)", p
                 # The item an article id makes instead (needs.native_plan, the item route).
                 lines += ["    if let %s = crate::native::item(boma, a0) {" % ITEM_ROUTE[fn][0],
                           "        return %s;" % ITEM_ROUTE[fn][1], "    }"]
-            # THE PROBE (2026-10-22): no bullet came out of Article Test once its param object was
-            # made; what each clone generate became, and what the engine answered, are logged.
+            # What a clone's first generates became, and what the engine answered (articles.rs,
+            # `spawned`): the evidence, after a hardware test, that the spawn was asked for at all.
             spawn_probe = probe and fn.startswith("generate") and rt == "u64"
             lines += ["    match %s {" % router,
                       "        None => original!()(boma, %s)," % passthru,
-                      ("        Some(Some(id)) => { let r = original!()(boma, %s); crate::articles::spawned(\"%s\", boma, a0, id, r); r }" % (call, fn))
+                      ("        Some(Some(id)) => { let r = original!()(boma, %s); crate::articles::spawned(\"%s\", a0, id, r); r }" % (call, fn))
                       if spawn_probe else "        Some(Some(id)) => original!()(boma, %s)," % call,
                       "        Some(None) => %s," % default,
                       "    }", "}", ""]
@@ -1559,7 +1563,7 @@ def generate(spec, db=None, progress=None):
     # report and the row go first: a run that fails part-way leaves no report, so nothing downstream
     # (the Build tab, deploy, the SD zip) mistakes the half-written tree for the last good one.
     for f in (os.path.join(out, "report.json"), os.path.join(out, "roster", name_id + ".row"),
-              os.path.join(out, "roster", name_id + ".json")):
+              os.path.join(out, "roster", name_id + ".json"), os.path.join(out, VL_ADDS)):
         if os.path.isfile(f):
             os.remove(f)
     for d in (mod, os.path.join(plugin, "src"), work):
@@ -2084,6 +2088,12 @@ def generate(spec, db=None, progress=None):
             # Cloned first, before anything else this plugin installs.
             header = header.replace("mod moves;\n", "mod articles;\nmod moves;\n").replace(
                 "pub fn main() {\n", "pub fn main() {\n    articles::install();\n")
+        if native_ports or clones:
+            # Their logs go through a writer thread (templates/cardlog.rs), started before anything
+            # can log: the game thread never touches the card.
+            shutil.copyfile(os.path.join(HERE, "templates", "cardlog.rs"), os.path.join(plugin, "src", "cardlog.rs"))
+            header = header.replace("mod acmd_ext;\n", "mod acmd_ext;\nmod cardlog;\n").replace(
+                "pub fn main() {\n", "pub fn main() {\n    cardlog::install();\n")
         fh.write(header)
     with open(os.path.join(plugin, "src", "moves.rs"), "w", encoding="utf-8", newline="\n") as fh:
         # The name sits in a // comment: one line, whatever validate let through.
@@ -2195,29 +2205,54 @@ def generate(spec, db=None, progress=None):
     # param_spikeball in Pikachu's vl.prc for it. The donor's own object is copied under the clone's
     # name (tools/prc-tool vlmerge --as). Ships the host's whole vl.prc, so two characters on one
     # host that both clone conflict there: one's clones would read nothing.
-    vl_adds = []
+    # NOT SHIPPED IS NOT BUILT. A clone whose donor has the object and does not get it here plays
+    # as a weapon that dies on its first frame, which looks like "no projectile" on the console and
+    # took six rebuilds to find; so it is an error, checked against the file actually written. A
+    # donor whose vl.prc has no such object at all reads none of its params by that name.
+    vl_adds, vl_errors = [], []
     for cl in clones:
         donor_vl = game_file("fighter/%s/param/vl.prc" % cl["src"])
         if donor_vl:
-            vl_adds.append((donor_vl, "param_%s" % cl["art"], "param_%s" % cl["name"]))
+            vl_adds.append((cl, donor_vl, "param_%s" % cl["art"], "param_%s" % cl["name"]))
+        else:
+            vl_errors.append("%s's vl.prc is not on this computer, so %s's clone %s gets none of its params "
+                             "(its life would read 0)" % (cl["src"], cl["art"], cl["name"]))
     host_vl = game_file("fighter/%s/param/vl.prc" % host)
-    if vl_adds and host_vl and os.path.isfile(VLMERGE):
+    if vl_adds and not (host_vl and os.path.isfile(VLMERGE) and os.path.isfile(VLKEYS)):
+        vl_errors.append("no %s vl.prc, or tools/prc-tool is not built (vlmerge, vlkeys): the clones' params "
+                         "cannot be shipped" % host)
+    elif vl_adds:
         out_vl = os.path.join(mod, "fighter", host, "param", "vl.prc")
         os.makedirs(os.path.dirname(out_vl), exist_ok=True)
         shutil.copyfile(host_vl, out_vl)
-        added = []
-        for donor_vl, obj, as_name in vl_adds:
+        added, wanted = [], []
+        for cl, donor_vl, obj, as_name in vl_adds:
             r = subprocess.run([VLMERGE, "--as", as_name, out_vl, donor_vl, obj, out_vl], capture_output=True, text=True)
             if r.returncode == 0:
                 added.append(as_name)
+                wanted.append(as_name)
+            elif "donor has no " in (r.stderr + r.stdout):
+                rep.say("%s's vl.prc has no %s: its clone %s reads no params by that name" % (cl["src"], obj, cl["name"]))
             else:
-                rep.warn("articles", "%s has no %s to give its clone (%s)" % (donor_vl.split(os.sep)[-3], obj, (r.stderr or r.stdout).strip()[-120:]))
+                vl_errors.append("%s's %s could not be copied in as %s (%s)" % (
+                    cl["src"], obj, as_name, (r.stderr or r.stdout).strip()[-160:]))
+        have = set()
         if added:
-            rep.say("the clones' params, in %s's vl.prc: %s" % (host, ", ".join(added)))
-        else:
+            r = subprocess.run([VLKEYS, out_vl], capture_output=True, text=True)
+            for m in re.finditer(r"^\s+0x([0-9a-f]+)\s", r.stdout, re.M):
+                have.add(int(m.group(1), 16))
+        missing = [n for n in wanted if h40(n) not in have]
+        if missing:
+            vl_errors.append("the shipped %s vl.prc lacks %s: those clones' lives would read 0" % (host, ", ".join(missing)))
+        if added and not missing:
+            rep.say("the clones' params, in %s's vl.prc (checked in the file written): %s" % (host, ", ".join(added)))
+            with open(os.path.join(out, VL_ADDS), "w", encoding="utf-8", newline="\n") as fh:
+                json.dump({"host": host, "adds": [["fighter/%s/param/vl.prc" % cl["src"], obj, as_name]
+                                                  for cl, _dv, obj, as_name in vl_adds if as_name in added]}, fh, indent=1)
+        elif not added:
             os.remove(out_vl)
-    elif vl_adds:
-        rep.warn("articles", "no %s vl.prc or vlmerge here: the clones' params are missing, so their lives read 0" % host)
+    if vl_errors:
+        return {"ok": False, "errors": vl_errors, "warnings": warnings}
 
     # config.json, from the files actually generated.
     listing = os.path.join(work, "listing.txt")

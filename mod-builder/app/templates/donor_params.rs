@@ -245,19 +245,15 @@ unsafe extern "C" fn on_start(_fighter: &mut L2CFighterCommon) {
     }
 }
 
-/// A line from articles.rs (the clone and spawn probe), to the same log.
+/// A line from articles.rs (a clone's index, a spawn), to the same log.
 pub fn note(line: String) {
-    log(line);
+    crate::cardlog::line(LOG_PATH, format!("articles: {}", line));
 }
 
-/// One line per event, to LOG_PATH on the card (donor_params_table.rs), as native.rs logs. Events
-/// are rare -- a file reference taken, an object made, a first decline -- never per frame.
+/// One line per event, to LOG_PATH on the card (donor_params_table.rs), through cardlog.rs's writer
+/// thread. Events are rare -- a file reference taken, an object made, a first decline -- never per frame.
 fn log(line: String) {
-    let _ = std::fs::create_dir_all("sd:/ultimate/mod-builder");
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(LOG_PATH) {
-        use std::io::Write;
-        let _ = writeln!(f, "donor params: {}", line);
-    }
+    crate::cardlog::line(LOG_PATH, format!("donor params: {}", line));
 }
 
 /// fighter_initialize_object_data (main 0x6079d0), in the shape smashline hooks it. This is where a
