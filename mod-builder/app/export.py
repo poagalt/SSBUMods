@@ -170,7 +170,9 @@ def make(ids, name=None, log=print):
         if errs:
             return {"ok": False, "errors": errors + errs}
         for s, _a in chars:
-            os.remove(os.path.join(folder, "ultimate", "mods", deploy.safe_folder(s["name"]), "fighter", host, "param", "vl.prc"))
+            own = os.path.join(folder, "ultimate", "mods", deploy.safe_folder(s["name"]), "fighter", host, "param", "vl.prc")
+            if os.path.isfile(own):
+                os.remove(own)
         with open(os.path.join(dest, "info.toml"), "w", encoding="utf-8", newline="\n") as fh:
             fh.write('display_name = "Fighter Builder shared params (%s)"\n' % host)
             fh.write('category = "Misc"\n')

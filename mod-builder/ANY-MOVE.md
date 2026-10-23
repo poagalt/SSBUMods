@@ -143,10 +143,23 @@ fact with its own answer:
    main that the engine calls on damage, status change, hits and searches (fighter+0xf700; Rat of
    Doom's `src/specializer.rs`). On another body the HOST's run instead. Incineroar's counter, its
    cancel total and Piranha Plant's swallow live there, and Rat of Doom re-made each one. The
-   symptom is a status the move contains that no lua code of the source ever enters. The builder
-   warns on such a status in the report. Meta Knight's Shuttle Loop is the first case:
-   `SPECIAL_HI_LOOP` (0x1E8) is named nowhere in his lua or his scripts, so on Fox it may never be
-   reached. Remap Test will show it.
+   symptoms are visible from the lua, and the builder checks both:
+   * a status the move contains that no lua code of the source enters (`needs.native_entries`).
+     A mention counts as an entry when the next call is a status change, or a `set_int` that stores
+     the kind for one (Dancing Blade stores its next stage);
+   * a status-work value the move reads that nothing of the source writes, in lua or in a game
+     script (`needs.callback_reads`).
+
+   Both find Rat of Doom's own cases unprompted: Incineroar's Revenge (`SpecialLwHit`,
+   `SpecialLwTurn`) and Piranha Plant's Ptooie (`SpecialNEnd`). A flagged move still runs. The
+   report warns, and the move browser marks the special as partial and says why. 72 of the 156
+   self-contained specials are flagged. Most are counters, reflectors, absorbers, grabs of items and
+   on-hit branches. In the ready tests:
+   * Marth's Counter (`SpecialLwHit`, and the flags its hit sets);
+   * Meta Knight's Shuttle Loop (`SPECIAL_HI_LOOP`, 0x1E8, named nowhere in his lua or scripts);
+   * Mythra's Lightning Buster's on-hit branch;
+   * Wolf's reflector hit, which should work on Fox only because it uses Fox's own status numbers;
+   * Ken's `SpecialSEnd`, though Native Mix's Ken side special worked on 10-21.
 
 ## Stages
 

@@ -86,6 +86,9 @@ def fits(host, slot):
     import hashlib
     times = [os.path.getmtime(os.path.join(HERE, x)) for x in ("needs.py", "generate.py", "server.py")]
     times.append(os.path.getmtime(generate.ARTICLE_AUDIT) if os.path.isfile(generate.ARTICLE_AUDIT) else 0)
+    # And the shape of an answer: a server started before a change still writes the old shape under
+    # the new files' times (`missing` was added 2026-10-22).
+    times.append("fits 2")
     stamp = hashlib.sha1(repr(times).encode()).hexdigest()
     cache = os.path.join(ROOT, "work", "builder", "fits", "%s_%s.json" % (host, slot))
     try:
@@ -109,15 +112,20 @@ def fits(host, slot):
             ["its resets made on %d common status line(s)" % len({(r["kind"], r["line"]) for r in plan["resets"]})] if plan.get("resets") else []) + (
             ["helpers in main that touch only what every fighter has"] if need.get("specializer") else [])
         names = {f["id"]: f["name"] for f in db()["fighters"]}
+        # A PART ITS SOURCE'S FIGHTER CALLBACKS DRIVE (needs.native_entries, needs.callback_reads):
+        # Marth's counter hit, Meta Knight's loop. It runs, and that part may never happen here.
+        cb = list(need.get("native_entry") or []) + [w.split("_STATUS_", 1)[-1].lower() for w in need.get("callback_reads") or []]
+        missing = ("Part of it may not happen on %s: it relies on %s's own engine code, which runs only for %s (it enters "
+                   "or sets %s)" % (names.get(host, host), names.get(src, src), names.get(src, src), ", ".join(cb[:3]))) if cb else None
         if plan["problems"]:
             out[src] = {"fit": "blocked", "why": plan["problems"][0], "plain": plain_problem(plan["problems"][0], names.get(src, src))}
         elif needs.collisions(host, {slot: (src, need)}):
             out[src] = {"fit": "remap", "why": "its statuses land on the host's own: needs remapping" + "".join("; " + v for v in via),
-                        "plain": "Works (new: not yet tested on a console)", "beta": True}
+                        "plain": "Works (new: not yet tested on a console)", "beta": True, "missing": missing}
         else:
             beta = bool(via)
             out[src] = {"fit": "native", "why": "its own code runs here" + "".join(", " + v for v in via),
-                        "plain": "Works" + (" (new: not yet tested on a console)" if beta else ""), "beta": beta}
+                        "plain": "Works" + (" (new: not yet tested on a console)" if beta else ""), "beta": beta, "missing": missing}
     with FITS_LOCK:
         FITS[key] = out
     try:

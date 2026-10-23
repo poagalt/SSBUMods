@@ -618,6 +618,8 @@ function moveVerdict(src, slotId, c = S.cur) {
   if (f.fit === "blocked") return keep(f.plain || "Not supported yet");
   if (f.fit === "remap" && !o.remap_statuses) return keep("It clashes with one of " + fname(c.host) + "'s moves (Advanced: Specials that clash)");
   if (/objects cloned|ItemModule/.test(f.why || "") && !o.clone_articles) return keep("Its projectile is off (Advanced: Projectiles and props)");
+  // Runs, but a part its own fighter's engine code drives may never happen here (server.fits, `missing`).
+  if (f.missing) return { kind: "part", text: "from " + fname(src), why: f.missing + (tr ? ". " + tr.text : "") };
   return { kind: f.beta ? "new" : "ok", text: "from " + fname(src), why: (f.beta ? "Works, using parts not yet tested on a console" : "Works") + (tr ? ". " + tr.text : "") };
 }
 // A move that leans on something only its own fighter has (trouble.py's scan and notes): null, or

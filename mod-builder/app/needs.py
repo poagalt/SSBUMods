@@ -292,6 +292,104 @@ def closure_dirs(fighter, dirs, cap=24):
     return out
 
 
+# A STATUS NO LUA CODE ENTERS. Each fighter kind has a table of callbacks in main that the engine
+# calls on damage, status change, hits and searches (fighter+0xf700; pikachu-moveset/plugin/src/
+# specializer.rs), and on another body the HOST's run instead. Rat of Doom found Incineroar's counter
+# and Piranha Plant's swallow there (memory: native fighter callbacks): the status they enter is
+# registered and named in lua only in comparisons. A kind counts as entered when, at some mention,
+# the next call is a status change or a set_int (Dancing Blade stores its next stage and changes to
+# that), or when a game script names it.
+_ENTRY_CALL = re.compile(r"([A-Za-z_][A-Za-z0-9_:]*(?:==|!=|<=|>=|<|>|!)?)\s*\(")
+_OWN_MENTION = re.compile(r"(?<![A-Za-z0-9])_?(FIGHTER_[A-Z0-9]+_STATUS_KIND_[A-Z0-9_]+)(?![A-Za-z0-9_.])")
+
+
+@functools.lru_cache(maxsize=None)
+def lua_entries(fighter):
+    """The status kinds some lua code of the fighter enters (changes to, or stores to change to)."""
+    sdir = os.path.join(STATUS_ROOT, "lua2cpp_%s.nro" % fighter, fighter, fighter, "status")
+    out = set()
+    texts = [status_text(fighter, os.path.join(sdir, d)) for d in os.listdir(sdir)
+             if os.path.isdir(os.path.join(sdir, d))] if os.path.isdir(sdir) else []
+    for t in texts:
+        for m in _OWN_MENTION.finditer(t):
+            if m.group(1) in out:
+                continue
+            for c in _ENTRY_CALL.finditer(t, m.end(), m.end() + 900):
+                fn = c.group(1)
+                if fn.startswith(("lib::L2CValue::L2CValue", "lib::L2CValue::_L2CValue", "lib::L2CValue::~L2CValue")) \
+                        or fn.endswith("as_integer"):
+                    continue
+                if "change_status" in fn or "set_status_kind_interrupt" in fn or "set_int" in fn:
+                    out.add(m.group(1))
+                break
+    import sqlite3
+    db = sqlite3.connect(os.path.join(ROOT, "work", "move-index", "ssbu-moves.sqlite"))
+    try:
+        for (mf,) in db.execute("select motion_file from acmd where fighter=?", (fighter,)):
+            p = os.path.join(ROOT, mf)
+            if os.path.isfile(p):
+                out.update(re.findall(r"\*(FIGHTER_[A-Z0-9]+_STATUS_KIND_[A-Z0-9_]+)", open(p, encoding="utf-8", errors="replace").read()))
+    finally:
+        db.close()
+    return frozenset(out)
+
+
+def native_entries(fighter, statuses):
+    """The move's own statuses no lua code of the fighter enters, but its command checker's: on the
+    source, main enters them, and on another body that never happens."""
+    commands = {c[3] for c in COMMANDS.get(fighter, [])}
+    entered = lua_entries(fighter)
+    return [s["dir"] for s in statuses if s.get("own") and s["kind"] not in entered and s["kind"] not in commands]
+
+
+# THE SAME CALLBACKS' OTHER TRACE: a status-work value the move reads and nothing of the fighter's
+# writes. Marth's Counter reads SPECIAL_LW_FLAG_IS_ATTACK_ENEMY and Mythra's Lightning Buster
+# SPECIAL_N_FLAG_HIT_ATTACK, which their callbacks set on a hit; on another body they stay unset.
+_STATUS_WORK = re.compile(r"(?<![A-Za-z0-9])_?(FIGHTER_[A-Z0-9]+_STATUS_[A-Z0-9_]*?(?:FLAG|INT|FLOAT)_[A-Z0-9_]+)(?![A-Za-z0-9_])")
+
+
+def _work_uses(text):
+    """{status-work name: {"r", "w"}}, by the WorkModule call after each mention."""
+    out = {}
+    for m in _STATUS_WORK.finditer(text):
+        if "_INSTANCE_WORK_" in m.group(1):
+            continue
+        tail = text[m.end():m.end() + 700]
+        w, r = WORK_WRITE.search(tail), WORK_READ.search(tail)
+        if w and (not r or w.start() < r.start()):
+            out.setdefault(m.group(1), set()).add("w")
+        elif r:
+            out.setdefault(m.group(1), set()).add("r")
+    return out
+
+
+@functools.lru_cache(maxsize=None)
+def written_status_work(fighter):
+    """The status-work values any lua code or game script of the fighter writes."""
+    sdir = os.path.join(STATUS_ROOT, "lua2cpp_%s.nro" % fighter, fighter, fighter, "status")
+    out = set()
+    if os.path.isdir(sdir):
+        for d in os.listdir(sdir):
+            if os.path.isdir(os.path.join(sdir, d)):
+                out |= {k for k, v in _work_uses(status_text(fighter, os.path.join(sdir, d))).items() if "w" in v}
+    import sqlite3
+    db = sqlite3.connect(os.path.join(ROOT, "work", "move-index", "ssbu-moves.sqlite"))
+    try:
+        for (mf,) in db.execute("select motion_file from acmd where fighter=?", (fighter,)):
+            p = os.path.join(ROOT, mf)
+            if os.path.isfile(p):
+                out.update(re.findall(r"\*(FIGHTER_[A-Z0-9_]+)", open(p, encoding="utf-8", errors="replace").read()))
+    finally:
+        db.close()
+    return frozenset(out)
+
+
+def callback_reads(fighter, text):
+    """The status-work values the move's code reads that nothing of the fighter's writes."""
+    written = written_status_work(fighter)
+    return sorted(k for k, v in _work_uses(text).items() if "r" in v and k not in written)
+
+
 def analyse(fighter, slot, smove):
     """The needs of one move; {} for a move that is not class 3."""
     if smove.get("klass") != 3:
@@ -399,6 +497,7 @@ def analyse(fighter, slot, smove):
     if missing_targets:
         reasons.append("changes to statuses outside this move (%s)" % ", ".join(t.split("_STATUS_KIND_")[-1].lower() for t in missing_targets[:4]))
     return {"tier": tier, "reasons": reasons, "statuses": statuses, "transitions": transitions,
+            "native_entry": native_entries(fighter, statuses), "callback_reads": callback_reads(fighter, c),
             "missing_targets": missing_targets, "instance_work": work, "work_outside": work_outside,
             "articles": articles, "status_articles": status_articles, "article_detail": detail, "article_calls": article_calls,
             "specializer": specializer, "own_code": own_code, "victim": victim, "params": params[:60]}

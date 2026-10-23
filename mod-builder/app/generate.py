@@ -1643,6 +1643,17 @@ def generate(spec, db=None, progress=None):
                         # needs.written_work: set only by the source's own code, which never runs here.
                         rep.warn(slot_id, "reads %s, which only %s's own code sets: here it starts at 0 and stays there" % (
                             ", ".join(w.split("_INSTANCE_WORK_ID_")[-1].lower() for w in plan["zero_start"]), fighters[src]["name"]))
+                    if need.get("native_entry"):
+                        # needs.native_entries: entered on the source by its fighter callbacks in main.
+                        rep.warn(slot_id, "%s's %s: nothing in %s's lua enters it. On %s a fighter callback in main does, "
+                                 "and that callback never runs on %s, so here it may never be reached" % (
+                                     fighters[src]["name"], ", ".join(need["native_entry"]), fighters[src]["name"],
+                                     fighters[src]["name"], fighters[host]["name"]))
+                    if need.get("callback_reads"):
+                        rep.warn(slot_id, "reads %s, which nothing in %s's lua or scripts sets. On %s a fighter callback in "
+                                 "main sets it (on a hit, a counter or a catch), and that callback never runs on %s" % (
+                                     ", ".join(w.split("_STATUS_", 1)[-1].lower() for w in need["callback_reads"]),
+                                     fighters[src]["name"], fighters[src]["name"], fighters[host]["name"]))
                     # ITS INPUT VERSIONS (needs.COMMANDS): Ryu's hadoken by quarter circle, Terry's Rising
                     # Tackle by charge -- entered by a command checker the character installs, as the
                     # source's own agent init does (templates/native.rs, `check_special_command`).
