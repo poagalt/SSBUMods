@@ -507,11 +507,26 @@ def analyse(fighter, slot, smove):
         reasons.append("its code in main (%s) touches only what every fighter has" % ", ".join(s.split("::")[1] for s in specializer[:4]))
     if missing_targets:
         reasons.append("changes to statuses outside this move (%s)" % ", ".join(t.split("_STATUS_KIND_")[-1].lower() for t in missing_targets[:4]))
+    # Ness's AttackAir (Lucas's, Mewtwo's, Yoshi's) hands an aerial out of the double jump the
+    # double jump's own root motion (common's sub_attack_air_inherit_jump_aerial_motion_*).
+    inherits = "sub_attack_air_inherit_jump_aerial_motion" in c
     return {"tier": tier, "reasons": reasons, "statuses": statuses, "transitions": transitions,
+            "inherits_jump_motion": inherits,
             "native_entry": native_entries(fighter, statuses), "callback_reads": callback_reads(fighter, c),
             "missing_targets": missing_targets, "instance_work": work, "work_outside": work_outside,
             "articles": articles, "status_articles": status_articles, "article_detail": detail, "article_calls": article_calls,
             "specializer": specializer, "own_code": own_code, "victim": victim, "params": params[:60]}
+
+
+def motion_jump(fighter):
+    """Whether the fighter's double jump moves by its animation (jump_aerial_f's MOVE flag)."""
+    import sqlite3
+    db = sqlite3.connect(gamedb.SQLITE)
+    try:
+        r = db.execute("select flags from motions where fighter=? and agent='body' and kind='jump_aerial_f'", (fighter,)).fetchone()
+    finally:
+        db.close()
+    return bool(r and r[0] & 4)
 
 
 def host_work(host, kind):
@@ -915,6 +930,14 @@ def native_plan(src, slot, host, need, clone_articles=False):
         tier = "self-contained"
     if tier != "self-contained":
         plan["problems"].append("%s: %s" % (need.get("tier"), "; ".join(need.get("reasons") or [])))
+        return plan
+    # AN AERIAL OUT OF A DOUBLE JUMP THAT FOLLOWS THE DOUBLE JUMP'S ANIMATION, on a body whose double
+    # jump has no motion to follow: Ness's aerials on Fox stalled in mid-air out of a double jump
+    # (Override Test, 2026-10-22). Fox's jump_aerial_f has no MOVE flag; Ness's, Lucas's, Mewtwo's
+    # and Yoshi's do. The host's own AttackAir then runs them, as on any body.
+    if need.get("inherits_jump_motion") and motion_jump(src) and not motion_jump(host):
+        plan["problems"].append("an aerial out of a double jump follows %s's double jump, which moves by its "
+                                "animation; %s's does not, so it would hold still in mid-air" % (src, host))
         return plan
     # INSTANCE WORK, slot by slot (mod-builder/ANY-MOVE.md, stage 2). Past the end of the host's
     # array: a side table (templates/native.rs, "the instance work"). Inside it and unused by the
