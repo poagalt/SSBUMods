@@ -169,6 +169,25 @@ fact with its own answer:
    * Wolf's reflector hit, which should work on Fox only because it uses Fox's own status numbers;
    * Ken's `SpecialSEnd`, though Native Mix's Ken side special worked on 10-21.
 
+13. **A fighter's own kinetic types are its engine code's.** Kinetic types from 99 up
+   (`FIGHTER_KINETIC_TYPE_<F>_START`) are set up per fighter in main. Fox has none, so
+   `change_kinetic(100)` on Fox sets up nothing and leaves gravity. Mega Man's Rush Coil reached its
+   jump status and fell (`..._ROCKMAN_SPECIAL_HI_JUMP`). Meta Knight's Dimensional Cape could not be
+   steered (`..._METAKNIGHT_SPECIAL_LW_FREE_MOVE`) and slid on landing. Both are from the 10-22 move
+   logs. 44 specials that read as self-contained use one, among them Ryu's and Ken's Shoryuken, Sonic's
+   specials and Peach's. They are refused now as fighter-system (`needs.analyse`, `own_kinetics`).
+14. **A compiled script sets the source's own box sizes.** The game scales a `top` box's offsets, and
+   every box's radius, by the body's `scale`. The dumped port corrects for that (`fix_attack`,
+   topscale); the compiled script cannot. On Fox (1.08) Marth's (0.95) Dancing Blade reached about 14%
+   past his sword. When the bodies differ by more than 2%, a game script with hitboxes runs as the
+   dumped port. Effect, sound and expression scripts stay compiled.
+15. **A box on a bone the host lacks goes to the nearest ancestor it has, carried through the
+   source's bind pose.** Marth's `Sword1` is `HaveR`'s child with a rotation of its own, so its
+   offsets kept unchanged under `haver` pointed his Counter's boxes the wrong way. Mythra's sword
+   boxes found no substitute and fell to `top`, the fighter's origin. `generate.reanchor` walks the
+   source's skeleton (its `model.nusktb`, cached in `work/builder/skel`). It composes the bind
+   transforms up to the first bone the host has, and moves both ends of the box through them.
+
 ## Stages
 
 Each stage is proven on hardware before the next widens the set.
@@ -231,6 +250,13 @@ Each stage is proven on hardware before the next widens the set.
      a remapped status must see the real number. A host status equal to one of the source's moved
      numbers is shown to the source as 0x4000 + its number.
    On Fox this unlocks 40 self-contained specials that were blocked only by collisions.
+   * **10-22, from the console.** Only the source's own code may see its numbering when it reads the
+     status: the read hooks check the caller's return address against the source module's code.
+     Common's `sys_line_status_shift_control` reads `status_kind_interrupt` for the status being
+     entered and installs that number's lines. Answered in the source's numbering, it gave Meta
+     Knight's loop Fox's FINAL_SCENE01 lines, and the init crashed. Requests are translated for
+     whoever makes them. A compiled script never marks the fighter as inside its source: it is
+     suspended at `frame()` and abandoned when its status ends, and the mark stayed set.
 4. **Articles.** `smashline::clone_weapon` from the donor, with article ids translated in
    `ArticleModule` calls. Rat of Doom's article work applies (docs/the-article-path.md): audit each
    weapon's vtable for donor-param reads (`tools/check-article-donor-params.sh`), attach with

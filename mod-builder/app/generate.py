@@ -28,6 +28,7 @@ PLAN.md "the hard class") keep the host's move; articles are stripped (ADR 0004'
 the source's fighter effects and sounds are dropped (their archives are not resident).
 """
 import hashlib
+import functools
 import json
 import os
 import re
@@ -492,9 +493,14 @@ def article_hooks(enabled, used=(), router="crate::native::article(boma, a0)", p
     return "\n".join(lines)
 
 
-def native_script(src, name, host_bones, sq):
+def native_script(src, name, host_bones, sq, ratio=1.0, opts=None):
     """The offset of the source's own compiled script `name` in its module, or None when the module
-    does not register it or it uses a bone the host lacks (the dumped port re-anchors those)."""
+    does not register it or it uses a bone the host lacks (the dumped port re-anchors those).
+
+    Or when it is a game script with hitboxes and the bodies differ in size: the compiled script
+    sets the source's own numbers, and the game scales a `top` box's offsets and every box's radius
+    by the body's size, so on Fox (1.08) Marth's (0.95) Dancing Blade reached 14% past his sword.
+    The dumped port's boxes are rescaled (fix_attack, tools/reach's topscale rule)."""
     cat = name.split("_", 1)[0]
     addr = needs.acmd_map(src).get((cat, int(hx(name), 16)))
     if addr is None:
@@ -505,6 +511,8 @@ def native_script(src, name, host_bones, sq):
     elif cat == "effect":
         bones = {b for (b,) in sq.execute("select distinct bone from effects where fighter=? and agent=? and script=?", (src, src, name)) if b}
     if any(b.lower() != "top" and b.lower() not in host_bones for b in bones):
+        return None
+    if cat == "game" and bones and abs(ratio - 1.0) > 0.02 and (opts or {}).get("scale_hitboxes", True):
         return None
     return addr - needs.NRO_BASE
 
@@ -624,7 +632,78 @@ def scale_arg(a, r):
     return scale_num(a, r)
 
 
-def fix_attack(line, ratio, bones, rep, slot, opts=None):
+SKELETON_CACHE = os.path.join(ROOT, "work", "builder", "skel")
+
+
+@functools.lru_cache(maxsize=None)
+def skeleton(fighter):
+    """{bone (lowercase): (parent bone or None, its 4x4 bind transform to its parent's frame)} of the
+    fighter's body, from its model.nusktb (ssbh_data_json, cached in work/builder/skel), or {}."""
+    out = os.path.join(SKELETON_CACHE, "%s.json" % fighter)
+    if not os.path.isfile(out):
+        src = os.path.join(gamedb.EXTRACTED, "fighter", fighter, "model", "body", "c00", "model.nusktb")
+        if not os.path.isfile(src) or not os.path.isfile(SSBH):
+            return {}
+        os.makedirs(SKELETON_CACHE, exist_ok=True)
+        subprocess.run([SSBH, src, out], capture_output=True)
+        if not os.path.isfile(out):
+            return {}
+    try:
+        bones = json.load(open(out, encoding="utf-8"))["bones"]
+    except (OSError, ValueError, KeyError):
+        return {}
+    return {b["name"].lower(): (bones[b["parent_index"]]["name"].lower() if b.get("parent_index") is not None else None,
+                                b["transform"]) for b in bones}
+
+
+def reanchor(src, bone, host_bones):
+    """(the nearest ancestor of `bone` in the SOURCE's skeleton that the host has, the transform from
+    the bone's frame to it), or None. A box on a bone the host lacks belongs where that bone sits:
+    Marth's Sword1 is HaveR's child with a rotation of its own, so its offsets kept unchanged under
+    haver pointed the box the wrong way, and Mythra's sword boxes fell to `top`, the fighter's
+    origin (2026-10-22)."""
+    sk = skeleton(src) if src else {}
+    b = bone.lower()
+    if b not in sk:
+        return None
+    m = [[1.0 if i == j else 0.0 for j in range(4)] for i in range(4)]
+    while b in sk:
+        parent, t = sk[b]
+        # Row vectors, as the file stores them (the translation is the last row): p_parent = p . T.
+        m = [[sum(m[i][k] * t[k][j] for k in range(4)) for j in range(4)] for i in range(4)]
+        if parent is None:
+            return None
+        if parent in host_bones:
+            return parent, m
+        b = parent
+    return None
+
+
+def carry(m, xyz):
+    """A point in a bone's frame, in its ancestor's (row vector times `m`)."""
+    v = list(xyz) + [1.0]
+    return [sum(v[k] * m[k][j] for k in range(4)) for j in range(3)]
+
+
+def num_arg(a):
+    """(the float an argument is, its wrapper) for "1.5", "-2.0" or "Some(3.0)", else None."""
+    t = a.strip()
+    wrap = None
+    mm = re.fullmatch(r"Some\((.*)\)", t)
+    if mm:
+        t, wrap = mm.group(1).strip(), "Some"
+    try:
+        return float(t), wrap
+    except ValueError:
+        return None
+
+
+def fmt_num(v, wrap):
+    txt = "%.4f" % v
+    return "Some(%s)" % txt if wrap == "Some" else txt
+
+
+def fix_attack(line, ratio, bones, rep, slot, opts=None, src=None):
     """One box, for the host's body: tools/reach topscale's arithmetic, a bone the host lacks
     substituted, and the character's own damage and knockback-growth multipliers.
 
@@ -669,8 +748,21 @@ def fix_attack(line, ratio, bones, rep, slot, opts=None):
         return line[:m.start()] + m.group(1) + ", ".join(args) + m.group(4)
     bone = bm.group(1)
     if bone != "top" and bones and bone.lower() not in bones:
-        sub = substitute_bone(bone, bones)
-        rep.warn(slot, "%s bone '%s' is not on the host; anchored to '%s' instead" % (call.lower(), bone, sub))
+        anc = reanchor(src, bone, bones)
+        ends = [args[lo:lo + 3], args[lo + 3:lo + 6]]
+        parsed = [[num_arg(a) for a in e] for e in ends]
+        if anc and all(p is not None for p in parsed[0]):
+            sub, mat = anc
+            for k, e in enumerate(parsed):
+                if all(p is not None for p in e):
+                    moved = carry(mat, [p[0] for p in e])
+                    for i in range(3):
+                        args[lo + 3 * k + i] = fmt_num(moved[i], e[i][1])
+            rep.warn(slot, "%s bone '%s' is not on the host; anchored to its ancestor '%s', its offsets carried "
+                           "through %s's bind pose" % (call.lower(), bone, sub, src))
+        else:
+            sub = substitute_bone(bone, bones)
+            rep.warn(slot, "%s bone '%s' is not on the host; anchored to '%s' instead" % (call.lower(), bone, sub))
         args[bone_i] = 'Hash40::new("%s")' % sub
         bone = sub
     if abs(ratio - 1.0) > 1e-4:
@@ -1296,7 +1388,8 @@ def restore_loop(fn_text, fname):
     return r.stdout, r.stdout != fn_text
 
 
-def port_script(src_text, src_name, new_name, category, host, ratio, bones, rep, slot, quarantine=(), opts=None, keep=(), articles=None):
+def port_script(src_text, src_name, new_name, category, host, ratio, bones, rep, slot, quarantine=(), opts=None, keep=(), articles=None,
+                src=None):
     if new_name in quarantine:
         rep.warn(slot, "%s did not compile last time and is left out (the host's plays)" % src_name)
         return None
@@ -1344,7 +1437,7 @@ def port_script(src_text, src_name, new_name, category, host, ratio, bones, rep,
     if n_foreign:
         rep.warn(slot, "%s: %d line(s) of the source's own machinery stripped" % (src_name, n_foreign))
     if category == "game":
-        lines = [fix_attack(l, ratio, bones, rep, slot, opts) for l in lines]
+        lines = [fix_attack(l, ratio, bones, rep, slot, opts, src) for l in lines]
     elif category == "effect":
         st = {}
         donors = (opts or {}).get("_effect_donors", ())
@@ -1769,12 +1862,12 @@ def generate(spec, db=None, progress=None):
                 # A NATIVE move runs the source's own compiled script (templates/native.rs, "the
                 # scripts"), when the module registers it and the host has every bone it uses; the
                 # dumped port below stays as its fallback.
-                compiled = native_script(src, nm, host_bones, sq) if native else None
+                compiled = native_script(src, nm, host_bones, sq, ratio, opts) if native else None
                 if native:
                     # The script's own ArticleModule calls, for the guard's scope.
                     native_article_calls.update(re.findall(r"ArticleModule::([a-z0-9_]+)\(", extract_fn(text, nm) or ""))
                 code = port_script(text, nm, fn_name, cat, host, ratio, host_bones, rep, slot_id, quarantine, opts,
-                                   keep=native_keep(src, native_needs[slot_id][1]) if native else (), articles=art_map)
+                                   keep=native_keep(src, native_needs[slot_id][1]) if native else (), articles=art_map, src=src)
                 if code is None:
                     continue
                 fns.append("// ---- %s: %s's %s, on %s ----\n%s" % (label, src, nm, host, code))

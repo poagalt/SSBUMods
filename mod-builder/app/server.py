@@ -167,8 +167,13 @@ def plain_problem(p, src):
         return "It can lead into one of %s's grabs, which aren't supported yet" % src
     if p.startswith("grab"):
         return "It grabs the opponent, which isn't supported yet"
+    if p.startswith("fighter-system") and "own kinetic types" in p:
+        # needs.analyse, own_kinetics: Rush Coil fell instead of jumping on Fox (2026-10-22).
+        return "It moves by %s's own physics, which only %s's engine sets up: here it would not move right" % (src, src)
     if p.startswith("fighter-system"):
         return "It relies on something only %s has (a meter, a form, or a gimmick)" % src
+    if "double jump" in p and "hold still" in p:
+        return "Out of a double jump it follows %s's double jump, which this body doesn't have" % src
     if "only %s's own code sets" % src in p or "own code sets" in p:
         return "It reads a value only %s's own code keeps (a meter's limit, a size, a position), which would be 0 on this body" % src
     if "is also used by" in p:

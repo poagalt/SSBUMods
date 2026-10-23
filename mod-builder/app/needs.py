@@ -467,6 +467,14 @@ def analyse(fighter, slot, smove):
     cosmetic = [d for d in detail if not is_object(d)]
     articles_real = [d["const"] for d in detail if is_object(d)]
     specializer = sorted(set(re.findall(r"FighterSpecializer_([A-Za-z]+::[a-z0-9_]+)", c)))
+    # ITS OWN KINETIC TYPES. A fighter's kinetic types from 99 up (FIGHTER_KINETIC_TYPE_<F>_START)
+    # are its own, set up by its own engine code: on another body change_kinetic finds nothing there,
+    # or that body's own type of the same number. Mega Man's Rush Coil jumps by
+    # FIGHTER_KINETIC_TYPE_ROCKMAN_SPECIAL_HI_JUMP and on Fox only fell; Meta Knight's Dimensional Cape
+    # steers by ..._METAKNIGHT_SPECIAL_LW_FREE_MOVE and on Fox could not be aimed (2026-10-22).
+    kc = consts()
+    own_kinetics = sorted({k for k in re.findall(r"(?<![A-Za-z0-9])_?(FIGHTER_KINETIC_TYPE_[A-Z0-9_]+)", c)
+                           if kc.get(k, 0) >= 99 and kc.get(k, 0) < 0x10000})
     own_code = [s for s in specializer if s not in GENERIC_SPECIALIZER]
     # The ArticleModule calls the status code makes (lua_bind ..._impl), for the guard's scope.
     article_calls = sorted(set(re.findall(r"ArticleModule__([a-z0-9_]+?)_impl", c)))
@@ -494,6 +502,10 @@ def analyse(fighter, slot, smove):
     elif own_code:
         tier = "fighter-system"
         reasons.append("calls %s's own code in main (%s)" % (fighter, ", ".join(s.split("::")[1] for s in own_code[:4])))
+    elif own_kinetics:
+        tier = "fighter-system"
+        reasons.append("moves by %s's own kinetic types (%s), which only its engine code sets up" % (
+            fighter, ", ".join(k.split("_KINETIC_TYPE_")[-1].lower() for k in own_kinetics[:3])))
     elif articles_real:
         tier = "articles"
         # Once per name: Dark Samus's code names Samus's missiles and her own.
@@ -515,7 +527,8 @@ def analyse(fighter, slot, smove):
             "native_entry": native_entries(fighter, statuses), "callback_reads": callback_reads(fighter, c),
             "missing_targets": missing_targets, "instance_work": work, "work_outside": work_outside,
             "articles": articles, "status_articles": status_articles, "article_detail": detail, "article_calls": article_calls,
-            "specializer": specializer, "own_code": own_code, "victim": victim, "params": params[:60]}
+            "specializer": specializer, "own_code": own_code, "own_kinetics": own_kinetics, "victim": victim,
+            "params": params[:60]}
 
 
 def motion_jump(fighter):
