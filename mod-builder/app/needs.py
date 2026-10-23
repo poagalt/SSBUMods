@@ -261,7 +261,15 @@ def status_text(fighter, path):
             if x.endswith(".c"):
                 parts.append(open(os.path.join(dp, x), encoding="utf-8", errors="replace").read())
     text = "\n".join(parts)
-    return text + "\n" + helpers(fighter, text)
+    # AND FROM THE STATUS'S OWN FUNCTIONS, by their addresses in the status map: a dump can inline a
+    # main and name its loop by a symbol, not an address. Meta Knight's SpecialHi main.c does, and
+    # his aerial up special's loop -- the only code that enters SPECIAL_HI_LOOP -- is in no dump file
+    # (2026-10-22).
+    seeds = ""
+    if os.path.basename(os.path.dirname(path)) == "status":
+        name, _value = kind_const(fighter, os.path.basename(path))
+        seeds = " ".join("FUN_%x" % a for (n, _ln), a in sorted((status_map(fighter) or {}).items()) if n == name)
+    return text + "\n" + helpers(fighter, text + "\n" + seeds)
 
 
 def closure_dirs(fighter, dirs, cap=24):
@@ -349,7 +357,10 @@ _STATUS_WORK = re.compile(r"(?<![A-Za-z0-9])_?(FIGHTER_[A-Z0-9]+_STATUS_[A-Z0-9_
 
 
 def _work_uses(text):
-    """{status-work name: {"r", "w"}}, by the WorkModule call after each mention."""
+    """{status-work name: {"r", "w", "c"}}, by the WorkModule call after each mention: "c" for a
+    clear (off_flag), which cannot be what makes a flag true. Captain Falcon's lua only ever clears
+    FALCON_KNUCKLE_HIT and reads it; his attack-hit callback in main sets it when Raptor Boost's
+    search box touches someone, so on Fox the dash passed through everyone (2026-10-22)."""
     out = {}
     for m in _STATUS_WORK.finditer(text):
         if "_INSTANCE_WORK_" in m.group(1):
@@ -357,7 +368,7 @@ def _work_uses(text):
         tail = text[m.end():m.end() + 700]
         w, r = WORK_WRITE.search(tail), WORK_READ.search(tail)
         if w and (not r or w.start() < r.start()):
-            out.setdefault(m.group(1), set()).add("w")
+            out.setdefault(m.group(1), set()).add("c" if w.group(1) in ("off_flag", "turn_off_flag") else "w")
         elif r:
             out.setdefault(m.group(1), set()).add("r")
     return out

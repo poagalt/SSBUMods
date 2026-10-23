@@ -148,15 +148,23 @@ fact with its own answer:
      A mention counts as an entry when the next call is a status change, or a `set_int` that stores
      the kind for one (Dancing Blade stores its next stage);
    * a status-work value the move reads that nothing of the source writes, in lua or in a game
-     script (`needs.callback_reads`).
+     script (`needs.callback_reads`). Clearing a flag does not count as writing it. Captain
+     Falcon's lua only ever clears `FALCON_KNUCKLE_HIT`, and on Fox Raptor Boost passed through
+     everyone (Remap Test, 10-22).
+
+   Both also start from the status's own functions in the status map, not only the dump files.
+   Meta Knight's `SpecialHi/main.c` inlines its main, and the air loop that enters
+   `SPECIAL_HI_LOOP` is in no dump file, so his up special was flagged wrongly.
 
    Both find Rat of Doom's own cases unprompted: Incineroar's Revenge (`SpecialLwHit`,
    `SpecialLwTurn`) and Piranha Plant's Ptooie (`SpecialNEnd`). A flagged move still runs. The
-   report warns, and the move browser marks the special as partial and says why. 72 of the 156
+   report warns, and the move browser marks the special as partial and says why. 75 of the 156
    self-contained specials are flagged. Most are counters, reflectors, absorbers, grabs of items and
    on-hit branches. In the ready tests:
-   * Marth's Counter (`SpecialLwHit`, and the flags its hit sets);
-   * Meta Knight's Shuttle Loop (`SPECIAL_HI_LOOP`, 0x1E8, named nowhere in his lua or scripts);
+   * Marth's Counter (`SpecialLwHit`, and the flags its hit sets): confirmed on the console, it
+     guards and never counters;
+   * Captain Falcon's Raptor Boost (`FALCON_KNUCKLE_HIT`): confirmed, its search box shows and
+     never connects;
    * Mythra's Lightning Buster's on-hit branch;
    * Wolf's reflector hit, which should work on Fox only because it uses Fox's own status numbers;
    * Ken's `SpecialSEnd`, though Native Mix's Ken side special worked on 10-21.
