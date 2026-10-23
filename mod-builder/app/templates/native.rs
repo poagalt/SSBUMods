@@ -264,6 +264,10 @@ pub unsafe fn base(source: usize) -> u64 {
 /// screen, never in play (the game thread does not touch the card mid-match: the whip lag) -- so a
 /// test that goes wrong still says whether the source module loaded, where, and how fast.
 pub unsafe extern "C" fn on_start(_fighter: &mut L2CFighterCommon) {
+    // A start (a match's, or a respawn's) is in no source's code.
+    if INSIDE == _fighter.module_accessor as usize {
+        INSIDE = 0;
+    }
     clear_side(_fighter);
     install_commands(_fighter);
     let mut line = String::new();
@@ -305,6 +309,14 @@ pub unsafe fn function2(source: usize, offset: usize) -> Option<unsafe extern "C
 
 /// The source's compiled script at `offset`, called as the engine calls a registered script, or
 /// false when its module is not loaded (the caller then runs the dumped port).
+///
+/// NOT INSIDE THE SOURCE'S CONTEXT. A game script does not return at frame() or wait(): it is
+/// suspended there and resumed on a later frame, and a status that ends first abandons it. Marking
+/// the fighter as inside the source here left the mark set for good: every request after Meta
+/// Knight's loop was cut short by a ledge grab read as his ("metaknight asks ... RUN"), and after one
+/// of Ridley's scripts was abandoned Mythra's request for her 0x1E7 was taken as Ridley's and entered
+/// Fox's FINAL_READY (Helper Test move log, 2026-10-22). The script runs while the fighter is in the
+/// source's status, and that status is what says whose numbering applies (context).
 pub unsafe fn script(source: usize, offset: usize, agent: &mut smash::lua2cpp::L2CAgentBase) -> bool {
     let b = base(source);
     if b == 0 {
@@ -313,11 +325,7 @@ pub unsafe fn script(source: usize, offset: usize, agent: &mut smash::lua2cpp::L
     let f = std::mem::transmute::<usize, unsafe extern "C" fn(&mut smash::lua2cpp::L2CAgentBase, *mut u64)>(b as usize + offset);
     // lib::utility::Variadic with no format: the wrapper skips its argument push and runs the body.
     let mut variadic = [0u64; 8];
-    let outer = (INSIDE, SOURCE);
-    INSIDE = agent.module_accessor as usize;
-    SOURCE = source;
     f(agent, variadic.as_mut_ptr());
-    (INSIDE, SOURCE) = outer;
     true
 }
 
@@ -400,13 +408,19 @@ unsafe fn context(boma: *mut BattleObjectModuleAccessor) -> Option<usize> {
     if RAW || REMAP.is_empty() || !ours(boma) {
         return None;
     }
-    if INSIDE == boma as usize {
-        return Some(SOURCE);
-    }
+    // The status first: while the fighter is in a source's status, that source's numbering, whatever
+    // else ran last. The mark only for the source's lines on statuses that are not its own (its
+    // resets on the host's common lines).
     RAW = true;
     let k = StatusModule::status_kind(boma);
     RAW = false;
-    NATIVE_SOURCE.iter().find(|(h, _)| *h == k).map(|(_, src)| *src)
+    if let Some((_, src)) = NATIVE_SOURCE.iter().find(|(h, _)| *h == k) {
+        return Some(*src);
+    }
+    if INSIDE == boma as usize {
+        return Some(SOURCE);
+    }
+    None
 }
 
 /// Source `source`'s (its number, the number here) pairs.
