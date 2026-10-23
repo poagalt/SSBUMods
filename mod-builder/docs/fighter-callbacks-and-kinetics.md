@@ -59,8 +59,30 @@ tables away in main's data references: an array where most entries are those stu
   - The lua_bind wrapper (0x2043ab0) calls the module at accessor+0x68 through its vtable, at
     +0x118. Matching vtables by shape found only other modules, for example an item module's
     change_kinetic at 0x4aea50 (types 0 to 9).
-- **Next:** the move log now probes the live fighter's kinetic module at the first start
-  (`templates/movelog.rs`, `probe_kinetics`). It logs the vtable and the `change_kinetic`
-  address, which can then be decompiled offline.
+- **Found 2026-10-23 with the probe.** The probe logged Fox's kinetic module vtable at
+  main+0x4f88568 and `change_kinetic` at main+0x4794b0. That function calls the controller at
+  module+0x1c0 through its vtable +0x48, with (type, the energies at module+0x10, the owner), then
+  stores the type at +0x1b8.
+- **Mega Man's controller vtable** is at about 0x502da60. He overrides two slots:
+  - **+0x10, `sub_1089800`: the setup when a type starts.**
+    - Types under 0x60 go to the generic setup (`sub_6cdd20`).
+    - For 100 (`SPECIAL_HI_JUMP`) it runs generic type 1, then:
+      - energy 2: speed zeroed; +0x50 scaled by `param_special_hi`.0x1030806b9d and +0x8c by .0x1702e0ee0d;
+      - energy 1: speed y set to `param_special_hi`.0xcbed5c24c, times .0x14e6560f17 while
+        status flag 0x2100000c is set, and +0x38 set to .0xc4a859b86.
+    - For 101 (`SPECIAL_HI_COMP`) it resets energy 3.
+    - Both then switch energies 5 and 7 on flag 0x21000004.
+  - **+0x20, `sub_1089b90`: the per-frame update.**
+    - Type 100, energy 1: sets a field from his `air_accel_y`.
+    - Type 101, energy 3: steers toward the point his slot-23 handler stores in status floats
+      0x1000007/8.
+    - Everything else falls through to the base `sub_6d28f0`.
+- **What that means for a port.** The setups are built from generic energies and the fighter's
+  own params, so they can be transcribed. They read those params through WorkModule's vtable
+  (+0x270), past the lua_bind hook, so on Fox they would read Fox's table. A port is therefore a
+  Rust transcription that sets the same energies with the source's values; the generator reads
+  them from the source's vl.prc. Before writing one, pin down:
+  - the energy index for each `FIGHTER_KINETIC_ENERGY_ID_*`;
+  - the energy struct's field offsets.
 - Mega Man's `SPECIAL_HI_JUMP` init line is empty. The jump's lift comes entirely from that
   kinetic type's setup.
