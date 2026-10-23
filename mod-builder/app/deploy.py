@@ -236,6 +236,12 @@ def shared_params(card, spec, log):
     plan["objects"], errs = merge_vl(host, chars, local)
     plan["errors"] += errs
     plan["local"] = None if errs else local
+    # The same file as the card's already: left as it is, not replaced by a copy of itself (six Fox
+    # deploys in a row each parked an identical one, 2026-10-22).
+    plan["same"] = False
+    if plan["local"] and on_card:
+        back = local + ".readback"
+        plan["same"] = card.get(shared + "/fighter/%s/param/vl.prc" % host, back) and md5(back) == md5(local)
     return plan
 
 
@@ -274,6 +280,9 @@ def put_shared(card, plan, host, parked, log):
         if not card.rename(path, parked + "/vl.prc of %s" % safe_folder(name)):
             return "could not move %s aside" % path
         log("moved %s's own vl.prc aside: the shared one replaces it" % name)
+    if plan.get("same"):
+        log("shared %s vl.prc on the card is already this one: left as it is" % host)
+        return None
     if plan["replace"]:
         if not card.rename(remote, parked + "/shared vl.prc"):
             return "could not move the earlier shared vl.prc aside"
@@ -380,7 +389,7 @@ def deploy(spec, go, log):
             return {"ok": False, "errors": shared["errors"]}
         if shared["local"]:
             log("  5. %s %s/fighter/%s/param/vl.prc, merged for %s: %s" % (
-                "replace" if shared["replace"] else "upload", shared["remote"], spec["host"], ", ".join(shared["chars"]),
+                "keep (unchanged)" if shared.get("same") else "replace" if shared["replace"] else "upload", shared["remote"], spec["host"], ", ".join(shared["chars"]),
                 ", ".join(shared["objects"])))
         elif shared["replace"]:
             log("  5. move %s's vl.prc aside: no active character on %s needs it" % (shared["remote"], spec["host"]))
