@@ -123,5 +123,29 @@ pub unsafe extern "C" fn on_start(fighter: &mut L2CFighterCommon) {
         FRAME[entry as usize] = 0;
         SEEN[entry as usize] = NONE;
         note(format!("p{} start: {} (generated {})", entry, NAME, BUILT));
+        if !PROBED {
+            PROBED = true;
+            probe_kinetics(fighter.module_accessor);
+        }
     }
+}
+
+static mut PROBED: bool = false;
+
+/// THE PROBE, once a boot: where a fighter's kinetic module sets up a kinetic type. A fighter's own
+/// types (99 and up: Rush Coil's jump, Dimensional Cape's steering) are set up there per fighter,
+/// and finding the function in main statically did not converge; the live object names it. The
+/// module is at the accessor's +0x68 and change_kinetic is its vtable's +0x118 (the lua_bind
+/// wrapper, main 0x2043ab0); addresses are given from main's text start.
+unsafe fn probe_kinetics(boma: *mut BattleObjectModuleAccessor) {
+    let text = skyline::hooks::getRegionAddress(skyline::hooks::Region::Text) as usize;
+    let module = *((boma as *const u8).add(0x68) as *const *const *const usize);
+    if module.is_null() || (*module).is_null() {
+        return;
+    }
+    let vtable = *module;
+    let at = |slot: usize| (*vtable.add(slot / 8)).wrapping_sub(text);
+    note(format!("probe: kinetic module vtable main+{:#x}; change_kinetic main+{:#x}, get_kinetic_type main+{:#x}, \
+                  enable_energy main+{:#x}, get_energy main+{:#x}",
+                 (vtable as usize).wrapping_sub(text), at(0x118), at(0x120), at(0x128), at(0x60)));
 }
