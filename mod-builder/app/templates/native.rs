@@ -532,28 +532,64 @@ unsafe fn restore(fighter: &mut L2CFighterCommon, (saved, shown): ([i32; 2], [i3
     }
 }
 
+// THE READS ANSWER IN THE SOURCE'S NUMBERING ONLY TO THE SOURCE'S OWN CODE. Common's status system
+// asks the same functions every frame: sys_line_status_shift_control reads status_kind_interrupt
+// for the status being entered and installs THAT number's lines. While Fox was still in Meta
+// Knight's SPECIAL_HI it was answered in his numbering, 0x1E8 for the loop installed at 0x1EB, and
+// it installed Fox's FINAL_SCENE01 lines: the init crashed in FighterSpecializer_Fox::
+// final_scene01_init (Remap Test, crash report 01792716889, 2026-10-22). Mythra's neutral special
+// got Fox's FINAL_READY lines the same way ("activates Fox's Final Smash"). So a read is translated
+// only when its return address is in the source module's code; requests still are whoever makes
+// them, because their numbers come from the source.
+
+/// The return address of the hook's caller: the first thing a hook does, before any call of its
+/// own replaces x30 (skyline's replace hooks are entered by a branch, so x30 is the caller's).
+macro_rules! caller {
+    () => {{
+        let lr: u64;
+        core::arch::asm!("mov {}, x30", out(reg) lr, options(nomem, nostack, preserves_flags));
+        lr
+    }};
+}
+
+/// The source whose numbering a read from `lr` should get: the context's, when `lr` is in that
+/// source's own code.
+unsafe fn read_context(boma: *mut BattleObjectModuleAccessor, lr: u64) -> Option<usize> {
+    let src = context(boma)?;
+    let b = SOURCES[src].base.load(Ordering::Acquire);
+    if b != 0 && lr >= b && lr < b + SOURCES[src].text {
+        Some(src)
+    } else {
+        None
+    }
+}
+
 #[skyline::hook(replace = StatusModule::status_kind)]
 unsafe fn fb_status_kind(boma: *mut BattleObjectModuleAccessor) -> i32 {
+    let lr = caller!();
     let k = original!()(boma);
-    match context(boma) { Some(src) => to_source(src, k), None => k }
+    match read_context(boma, lr) { Some(src) => to_source(src, k), None => k }
 }
 
 #[skyline::hook(replace = StatusModule::prev_status_kind)]
 unsafe fn fb_prev_status_kind(boma: *mut BattleObjectModuleAccessor, n: u32) -> i32 {
+    let lr = caller!();
     let k = original!()(boma, n);
-    match context(boma) { Some(src) => to_source(src, k), None => k }
+    match read_context(boma, lr) { Some(src) => to_source(src, k), None => k }
 }
 
 #[skyline::hook(replace = StatusModule::status_kind_next)]
 unsafe fn fb_status_kind_next(boma: *mut BattleObjectModuleAccessor) -> i32 {
+    let lr = caller!();
     let k = original!()(boma);
-    match context(boma) { Some(src) => to_source(src, k), None => k }
+    match read_context(boma, lr) { Some(src) => to_source(src, k), None => k }
 }
 
 #[skyline::hook(replace = StatusModule::status_kind_interrupt)]
 unsafe fn fb_status_kind_interrupt(boma: *mut BattleObjectModuleAccessor) -> u64 {
+    let lr = caller!();
     let k = original!()(boma);
-    match context(boma) { Some(src) => to_source(src, k as i32) as u64, None => k }
+    match read_context(boma, lr) { Some(src) => to_source(src, k as i32) as u64, None => k }
 }
 
 /// The status a request from the source's code means here, the first REMAP_LOG_MAX translations
@@ -568,6 +604,9 @@ unsafe fn request_here(boma: *mut BattleObjectModuleAccessor, kind: i32, via: &s
         REMAP_LOGGED += 1;
         crate::cardlog::line(LOG_PATH, format!("remap: {} {} 0x{:x} -> 0x{:x}", SOURCES[src].name, via, kind, k));
     }
+    // Every one, in the move log beside the status changes it causes (templates/movelog.rs).
+    let entry = WorkModule::get_int(boma, *FIGHTER_INSTANCE_WORK_ID_INT_ENTRY_ID);
+    crate::movelog::note(format!("p{} {} asks {} {:#x}: {:#x} here", entry, SOURCES[src].name, via, kind, k));
     k
 }
 
@@ -682,8 +721,16 @@ pub unsafe fn article(boma: *mut BattleObjectModuleAccessor, article: i32) -> Op
     if !in_native(boma) {
         return None;
     }
-    Some(NATIVE_ARTICLES.iter().find(|(src, _)| *src == article).and_then(|(_, n)| clone_id(*n)))
+    let r = NATIVE_ARTICLES.iter().find(|(src, _)| *src == article).and_then(|(_, n)| clone_id(*n));
+    // A source's article the guard keeps it from: once per article a boot, in the move log.
+    if r.is_none() && (0..64).contains(&article) && DECLINED & (1u64 << article) == 0 {
+        DECLINED |= 1u64 << article;
+        crate::movelog::note(format!("the source's code asked for its article {:#x}: nothing made (not cloned here)", article));
+    }
+    Some(r)
 }
+
+static mut DECLINED: u64 = 0;
 
 #[path = "native_articles.rs"]
 mod articles_guard;
